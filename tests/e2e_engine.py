@@ -54,7 +54,7 @@ def main() -> int:
 
         def _robot(self, check):
             ros = Robot(node=self, group=self._group, roles=(), check=check, static_tf=lambda m: None,
-                        reset=self._reset, token=self._token)
+                        reset=self._reset, token=self._assigned_token)
             if TestDrinking.sim is None:                # one fake arm across actions: it stays where it stopped
                 TestDrinking.sim = SimCup(SC, ros, captured("home"))
                 self._face = FakeFace(TestDrinking.sim)
@@ -91,11 +91,15 @@ def main() -> int:
     time.sleep(1.0)
     idle_subs = client.count_subscribers("/joint_states")
 
-    def run(action_id, cancel_when=None):
+    def run(action_id, cancel_when=None, token=None):
+        """One action as the orchestrator sends it, cancelled once cancel_when(t0) says so: (Result, the /reset
+        messages it sent, seconds from the cancel to its result). `token` is the orchestrator's per-execution
+        session-control token, embedded directly in the goal (all-zero, i.e. "no token", when omitted)."""
         while engine._current is not None:
             time.sleep(0.1)
         n_reset = len(resets)
-        sent = act.send_goal_async(ExecuteAction.Goal(engine_id="drinking", action_id=action_id, params_json="{}"))
+        sent = act.send_goal_async(ExecuteAction.Goal(engine_id="drinking", action_id=action_id, params_json="{}",
+                                                       token=list(token) if token is not None else [0] * 16))
         while not sent.done():
             time.sleep(0.05)
         h = sent.result()
@@ -118,16 +122,10 @@ def main() -> int:
               t_done - t0, "" if t_cancel is None else ", %.1f s after the cancel" % (t_done - t_cancel)), flush=True)
         return r, len(resets) - n_reset, None if t_cancel is None else t_done - t_cancel
 
-    from rammp_common_interfaces.srv import AcquireControl
-    token = list(range(1, 17))
-    acq = client.create_client(AcquireControl, "/drinking/acquire_control")
-    assert acq.wait_for_service(timeout_sec=10.0), "no ~/acquire_control"
-    f = acq.call_async(AcquireControl.Request(owner_id="drinking", token=token))
-    while not f.done():
-        time.sleep(0.05)
+    token = list(range(1, 17))                          # the orchestrator's token, embedded directly in a goal
     S = Result
 
-    r, n_reset, _ = run("pick_up_drink")
+    r, n_reset, _ = run("pick_up_drink", token=token)
     assert r.status == S.STATUS_SUCCESS, r
     assert json.loads(r.payload_json)["holding"] and config.session()["holding"]
     assert engine.sim.ros.token == token, "the action's arm goals do not carry the orchestrator's token"

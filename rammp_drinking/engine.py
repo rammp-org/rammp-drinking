@@ -56,10 +56,6 @@ class Drinking(CapabilityEngine):
             log.log(level, "  %s", line)
         from std_msgs.msg import Empty
         self._reset = self.create_publisher(Empty, str(config.cfg.ros.planner_reset), 1)
-        from rammp_common_interfaces.srv import AcquireControl, ReleaseControl
-        self._token = [0] * 16                               # the orchestrator's execution token: on every arm goal
-        self.create_service(AcquireControl, "~/acquire_control", self._on_acquire_control, callback_group=self._group)
-        self.create_service(ReleaseControl, "~/release_control", self._on_release_control, callback_group=self._group)
         self._face = None                                    # MediaPipe, loaded by the first sip and kept
         self._mock_holding = False                           # (mock: no state written)
 
@@ -78,22 +74,6 @@ class Drinking(CapabilityEngine):
                                    reason="" if holding else "the gripper holds no cup"),
                 ActionAvailability(action_id="drink", available=not holding,
                                    reason="the gripper already holds the cup" if holding else "")]
-
-    def _on_acquire_control(self, request, response):
-        """The orchestrator hands the execution token over before it starts an action: it goes on every arm goal and
-        gripper command of that action, with this engine's id as the sender."""
-        self._token = [int(b) for b in request.token]
-        response.accepted, response.token, response.message = True, list(self._token), "ok"
-        return response
-
-    def _on_release_control(self, request, response):
-        """...and takes it back once the action has ended."""
-        if [int(b) for b in request.token] == self._token:
-            self._token = [0] * 16
-            response.released, response.message = True, "released"
-        else:
-            response.released, response.message = False, "not the token this engine holds"
-        return response
 
     def execute(self, action_id, params, ctx):
         if self.mock:                                        # (no hardware: the actions' results, nothing moves)
@@ -129,7 +109,6 @@ class Drinking(CapabilityEngine):
         grip = self._grip
         robot = None
         try:
-            self.arm.begin_action(ctx, bytes(self._token))   # (the gripper's commands carry the token too)
             robot = self._robot(check)
             step("setup", 0.0, "Getting the arm ready")
             from rammp_drinking.mug import Gripper
@@ -199,7 +178,7 @@ class Drinking(CapabilityEngine):
     def _robot(self, check):
         from rammp_feeding.ros import Robot
         return Robot(node=self, group=self._group, roles=("camera",), check=check, static_tf=lambda msg: None,
-                     reset=self._reset, token=self._token)
+                     reset=self._reset, token=self._assigned_token)
 
 
 def main():
