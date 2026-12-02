@@ -20,11 +20,13 @@ first backs away from the user or out of the handle (actions.recover).
 from __future__ import annotations
 
 import logging
+import time
 
 from rammp_drinking import config  # noqa: I001  (first: rammp_feeding loads with drinking's defaults)
 from rammp_drinking.config import PARAMS, apply_parameters
 
 from capability_engine import Action, Cancelled, CapabilityEngine, EngineError, run
+from capability_ui import RunUI, cancel_own_run
 from rammp_orchestrator_interfaces.msg import ActionAvailability
 
 log = logging.getLogger("rammp")
@@ -56,10 +58,6 @@ class Drinking(CapabilityEngine):
             log.log(level, "  %s", line)
         from std_msgs.msg import Empty
         self._reset = self.create_publisher(Empty, str(config.cfg.ros.planner_reset), 1)
-        from rammp_common_interfaces.srv import AcquireControl, ReleaseControl
-        self._token = [0] * 16                               # the orchestrator's execution token: on every arm goal
-        self.create_service(AcquireControl, "~/acquire_control", self._on_acquire_control, callback_group=self._group)
-        self.create_service(ReleaseControl, "~/release_control", self._on_release_control, callback_group=self._group)
         self._face = None                                    # MediaPipe, loaded by the first sip and kept
         self._mock_holding = False                           # (mock: no state written)
 
@@ -78,22 +76,6 @@ class Drinking(CapabilityEngine):
                                    reason="" if holding else "the gripper holds no cup"),
                 ActionAvailability(action_id="drink", available=not holding,
                                    reason="the gripper already holds the cup" if holding else "")]
-
-    def _on_acquire_control(self, request, response):
-        """The orchestrator hands the execution token over before it starts an action: it goes on every arm goal and
-        gripper command of that action, with this engine's id as the sender."""
-        self._token = [int(b) for b in request.token]
-        response.accepted, response.token, response.message = True, list(self._token), "ok"
-        return response
-
-    def _on_release_control(self, request, response):
-        """...and takes it back once the action has ended."""
-        if [int(b) for b in request.token] == self._token:
-            self._token = [0] * 16
-            response.released, response.message = True, "released"
-        else:
-            response.released, response.message = False, "not the token this engine holds"
-        return response
 
     def execute(self, action_id, params, ctx):
         if self.mock:                                        # (no hardware: the actions' results, nothing moves)
@@ -119,17 +101,21 @@ class Drinking(CapabilityEngine):
             if ctx.cancelled():
                 raise Cancelled()
         stage = ["starting"]
+        label = self._label(action_id)
+        ui = RunUI(ctx, label, cancel=lambda: cancel_own_run(self), logger=log)
 
         def step(name, pct, message):
             stage[0] = name
             ctx.checkpoint()                                 # pause and cancel between steps
             ctx.progress(name, pct, message, pausable=False)
+            ui.moving(message, pct, name)
             log.info("  [%s] %s", action_id, message)
 
         grip = self._grip
         robot = None
-        try:
-            self.arm.begin_action(ctx, bytes(self._token))   # (the gripper's commands carry the token too)
+
+        def do_work():
+            nonlocal robot
             robot = self._robot(check)
             step("setup", 0.0, "Getting the arm ready")
             from rammp_drinking.mug import Gripper
@@ -157,9 +143,16 @@ class Drinking(CapabilityEngine):
                 if rc != 0:
                     out["declined"] = True
                 return out
-            out = actions.put_down(robot, arm, grip, step)
-            return out
+            return actions.put_down(robot, arm, grip, step)
+
+        try:
+            result = ui.motion(f"{label}: the arm is moving.", do_work,
+                               stopped_note=lambda: "The cup is still in the gripper." if self._holding() else None)
         except Cancelled:
+            raise
+        except EngineError as error:
+            if not ui.user_stopped:
+                ui.error(f"Couldn't {label.lower()}: {error}.")
             raise
         except (MoveError, RobotError, RuntimeError, OSError, ValueError) as e:
             code, recoverable = CODES.get(stage[0], ("move_failed", False))
@@ -169,7 +162,10 @@ class Drinking(CapabilityEngine):
                 code, recoverable = "robot_unavailable", True
             elif stage[0] in ("present", "look", "approach") and "mouth" in str(e):
                 code, recoverable = "presentation_refused", True
-            raise EngineError(code, str(e), recoverable=recoverable)
+            error = EngineError(code, str(e), recoverable=recoverable)
+            if not ui.user_stopped:
+                ui.error(f"Couldn't {label.lower()}: {error}.")
+            raise error
         finally:
             if robot is not None:
                 if getattr(robot, "world_pushed", False):     # the shared planner's own world back, for its other users
@@ -178,14 +174,32 @@ class Drinking(CapabilityEngine):
                     except Exception as e:  # noqa: BLE001
                         log.error("  the planner's own world was not restored (%s): it still holds ours", e)
                 robot.close()
+        ui.done(f"{label}: done.")
+        return result
+
+    def _label(self, action_id: str) -> str:
+        return next(a.label for a in self.actions if a.action_id == action_id)
 
     def _mock(self, action_id, ctx) -> dict:
-        ctx.checkpoint()
+        """No hardware: a RunUI panel (progress + Stop) stands in for the arm actually moving, so the UI's
+        behaviour (Stop, the final notice) can be exercised without it. Stop cancels like the orchestrator's own
+        cancel would (RunUI.motion's `cancel` callback)."""
+        label = self._label(action_id)
+        ui = RunUI(ctx, label, cancel=lambda: cancel_own_run(self), logger=log)
+
+        def do_work():
+            for pct in (0.5, 1.0):
+                ctx.checkpoint()
+                ui.moving(f"{label} (mock)", pct, action_id)
+                time.sleep(0.5)
+            self._mock_holding = action_id == "pick_up_drink" or (action_id == "give_sip" and self._mock_holding)
+            return {"pick_up_drink": {"holding": True}, "give_sip": {"sip_given": True},
+                    "put_down_drink": {"put_down": True},
+                    "drink": {"sip_given": True, "put_down": True}}[action_id]
+        result = ui.motion(f"{label} (mock).", do_work)
         ctx.progress(action_id, 1.0, "Done (mock)", pausable=False)
-        self._mock_holding = action_id == "pick_up_drink" or (action_id == "give_sip" and self._mock_holding)
-        return {"pick_up_drink": {"holding": True}, "give_sip": {"sip_given": True},
-                "put_down_drink": {"put_down": True},
-                "drink": {"sip_given": True, "put_down": True}}[action_id]
+        ui.done(f"{label}: done.", mock=True)
+        return result
 
     # ------------------------------------------------------------------ the robot, per action
     def _grip(self, position: float, speed: float | None = None, force: float | None = None) -> float | None:
@@ -199,7 +213,7 @@ class Drinking(CapabilityEngine):
     def _robot(self, check):
         from rammp_feeding.ros import Robot
         return Robot(node=self, group=self._group, roles=("camera",), check=check, static_tf=lambda msg: None,
-                     reset=self._reset, token=self._token)
+                     reset=self._reset, token=self._assigned_token)
 
 
 def main():
