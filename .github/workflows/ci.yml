@@ -4,9 +4,9 @@ name: CI
 # smoke-tested, and published to GHCR only on a push to main (i.e. after a PR merges), never
 # on a pull_request event.
 #
-# Note: this repo's Dockerfile builds FROM a rammp-feeding image (FEEDING_IMAGE build-arg).
-# This workflow overrides it to the rammp-feeding image this same pipeline publishes, so once
-# rammp-feeding's own CI has published at least once, drinking's image job will pick it up.
+# This repo's Dockerfile vendors rammp-feeding's source at build time (FEEDING_REF build-arg,
+# pinned in the Dockerfile) rather than building FROM a rammp-feeding image, so this image job
+# does not depend on rammp-feeding's own image having been published first.
 
 on:
   push:
@@ -50,7 +50,8 @@ jobs:
   image:
     name: Build, smoke-test, and publish the image
     needs: offline-tests
-    # rammp-feeding's own image (this one's FROM) is a Jetson/JetPack base -- arm64 only.
+    # rammp-base:2.0.0-jp6 (this image's FROM, via the vendored rammp-feeding source) is a
+    # Jetson/JetPack base -- arm64 only.
     runs-on: ubuntu-22.04-arm
     permissions:
       contents: read
@@ -59,7 +60,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build the image
-        run: docker build -t rammp_drinking:ci --build-arg FEEDING_IMAGE=ghcr.io/rammp-org/rammp-feeding:latest .
+        run: docker build -t rammp_drinking:ci .
 
       - name: Standalone smoke test (mock, no orchestrator)
         run: |
