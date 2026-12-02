@@ -44,7 +44,7 @@ Only while an action runs (each action's subscriptions are destroyed as it ends)
 Served under `/drinking/`, types from `rammp_orchestrator_interfaces`: `activate`, `execute_action`, `control`,
 `hibernate`; and `acquire_control`, `release_control` (`rammp_common_interfaces/srv/AcquireControl`,
 `ReleaseControl`). It registers through `/rammp_orchestrator/register_engine`. Activated by the perception classes
-`cup` and `mug`. Locks the `arm`.
+`drink cup` (rammp-perception's label for a cup or mug), `cup` and `mug`. Locks the `arm`.
 
 | Action | Label | Available | Result payload |
 | --- | --- | --- | --- |

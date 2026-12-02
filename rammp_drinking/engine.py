@@ -39,7 +39,7 @@ CODES = {"gaze": ("pickup_failed", False), "find": ("cup_not_found", True), "gra
 
 class Drinking(CapabilityEngine):
     display_name = "Drinking"
-    perception_classes = ["cup", "mug"]
+    perception_classes = ["drink cup", "cup", "mug"]           # "drink cup": perception's label for a cup or mug
     required_resources = ["arm"]
     actions = [
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),

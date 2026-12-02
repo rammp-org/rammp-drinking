@@ -26,7 +26,9 @@ RUN pip3 install --no-cache-dir "mediapipe==0.10.14" "numpy<2" "opencv-contrib-p
 
 # rammp_feeding's own source, pinned to a commit of rammp-feeding; and everything that repo's own Dockerfile
 # vendors the same way (the planner's interfaces, the engine contract, and the newer rammp_ui_bridge_interfaces
-# capability_ui's RunUI needs) -- keep these three ARGs in sync with rammp-feeding/Dockerfile's own pins.
+# capability_ui's RunUI needs, with the same tag's rammp_orchestrator_interfaces: that capability_engine reads
+# ExecuteAction's token, which the base's v2.0.0 lacks) -- keep these three ARGs in sync with rammp-feeding/Dockerfile's
+# own pins.
 # (OpenCV and MediaPipe need libGL and GLib, below; the rest comes from rosdep.)
 ARG FEEDING_REF=910297f1cd510698b4ccf8db9d714b5489f76c7c
 ARG CUROBO_REF=v2.0.1
@@ -41,6 +43,7 @@ RUN mkdir -p src/rammp_feeding \
     && tar -xzf /tmp/curobo.tar.gz -C src --strip-components=1 --wildcards '*/rammp_curobo_interfaces' \
     && tar -xzf /tmp/engines.tar.gz -C src --strip-components=1 --wildcards '*/capability_engine' '*/capability_ui' \
     && tar -xzf /tmp/interfaces.tar.gz -C src --strip-components=1 --wildcards '*/rammp_ui_bridge_interfaces' \
+       '*/rammp_orchestrator_interfaces' \
     && rm /tmp/feeding.tar.gz /tmp/curobo.tar.gz /tmp/engines.tar.gz /tmp/interfaces.tar.gz
 
 COPY . /module_ws/src/rammp_drinking/
