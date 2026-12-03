@@ -75,6 +75,12 @@ jobs:
           docker rm -f ci >/dev/null 2>&1 || true
           [ -n "$ok" ] || { echo "::error::the node never logged 'drinking up'"; exit 1; }
 
+      # rammp-feeding's face_smoke.py (vendored into the image at FEEDING_REF) with its face photos
+      - name: MediaPipe face landmarker smoke test (the shipped model, blank frame and face photos)
+        run: |
+          docker run --rm --network none rammp_drinking:ci bash -c \
+            'ln -s /module_ws/src/rammp_feeding/sim/assets/cad /faces && python3 /module_ws/src/rammp_feeding/tests/face_smoke.py'
+
       - id: version
         name: Read the package version
         run: echo "version=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' package.xml | head -1)" >> "$GITHUB_OUTPUT"
