@@ -19,8 +19,8 @@ WORKDIR /module_ws
 RUN pip3 install --no-cache-dir pybullet==3.2.7
 
 # MediaPipe's face landmarker (CPU, for rammp_feeding.face) and its model; OpenCV (contrib: ArUco's CharucoDetector,
-# >= 4.7) for the handle/ChArUco vision code, pinned to what mediapipe 0.10.14 resolves with numpy < 2
-RUN pip3 install --no-cache-dir "mediapipe==0.10.14" "numpy<2" "opencv-contrib-python==4.11.0.86" \
+# >= 4.7) for the handle/ChArUco vision code, pinned to what mediapipe 0.10.15 resolves with numpy < 2
+RUN pip3 install --no-cache-dir "mediapipe==0.10.15" "numpy<2" "opencv-contrib-python==4.11.0.86" \
     && mkdir -p /opt/models && curl -fsSL -o /opt/models/face_landmarker.task \
        https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
 
@@ -30,7 +30,7 @@ RUN pip3 install --no-cache-dir "mediapipe==0.10.14" "numpy<2" "opencv-contrib-p
 # ExecuteAction's token, which the base's v2.0.0 lacks) -- keep these three ARGs in sync with rammp-feeding/Dockerfile's
 # own pins.
 # (OpenCV and MediaPipe need libGL and GLib, below; the rest comes from rosdep.)
-ARG FEEDING_REF=7459a09249fb44bbedd5d71e6b24c79141a27b84
+ARG FEEDING_REF=fa31ee2d97ebc8afef7ffb036403d25890ee3074
 ARG CUROBO_REF=v2.0.1
 ARG ENGINES_SHA=6bf729f4f2db281a85d793208079aee9386b6c9b
 ARG UI_BRIDGE_INTERFACES_REF=v2.1.0
