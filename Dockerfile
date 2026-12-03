@@ -8,7 +8,8 @@
 # the same way rammp_feeding vendors those from their own repos, instead of this image being FROM rammp_feeding's
 # published one. That keeps this repo's image self-contained: it builds and publishes independently of whether
 # rammp-feeding's own image has been published, and the two are not coupled at pull time.
-FROM ghcr.io/rammp-org/rammp-base:2.0.0-jp6
+ARG BASE=ghcr.io/rammp-org/rammp-base:2.0.0-jp6
+FROM ${BASE}
 
 # numpy's BLAS on one thread: rammp_feeding's depth medians and path checks otherwise take every core of the Jetson
 ENV OPENBLAS_NUM_THREADS=1
