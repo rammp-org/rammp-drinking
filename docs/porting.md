@@ -67,7 +67,8 @@ the opening inside the handle's outline; `handle.inlier_m` must take in the whol
    '{engine_id: drinking, action_id: pick_up_drink}'`, then `give_sip`, `put_down_drink`).
 
 The force switches ([interface](interface.md#force-switches)) are all off and untried on a robot: switch one on at a
-time, first with no one in the chair.
+time, first with no one in the chair. So is the planned moves' re-timing ([interface](interface.md#motion-switches)):
+first with the cup empty, then with water.
 
 ## When the setup changes
 

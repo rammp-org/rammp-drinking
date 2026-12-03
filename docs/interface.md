@@ -55,6 +55,17 @@ and the drink runs as before. None has been tried on a robot yet.
 | `drinking.delivery.sensitive_contact` | `false` | The driver's SENSITIVE contact thresholds for the approach and the sip |
 | `drinking.delivery.hold.use` | `false` | The arm compliant at the mouth for the sip (`sip_s`; there is no sip detector); pushed past 40 mm: it stops there and the cup is taken back. Not advised with a cup: a full one (7 N) offsets the soft spring ~4 deg, and any error in that weight sags the rim 10-20 mm/N |
 
+## Motion switches
+
+rammp-feeding's `motion.free_space.retime` (its `docs/interface.md`, "Motion switches") applies to every planned move of
+the drink: off by default, and with it off every planned move is timed as before. Untried on a robot.
+
+| Setting | Default | On |
+| --- | --- | --- |
+| `motion.free_space.retime.use` | `false` | Every planned path keeps its waypoints but is re-timed so each stretch runs as fast as 61 deg/s and 45 deg/s^2 allow there, instead of the planner's timing stretched evenly until its worst point fits; a numerical failure times it as before, logged. The moves carrying the cup (to `drink_hold`, to `drink_deliver`, back over where it stood) run under `carrying_dps` (45 deg/s) and `carrying_accel_dps2` (30 deg/s^2): a drink spills under acceleration, so set these lower here before trying it with a full cup |
+
+Feeding's other motion switch, `delivery.swing_to_joints`, is the fork's swing and does nothing here.
+
 ## Orchestrator interface
 
 Served under `/drinking/`, types from `rammp_orchestrator_interfaces`: `activate`, `execute_action`, `control`,
