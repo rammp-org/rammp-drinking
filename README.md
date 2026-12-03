@@ -66,7 +66,7 @@ launch/  tests/
 Tests run on an arm64 Docker host (a Jetson), not on a laptop:
 ```bash
 docker build -t rammp_drinking:dev .
-docker run --rm -v "$PWD:/work" -w /work rammp_drinking:dev bash tests/offline.sh   # unit tests + the whole drink (fake robot)
+docker run --rm -v "$PWD:/work" -w /work rammp_drinking:dev bash tests/offline.sh   # unit tests (unit_force: the force switches) + the whole drink (fake robot)
 ROBOT=<rammp-deployments config/robots/<robot>> tests/test_e2e.sh                   # the node's actions through the real 2.0
                                                                                      # driver, description and planner (a CUDA
                                                                                      # host); then the node as sheppy starts it

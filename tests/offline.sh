@@ -7,6 +7,10 @@ cd "$(dirname "$0")/.."
 PY=${PY:-python3}
 fail=0
 echo "== unit tests"; $PY -W ignore tests/unit_test.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_test.py; fail=1; }
+for site in level tilt30; do                    # the force switches: rammp_feeding's force.py, drinking's set-down and sip
+  echo "== the force switches, $site"; RAMMP_TEST_SITE=$site $PY -W ignore tests/unit_force.py 2>&1 | tail -1 | grep -q OK \
+    || { RAMMP_TEST_SITE=$site $PY -W ignore tests/unit_force.py; fail=1; }
+done
 printf "== drink "; $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || { $PY tests/test_drink.py; fail=1; }
 printf "== tilt30 drink "                       # rammp_feeding's tilt30 site: the arm leaning 30 deg, the user to its right
 RAMMP_TEST_SITE=tilt30 $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || fail=1
