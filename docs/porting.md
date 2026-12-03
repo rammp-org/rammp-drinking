@@ -66,6 +66,9 @@ the opening inside the handle's outline; `handle.inlier_m` must take in the whol
    `ros2 action send_goal /drinking/execute_action rammp_orchestrator_interfaces/action/ExecuteAction
    '{engine_id: drinking, action_id: pick_up_drink}'`, then `give_sip`, `put_down_drink`).
 
+The force switches ([interface](interface.md#force-switches)) are all off and untried on a robot: switch one on at a
+time, first with no one in the chair.
+
 ## When the setup changes
 
 | Change | Redo |

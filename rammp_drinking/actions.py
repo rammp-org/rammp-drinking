@@ -12,9 +12,13 @@ delivery. `grip(position, speed, force)` commands the gripper (0 open .. 1 close
   give_sip  a planned path to drink_deliver round the base the short way, carrying the cup; rammp_feeding's
             presentation (a face, an open mouth, the mouth measured once as it opens, one straight move to
             delivery.stop_m short of it); the cup held there drinking.sip_s; back straight to drink_deliver and the
-            swing retraced to drink_hold (Arm.retrace; a planned path where it cannot). 7: no open mouth (back)
-  put_down  the lift's path retraced to where the cup was lifted; straight down to where it stood; the fingers closed (it
-            lets go); out_of_handle; the pick's paths retraced, then home
+            swing retraced to drink_hold (Arm.retrace; a planned path where it cannot). 7: no open mouth (back).
+            rammp_feeding's force switches apply through drinking.delivery (its approach, its back-off; the driver's
+            sensitive contact thresholds round the sip; a compliant hold at the mouth: delivery.hold, not advised with
+            a cup -- config/drinking.yaml)
+  put_down  the lift's path retraced to where the cup was lifted; straight down to where it stood (drinking.set_down:
+            stopped when the table takes the cup, a miss reported); the fingers closed (it lets go); out_of_handle; the
+            pick's paths retraced, then home
   recover   after an action stopped mid-way: at the user, straight back to drink_deliver; the empty fingers at the
             session's handle, straight back out in front of it and up
 """
@@ -31,7 +35,7 @@ import numpy as np
 from rammp_drinking.config import D, captured, cfg, save_session, session
 from rammp_drinking.handle import Handle, find, grasp_poses
 from rammp_drinking.mug import Gripper, Mug, table_z
-from rammp_feeding import record
+from rammp_feeding import force, record
 from rammp_feeding.arm import Arm, MoveError
 from rammp_feeding.geometry import axis, max_step
 
@@ -157,11 +161,11 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
 def back(robot, arm: Arm, way=None) -> None:
     """From in front of drink_deliver (at the user) straight back to it, then to drink_hold: back along the way it came
     (way: the swing's timed path), else a planned path."""
+    from rammp_feeding.deliver import back_off
     T0, _ = arm.tool()
     Te, Re = arm.tool(captured("drink_deliver"))
     if float((T0 - Te) @ axis(Re)) > float(cfg.motion.arrived_m):
-        arm.straight(Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver",
-                     inside=("user",), carrying=True, torque_stop=False)
+        back_off(arm, Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver")
     if not arm.retrace(way, "back to drink_hold"):
         arm.travel(captured("drink_hold"), "to drink_hold", carrying=True, level=True, short_way=True)
 
@@ -229,15 +233,72 @@ def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = No
             raise
     if "sip" in run:
         step("sip", 0.6, "Holding the drink for a sip")
-        t_end = time.time() + float(D().sip_s)
-        while time.time() < t_end:                           # (a cancel ends it: the check every wait polls)
-            robot.check()
-            time.sleep(0.05)
+        try:
+            _sip(robot, arm)
+        except MoveError as e:
+            if "back" in run:
+                step("back", 0.85, "Taking the drink back")
+                try:
+                    back(robot, arm, way)
+                except MoveError as e2:
+                    raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+            raise
     if "back" in run:
         step("back", 0.85, "Taking the drink back")
         back(robot, arm, way)
         record.event("sip", seconds=float(D().sip_s), wait_s=wait_s)
     return 0
+
+
+def _sip(robot, arm: Arm) -> None:
+    """The cup held at the mouth drinking.sip_s (no sip detector: a fixed time), with rammp_feeding's force switches:
+    the driver's sensitive contact thresholds round it (delivery.sensitive_contact), and with delivery.hold the arm
+    compliant (pushed past its limit: position control where it is, MoveError -- the caller takes the cup back)."""
+    hold = None
+    try:
+        with force.contact_profile(robot, "the sip"):
+            if force.on("delivery.hold.use"):
+                hold = force.Hold.start(arm, "hold at the mouth")
+            t_end = time.time() + float(D().sip_s)
+            while time.time() < t_end:                       # (a cancel ends it: the check every wait polls)
+                robot.check()
+                why = hold.check() if hold is not None else None
+                if why:
+                    hold.end()
+                    raise MoveError("the sip STOPPED: %s -- the hold ended there" % why)
+                time.sleep(0.05)
+    finally:
+        if hold is not None:
+            hold.save()
+
+
+def _set_down(arm: Arm, T, R, mps: float) -> float:
+    """Straight down to where the cup stood (T, R). With drinking.set_down: stopped when the force back up the way
+    down passes along_n (the table taking the cup) within landed_within_m of T -- landed, the metres short returned; a
+    force across the way down, or the cup stopped higher, is a miss: stopped there, still held, MoveError."""
+    label = "set the cup down"
+    S = D().get("set_down", None)
+    if S is None or not bool(S.get("use", False)):
+        arm.straight(T, R, mps, label, inside=("table",), carrying=True, torque_stop=False)
+        return 0.0
+    g = force.ForceGuard(arm.robot, label, axis=np.asarray(T, float) - arm.tool()[0], along_n=float(S.along_n),
+                         across_n=float(S.across_n)).start()
+    try:
+        arm.straight(T, R, mps, label, inside=("table",), carrying=True, torque_stop=False, check=g)
+        return 0.0
+    except MoveError as e:
+        if g.hit is None:
+            raise
+        short = float((arm.tool()[0] - np.asarray(T, float)) @ -g.axis)
+        if g.hit["kind"] == "along" and short <= float(S.landed_within_m):
+            log.info("    the cup landed %.0f mm above where it stood (%.1f N up)", 1000 * short, g.hit["along_n"])
+            return max(0.0, short)
+        raise MoveError("%s STOPPED: %.1f N %s the way down, %.0f mm above where it stood -- something under or beside "
+                        "the cup? still held, nothing pushed" % (
+                            label, g.hit["along_n"] if g.hit["kind"] == "along" else g.hit["across_n"],
+                            "back up" if g.hit["kind"] == "along" else "across", 1000 * short)) from e
+    finally:
+        g.save()
 
 
 def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step,
@@ -263,8 +324,12 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         if not arm.retrace(s.get("to_hold"), "over where the cup stood"):
             arm.travel(q_lift, "over where the cup stood", carrying=True, level=True)
     if "lower" in run:
-        arm.straight(*P["inside_top"], float(G.lift_mps), "set the cup down", inside=("table",), carrying=True,
-                     torque_stop=False)
+        short = _set_down(arm, *P["inside_top"], float(G.lift_mps))
+        if short > 0.0:                                      # landed higher: the handle (and the table) is that much
+            h = Handle(h.p + short * h.R[:, 0], h.R, h.points, h.score, h.size_m)   # higher (up the handle) -- the
+            tz = float(tz) + short if tz is not None else tz                          # fingers come out of it there
+            s.update(handle=h.to_json(), table_z=tz)
+            save_session(s)
     if "release" in run:
         grip(float(G.gripper_closed))                        # the fingers close: it lets go
         s.update(holding=False, handle=h.to_json(), table_z=tz)
@@ -298,8 +363,8 @@ def recover(robot, arm: Arm) -> None:
         except FileNotFoundError:
             return
         if float((T0 - Te) @ axis(Re)) > float(cfg.motion.arrived_m) and np.linalg.norm(T0 - Te) < 0.5:
-            arm.straight(Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver",
-                         inside=("user",), carrying=True, torque_stop=False)
+            from rammp_feeding.deliver import back_off
+            back_off(arm, Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver")
         return
     last, _ = _held(s)
     if last is not None:

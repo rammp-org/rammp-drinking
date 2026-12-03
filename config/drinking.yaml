@@ -57,7 +57,15 @@ drinking:
     open_force: 0.4             # ... at this fraction of its force: they settle on the handle without tipping the cup
     lock_margin: 0.05           # opened to within this of gripper_open: nothing between them, the handle missed
     gripper_timeout_s: 8.0      # a gripper command waits until the fingers stop, at most this long (a slow full stroke)
-  sip_s: 5.0                    # the cup held at the mouth this long (5 s to drink), then back
+  sip_s: 5.0                    # the cup held at the mouth this long (5 s to drink), then back: there is no sip detector
+  set_down:                     # setting the cup down where it stood, on the arm driver's force estimate (rammp_feeding's
+    use: false                  # force.*: /ee_state, zeroed with the cup in hand as the move starts). Off: as before
+    along_n: 2.5                # the force back up the way down: the table taking the cup (an empty cup ~3 N, a full one
+                                # ~7 N; the observer at rest ~0.15 N, at lift_mps' 8 cm/s far under its fast-move error)
+    across_n: 3.0               # across the way down: the cup against something beside it -- a miss
+    landed_within_m: 0.015      # landed this close above where it stood (the handle's depth reading, the table's own
+                                # height): set down there, the handle kept that much higher for the fingers' way out;
+                                # higher, or across: stopped, the cup still held, reported -- nothing pushed
   level_tol_deg: 10.0           # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
   min_tcp_above_table_m: 0.03   # an empty gripper's planned paths: the fingers at least this far above the table
   table:                        # the cup's table, where it is not the site's one table (workspace, shared with feeding)
@@ -71,6 +79,12 @@ drinking:
     aim_dz_m: 0.0
     approach_mps: 0.10          # the straight approach to the mouth (the fork's: 0.077)
     face_find_s: 5.0            # a look with no face found in this long: the second look, or refused
+    # rammp_feeding's force switches apply here too, through this overlay, all off by default (its config/rammp.yaml):
+    # guard_approach (the approach stops on contact and backs off), guard_back_off (the way back waits while the cup is
+    # held), sensitive_contact (the driver's SENSITIVE thresholds round the approach and the sip), hold (the arm compliant
+    # at the mouth for the sip). hold is not advised with a cup: a full one (~7 N) on the soft_hold spring is offset by
+    # several degrees to carry it (refused past max_offset_deg), and any error in that weight sags the rim 10-20 mm/N
+    # toward the user's chin -- try it with an empty cup first, if at all
 
 planner:
   world_file: /config/drink_world.yaml          # our collision world, pushed before each planned move ...

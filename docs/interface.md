@@ -26,6 +26,7 @@ Only while an action runs (each action's subscriptions are destroyed as it ends)
 | `/joint_states` | `sensor_msgs/JointState` | yes | `arm_joint_1..7` |
 | `/control_status` | `rammp_common_interfaces/ControlStatus` | yes | The e-stop |
 | `/gripper_state` | `rammp_arm_interfaces/GripperState` | yes | The fingers, while the gripper moves |
+| `/ee_state` | `rammp_arm_interfaces/EeState` | only with a force switch on (below) | The driver's estimate of the force on the tool; stale or NaN: the move that needs it is refused |
 | `/tf`, `/tf_static` | `tf2_msgs/TFMessage` | yes | The wrist camera's frames |
 | `/wrist_camera/color/image_raw`, `.../depth/image_rect_raw`, `.../color/camera_info` | `sensor_msgs/Image`, `CameraInfo` | yes | The wrist camera (topics: the selected camera profile) |
 
@@ -33,11 +34,26 @@ Only while an action runs (each action's subscriptions are destroyed as it ends)
 
 | Name | Type | Served by | Use |
 | --- | --- | --- | --- |
-| `/execute_joint_trajectory` | `rammp_arm_interfaces/action/ExecuteJointTrajectory` | `arm` | Every move, in position control; cancelled to stop |
+| `/execute_joint_trajectory` | `rammp_arm_interfaces/action/ExecuteJointTrajectory` | `arm` | Every move, in position control; cancelled to stop. In joint impedance only with `delivery.hold.use` (or `approach_impedance`) |
+| `/set_contact_thresholds` | `rammp_arm_interfaces/srv/SetContactThresholds` | `arm` | Only with `delivery.sensitive_contact`: SENSITIVE for the approach and the sip, DEFAULT after (on an error or a cancel too) |
 | `/rammp_curobo/plan_to_joints` | `rammp_curobo_interfaces/action/PlanToJoints` | `planner` | Free-space paths with the gripper empty |
 | `/rammp_curobo/plan_to_pose` | `rammp_curobo_interfaces/action/PlanToPose` | `planner` | Every path that carries the cup, `HOLD_LEVEL` |
 | `/rammp_curobo/set_world` | `rammp_curobo_interfaces/srv/SetWorld` | `planner` | Our world while an action plans: `/config/drink_world.yaml`, read by the planner at `/feeding/drink_world.yaml` |
 | `/perception/sam3/detect` | `rammp_perception_interfaces/srv/Detect` | `sam3` | The cup's handle (boxes and masks) |
+
+## Force switches
+
+rammp-feeding's force switches (its `docs/interface.md`, "Force switches") apply to the drink through
+`drinking.delivery`, plus one of drinking's own. All are off by default: with every one off nothing reads `/ee_state`
+and the drink runs as before. None has been tried on a robot yet.
+
+| Setting | Default | On |
+| --- | --- | --- |
+| `drinking.set_down.use` | `false` | Setting the cup down: the force back up the way down over `along_n` (2.5 N) within `landed_within_m` (15 mm) of where it stood = landed (it lets go there; the fingers come out of the handle that much higher); higher, or across over `across_n` (3 N): stopped, the cup still held, reported |
+| `drinking.delivery.guard_approach` | `false` | The approach stops on contact (4 N), backs off 30 mm, and the cup is taken back |
+| `drinking.delivery.guard_back_off` | `false` | The way back from the mouth waits while the cup is held (5 N), then goes on or stops there |
+| `drinking.delivery.sensitive_contact` | `false` | The driver's SENSITIVE contact thresholds for the approach and the sip |
+| `drinking.delivery.hold.use` | `false` | The arm compliant at the mouth for the sip (`sip_s`; there is no sip detector); pushed past 40 mm: it stops there and the cup is taken back. Not advised with a cup: a full one (7 N) offsets the soft spring ~4 deg, and any error in that weight sags the rim 10-20 mm/N |
 
 ## Orchestrator interface
 
