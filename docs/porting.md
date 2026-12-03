@@ -79,3 +79,10 @@ first with the cup empty, then with water.
 | The user's seat | `rammp-drink capture drink_deliver` |
 | The table | `workspace.*` (shared with feeding) |
 | The wrist camera moved | rammp-feeding's `rammp calibrate-wrist` (with the fork) |
+
+## Robot sessions
+
+rammp-feeding's session kit (its `docs/session-kit.md`) covers drinking too, through the shared state folder:
+- `rammp kit apply drink-set-down` (and the other `drink-*` presets) writes into `kit.yaml`, which drinking reads over `local.yaml` from this pin on; `rammp kit revert` undoes it.
+- `rammp kit eval drink` judges a drink's run.
+- Development code: `<state>/dev/rammp_feeding/` (feeding's modules) and `<state>/dev/rammp_drinking/` (this package's) are imported in place of the image's. Every start then prints `DEVELOPMENT CODE`. `RAMMP_NODES="feeding drinking" rammp-dev restart` restarts both nodes; `rammp-dev off` turns it off.
