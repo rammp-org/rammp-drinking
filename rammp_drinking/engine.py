@@ -70,16 +70,23 @@ class Drinking(CapabilityEngine):
 
     # ------------------------------------------------------------------ the engine contract
     def availability(self, instance_id, world_state):
-        """Fast, no side effects: a cup in the gripper (drink_state.json) or not."""
-        holding = self._holding()
-        return [ActionAvailability(action_id="pick_up_drink", available=not holding,
-                                   reason="the gripper already holds the cup" if holding else ""),
-                ActionAvailability(action_id="give_sip", available=holding,
-                                   reason="" if holding else "pick up the drink first"),
-                ActionAvailability(action_id="put_down_drink", available=holding,
-                                   reason="" if holding else "the gripper holds no cup"),
-                ActionAvailability(action_id="drink", available=not holding,
-                                   reason="the gripper already holds the cup" if holding else "")]
+        """rammp-drinking#6: pick_up_drink/drink are offered only while the gripper is empty; give_sip/
+        put_down_drink only while the gripper holds a drink (`gripper.holding`'s object looked up for its
+        `perception_class`, among this engine's own `perception_classes` -- not some other object).
+        `world_state_checking_bypass` (rammp-orchestrator#15), true by default, skips this gating and
+        reports every action available unconditionally."""
+        if world_state.get("world_state_checking_bypass", True):
+            return [ActionAvailability(action_id=a.action_id, available=True, reason="") for a in self.actions]
+        holding = (world_state.get("gripper") or {}).get("holding")
+        held_class = ((world_state.get("objects") or {}).get(holding) or {}).get("perception_class")
+        holding_drink = held_class in self.perception_classes
+        empty_why = "the gripper already holds the cup" if holding else ""
+        holding_why = "" if holding_drink else ("the gripper holds nothing to drink from" if not holding else
+                                                "the gripper holds something else, not a drink")
+        return [ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
+                ActionAvailability(action_id="give_sip", available=holding_drink, reason=holding_why),
+                ActionAvailability(action_id="put_down_drink", available=holding_drink, reason=holding_why),
+                ActionAvailability(action_id="drink", available=not holding, reason=empty_why)]
 
     def execute(self, action_id, params, ctx):
         if self.mock:                                        # (no hardware: the actions' results, nothing moves)
@@ -131,7 +138,9 @@ class Drinking(CapabilityEngine):
             arm = Arm(robot, held=Gripper())
             actions.recover(robot, arm)
             if action_id == "pick_up_drink":
-                return actions.pick_up(robot, arm, grip, step)
+                picked = actions.pick_up(robot, arm, grip, step)
+                self._write_holding(ctx, picked)
+                return picked
             if action_id == "give_sip":
                 if self._face is None:
                     from rammp_feeding.face import Face
@@ -141,18 +150,22 @@ class Drinking(CapabilityEngine):
                 return {"sip_given": True} if rc == 0 else {"sip_given": False, "declined": True}
             if action_id == "drink":
                 picked = actions.pick_up(robot, arm, grip, step)
+                self._write_holding(ctx, picked)
                 if self._face is None:
                     from rammp_feeding.face import Face
                     self._face = Face()
                 rc = actions.give_sip(robot, arm, self._face, step,
                                       open_timeout_s=float(config.cfg.node.open_mouth_timeout_s))
                 put = actions.put_down(robot, arm, grip, step)
+                self._write_put_down(ctx, put)
                 out = {"sip_given": rc == 0, "put_down": bool(put.get("put_down")),
                        "cup_xyz_m": picked.get("cup_xyz_m")}
                 if rc != 0:
                     out["declined"] = True
                 return out
-            return actions.put_down(robot, arm, grip, step)
+            put = actions.put_down(robot, arm, grip, step)
+            self._write_put_down(ctx, put)
+            return put
 
         try:
             result = ui.motion(f"{label}: the arm is moving.", do_work,
@@ -190,6 +203,19 @@ class Drinking(CapabilityEngine):
     def _label(self, action_id: str) -> str:
         return next(a.label for a in self.actions if a.action_id == action_id)
 
+    def _write_holding(self, ctx, picked: dict) -> None:
+        """rammp-drinking#6: a successful pick_up_drink (standalone, or the pick phase of drink) writes the
+        gripper to holding this instance (skipped without a tapped instance_id, e.g. a direct goal)."""
+        instance_id = getattr(self, "instance_id", "")
+        if picked.get("holding") and instance_id:
+            ctx.write_world_state(gripper={"holding": instance_id})
+
+    def _write_put_down(self, ctx, put: dict) -> None:
+        """rammp-drinking#6: a successful put_down_drink (standalone, or the put-down phase of drink) writes
+        the gripper back to empty."""
+        if put.get("put_down"):
+            ctx.write_world_state(gripper={"holding": None})
+
     def _mock(self, action_id, ctx) -> dict:
         """No hardware: a RunUI panel (progress + Stop) stands in for the arm actually moving, so the UI's
         behaviour (Stop, the final notice) can be exercised without it. Stop cancels like the orchestrator's own
@@ -203,6 +229,10 @@ class Drinking(CapabilityEngine):
                 ui.moving(f"{label} (mock)", pct, action_id)
                 time.sleep(0.5)
             self._mock_holding = action_id == "pick_up_drink" or (action_id == "give_sip" and self._mock_holding)
+            if action_id in ("pick_up_drink", "drink"):
+                self._write_holding(ctx, {"holding": True})
+            if action_id in ("put_down_drink", "drink"):
+                self._write_put_down(ctx, {"put_down": True})
             return {"pick_up_drink": {"holding": True}, "give_sip": {"sip_given": True},
                     "put_down_drink": {"put_down": True},
                     "drink": {"sip_given": True, "put_down": True}}[action_id]
