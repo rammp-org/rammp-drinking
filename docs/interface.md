@@ -44,12 +44,19 @@ Only while an action runs (each action's subscriptions are destroyed as it ends)
 ## Force switches
 
 rammp-feeding's force switches (its `docs/interface.md`, "Force switches") apply to the drink through
-`drinking.delivery`, plus one of drinking's own. All are off by default: with every one off nothing reads `/ee_state`
+`drinking.delivery`, plus drinking's own below. All are off by default: with every one off nothing reads `/ee_state`
 and the drink runs as before. None has been tried on a robot yet.
 
 | Setting | Default | On |
 | --- | --- | --- |
 | `drinking.set_down.use` | `false` | Setting the cup down: the force back up the way down over `along_n` (2.5 N) within `landed_within_m` (15 mm) of where it stood = landed (it lets go there; the fingers come out of the handle that much higher); higher, or across over `across_n` (3 N): stopped, the cup still held, reported |
+| `drinking.set_down.touch` | `false` | The set-down by touch (needs no other switch): fast to `slow_last_m` (30 mm) above a `window_m` (35 mm) round where the cup should land (where it stood + the hang the lift measured, 0 without `touch_bar`), then at `slow_mps` (10 mm/s) by rammp-feeding's `force.touch`: landed where the force back up passes `weight_fraction` (0.5) x the weight the lift felt (else `mug.weight_n`, else `along_n`). Logs "the cup landed N mm from where its hang puts it". Then the fingers lowered to `release_m` (6 mm) under where they held the bar (however low the cup hung) before they close; the session's handle where it now stands. Met above the window, across, or nothing by `window_m` under it: stopped, still held |
+| `drinking.set_down.yaw_back_deg`, `offset_m` | `0.0`, `[0, 0]` | Applied with or without the switches above: the set-down turned this far about the vertical through the handle and moved this far (base x, y), against the cup's walk per cycle. `rammp kit calc cup-walk` proposes them from the handle found before and after a set-down |
+| `drinking.touch_bar.use` | `false` | The closed fingers up from `inside_bottom` to the handle's top bar by touch (at most `extra_m` 20 mm past `inside_top`; met more than `within_m` 25 mm short: refused), stopped at `weight_fraction` x `mug.weight_n` (else `along_n` 1 N), backed off `back_off_m` (3 mm): the fingers open there and the session's handle moves to it (the found one kept as `found_handle`). The lift then starts by touch: its travel until the cup's weight is carried (at most `hang_max_m` 40 mm) is the hang, kept for the set-down |
+| `drinking.lift_check` | `use: false` | Now reads the weight once the force has settled: spread at most `settle_spread_n` (1 N) over `settle_window_s` (0.5 s), within `settle_timeout_s` (4 s; else stopped, still held), against `weight_fraction` x `mug.weight_n` (else `min_n` 1.5 N). Keeps the weight it felt (`cup_weight_n`) for the set-down. `settle_s` is gone |
+| `drinking.handle.z_from_table` | `false` | The found handle moved up its own face to the table's height + `mug.handle_centre_above_bottom_m` (refused without the table's height); across and its turn as found |
+| `drinking.grasp.release_position`, `release_speed` | `null` | Letting go after the set-down: the fingers to this position at this speed (null: `gripper_closed` at the gripper's own speed) |
+| `drinking.mug.weight_n` | `null` | The cup's weight on the arm (N): the thresholds above as fractions of it |
 | `drinking.delivery.guard_approach` | `false` | The approach stops on contact (4 N), backs off 30 mm, and the cup is taken back |
 | `drinking.delivery.guard_back_off` | `false` | The way back from the mouth waits while the cup is held (5 N), then goes on or stops there |
 | `drinking.delivery.sensitive_contact` | `false` | The driver's SENSITIVE contact thresholds for the approach and the sip |

@@ -9,7 +9,8 @@ delivery. `grip(position, speed, force)` commands the gripper (0 open .. 1 close
             drinking.lift_check: its weight felt on the way up, else stopped there, an error); a
             planned path round the base the short way to drink_hold (every path carrying the cup is the planner's
             HOLD_LEVEL). The session (drink_state.json) keeps the handle, the joints where the cup was lifted and the
-            paths run, for put_down
+            paths run, for put_down. With drinking.touch_bar: up to the top bar by touch (the session's handle moved to
+            it), and the lift's start by touch (the hang, kept)
   give_sip  a planned path to drink_deliver round the base the short way, carrying the cup; rammp_feeding's
             presentation (a face, an open mouth, the mouth measured once as it opens, one straight move to
             delivery.stop_m short of it); the cup held there drinking.sip_s; back straight to drink_deliver and the
@@ -18,8 +19,10 @@ delivery. `grip(position, speed, force)` commands the gripper (0 open .. 1 close
             sensitive contact thresholds round the sip; a compliant hold at the mouth: delivery.hold, not advised with
             a cup -- config/drinking.yaml)
   put_down  the lift's path retraced to where the cup was lifted; straight down to where it stood (drinking.set_down:
-            stopped when the table takes the cup, a miss reported); the fingers closed (it lets go); out_of_handle; the
-            pick's paths retraced, then home
+            stopped when the table takes the cup, a miss reported; set_down.touch: a slow last segment by touch round
+            where the hang puts the landing, the fingers then lowered off the bar; set_down.yaw_back_deg / offset_m:
+            where it is set down turned and moved); the fingers closed (it lets go); out_of_handle; the pick's paths
+            retraced, then home
   recover   after an action stopped mid-way: at the user, straight back to drink_deliver; the empty fingers at the
             session's handle, straight back out in front of it and up
 """
@@ -131,7 +134,15 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
     if "in" in run:
         arm.straight(*P["inside_bottom"], float(G.approach_mps), "into the handle", inside=("cup",), torque_stop=False)
     if "top" in run:
-        arm.straight(*P["inside_top"], float(G.approach_mps), "up against the handle", inside=("cup",), torque_stop=False)
+        if _on("touch_bar"):
+            h = _touch_bar(arm, h, s)
+            tz = table_z(h)
+            P = grasp_poses(h)
+            s.update(handle=h.to_json(), table_z=tz)
+            save_session(s)
+        else:
+            arm.straight(*P["inside_top"], float(G.approach_mps), "up against the handle", inside=("cup",),
+                         torque_stop=False)
     if "hold" in run:
         at = grip(float(G.gripper_open), float(G.open_speed), float(G.open_force))   # open inside the handle: the hold
         if at is None:
@@ -148,17 +159,24 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         arm.hold(Mug(h, tz))
         L = D().get("lift_check", None)
         before = force.zero(robot, "the lift's check") if L is not None and bool(L.get("use", False)) else None
+        if _on("touch_bar"):
+            s["hang_m"] = _hang(arm, P["lifted"][0] - arm.tool()[0])
+            save_session(s)
         arm.straight(*P["lifted"], float(G.lift_mps), "lift the cup", inside=("table",), carrying=True, torque_stop=False)
         s["lifted_joints"] = [float(v) for v in arm.q()]
         save_session(s)
         if before is not None:
-            time.sleep(float(L.settle_s))
-            rose = float(before[2] - force.zero(robot, "the lift's check")[2])   # (the cup's weight: the tool pulled down)
-            if rose < float(L.min_n):
+            after = force.settled(robot, "the lift's check", float(L.settle_window_s), float(L.settle_spread_n),
+                                  float(L.settle_timeout_s))
+            rose = float(before[2] - after[2])               # (the cup's weight: the tool pulled down)
+            least = _weight_n(L, float(L.min_n))
+            if rose < least:
                 raise MoveError("the cup did not rise with the fingers: %.1f N more down on the tool after the lift (at "
                                 "least %.1f) -- the fingers stopped on something else? Still held as far as we know: "
-                                "rammp-drink put-down" % (rose, float(L.min_n)))
+                                "rammp-drink put-down" % (rose, least))
             log.info("    the cup rose with the fingers: %.1f N more down on the tool", rose)
+            s["cup_weight_n"] = rose
+            save_session(s)
     if "carry" in run:
         arm.hold(Mug(h, tz))
         step("hold", 0.8, "Holding the cup")
@@ -283,6 +301,128 @@ def _sip(robot, arm: Arm) -> None:
             hold.save()
 
 
+def _on(name: str) -> bool:
+    S = D().get(name, None)
+    return S is not None and bool(S.get("use", False))
+
+
+def _weight_n(S, otherwise: float, felt: float | None = None) -> float:
+    """S.weight_fraction x the cup's weight (felt: the lift's reading; else drinking.mug.weight_n) where one is known,
+    else `otherwise`."""
+    w = felt if felt is not None else D().mug.get("weight_n", None)
+    return float(S.weight_fraction) * float(w) if w is not None else float(otherwise)
+
+
+def _touch_bar(arm: Arm, h: Handle, s: dict) -> Handle:
+    """drinking.touch_bar: the closed fingers from inside_bottom up the handle to its top bar's underside by touch,
+    backed off, the fingers open there. Returns the handle moved up or down its own x so its inside_top is where the
+    fingers stopped (the found one kept in s as found_handle, the datum as bar). A miss: MoveError, the fingers in the
+    handle (rammp-drink recover backs them out)."""
+    TB, G = D().touch_bar, D().grasp
+    T_top, _ = grasp_poses(h)["inside_top"]
+    T0, _ = arm.tool()
+    way = T_top - T0
+    dist = float(np.linalg.norm(way))
+    t = force.touch(arm, way, dist + float(TB.extra_m), "up against the handle", mps=float(TB.mps),
+                    along_n=_weight_n(TB, float(TB.along_n)), min_travel_m=max(0.0, dist - float(TB.within_m)),
+                    back_off_m=float(TB.back_off_m), inside=("cup",))
+    if t is None:
+        raise MoveError("up against the handle: nothing met %.0f mm up from the handle's bottom (inside_top %.0f mm) -- "
+                        "the fingers not under its top bar? Still closed, in front of the cup: rammp-drink recover"
+                        % (1000 * (dist + float(TB.extra_m)), 1000 * dist))
+    x = h.R[:, 0]
+    at = arm.tool()[0]
+    moved = float((at - T_top) @ x)
+    log.info("    the handle's top bar %.0f mm %s where it was found (the fingers %.0f mm under it)",
+             abs(1000 * moved), "above" if moved >= 0 else "below", 1000 * float(TB.back_off_m))
+    record.event("bar", tool_at=[float(v) for v in t.tool_at], moved_m=moved, overtravel_m=t.overtravel_m)
+    s["found_handle"] = h.to_json()
+    s["bar"] = dict(tool_at=[float(v) for v in t.tool_at], moved_m=moved, t=time.time())
+    return Handle(h.p + moved * x, h.R, h.points, h.score, h.size_m)
+
+
+def _hang(arm: Arm, way) -> float:
+    """drinking.touch_bar: the lift's start by touch, up `way` at touch_bar.mps: the travel until the fingers carry the
+    cup (the force back down past touch_bar's threshold) -- how far under where it was held the cup hangs from them,
+    returned. Nothing carried in hang_max_m: MoveError, stopped there."""
+    TB = D().touch_bar
+    t = force.touch(arm, way, float(TB.hang_max_m), "the cup onto the fingers", mps=float(TB.mps),
+                    along_n=_weight_n(TB, float(TB.along_n)), inside=("table",), carrying=True)
+    if t is None:
+        raise MoveError("the cup onto the fingers: its weight not felt in %.0f mm up -- the fingers not under the "
+                        "handle's top bar? Still in the handle, the fingers open: rammp-drink put-down"
+                        % (1000 * float(TB.hang_max_m)))
+    log.info("    the cup hangs %.0f mm under where the fingers held it", 1000 * t.travelled_m)
+    record.event("hang", hang_m=t.travelled_m)
+    return float(t.travelled_m)
+
+
+def corrected(h: Handle) -> Handle:
+    """h turned drinking.set_down.yaw_back_deg about the base's vertical through it and moved offset_m (base x, y):
+    where the cup is set down (rammp kit calc cup-walk). Both 0: h itself."""
+    S = D().get("set_down", None)
+    yaw = float(S.get("yaw_back_deg", 0.0) or 0.0) if S is not None else 0.0
+    off = list(S.get("offset_m", None) or [0.0, 0.0]) if S is not None else [0.0, 0.0]
+    if yaw == 0.0 and not any(float(v) for v in off):
+        return h
+    c, sn = np.cos(np.radians(yaw)), np.sin(np.radians(yaw))
+    Rz = np.array([[c, -sn, 0.0], [sn, c, 0.0], [0.0, 0.0, 1.0]])
+    log.info("    the set-down turned %.1f deg and moved (%.0f, %.0f) mm from where the cup was picked up", yaw,
+             1000 * float(off[0]), 1000 * float(off[1]))
+    return Handle(h.p + np.array([float(off[0]), float(off[1]), 0.0]), Rz @ h.R, h.points, h.score, h.size_m)
+
+
+def _set_down_touch(arm: Arm, h: Handle, tz, s: dict) -> tuple[Handle, float | None]:
+    """drinking.set_down.touch: fast (guarded as set_down) to slow_last_m above a window_m round where the cup should
+    land (inside_top + its hang, s["hang_m"]), then by touch at slow_mps to window_m under it: landed where the table
+    takes weight_fraction of the cup's weight. The fingers then lowered to release_m under the bar (however low it
+    hung), and the handle as it now stands returned (with the table's top). Met above the window, across, or nothing:
+    MoveError, still held."""
+    S, G = D().set_down, D().grasp
+    label = "set the cup down"
+    T, R = grasp_poses(h)["inside_top"]
+    up = h.R[:, 0] / np.linalg.norm(h.R[:, 0])
+    hang = s.get("hang_m", None)
+    E = T + up * float(hang or 0.0)                          # the fingers where the table should take the cup
+    win, slow = float(S.window_m), float(S.slow_last_m)
+    above = min(float((arm.tool()[0] - E) @ up), win + slow)
+    F = E + up * above
+    g = force.ForceGuard(arm.robot, label, axis=F - arm.tool()[0], along_n=float(S.along_n),
+                         across_n=float(S.across_n)).start()
+    try:
+        arm.straight(F, R, float(G.lift_mps), label, inside=("table",), carrying=True, torque_stop=False, check=g)
+    except MoveError as e:
+        if g.hit is None:
+            raise
+        raise MoveError("%s STOPPED: %.1f N on the way down, %.0f mm above where it should land -- something under or "
+                        "beside the cup? still held, nothing pushed" % (
+                            label, g.hit["along_n"] if g.hit["kind"] == "along" else g.hit["across_n"],
+                            1000 * float((arm.tool()[0] - E) @ up))) from e
+    finally:
+        g.save()
+    t = force.touch(arm, -up, above + win, label + " slowly", mps=float(S.slow_mps),
+                    along_n=_weight_n(S, float(S.along_n), s.get("cup_weight_n")), across_n=float(S.across_n),
+                    min_travel_m=max(0.0, above - win), inside=("table",), carrying=True)
+    if t is None:
+        raise MoveError("%s: nothing took the cup's weight by %.0f mm under where it should land -- no table there? "
+                        "still held" % (label, 1000 * win))
+    landed = float((np.asarray(t.tool_at) - T) @ up)         # above where the fingers held it at the pick
+    off = landed - float(hang or 0.0)
+    log.info("    the cup landed %d mm from where its hang puts it (%d mm above where it stood; hang %s)",
+             round(1000 * off), round(1000 * landed), "%d mm" % round(1000 * hang) if hang is not None else "not measured")
+    shift = off if hang is not None else min(0.0, landed)    # the table that much higher (lower) than at the pick
+    h2 = Handle(h.p + shift * up, h.R, h.points, h.score, h.size_m)
+    tz2 = float(tz) + shift if tz is not None else tz
+    arm.hold(Gripper(tz2, h2))                               # (the cup stands: the fingers in its handle)
+    low = T + up * (shift - float(S.release_m))
+    if float((arm.tool()[0] - low) @ up) > 0.0:
+        arm.straight(low, R, float(G.approach_mps), "the fingers off the handle's bar", inside=("cup",),
+                     torque_stop=False)
+    record.event("landed", landed_m=landed, off_m=off, hang_m=hang, shift_m=shift)
+    s["landed"] = dict(landed_m=landed, off_m=off, shift_m=shift, t=time.time())
+    return h2, tz2
+
+
 def _set_down(arm: Arm, T, R, mps: float) -> float:
     """Straight down to where the cup stood (T, R). With drinking.set_down: stopped when the force back up the way
     down passes along_n (the table taking the cup) within landed_within_m of T -- landed, the metres short returned; a
@@ -335,14 +475,30 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         if not arm.retrace(s.get("to_hold"), "over where the cup stood"):
             arm.travel(q_lift, "over where the cup stood", carrying=True, level=True)
     if "lower" in run:
-        short = _set_down(arm, *P["inside_top"], float(G.lift_mps))
+        hc = corrected(h)
+        if hc is not h:
+            h, P = hc, grasp_poses(hc)
+            s.update(handle=h.to_json())
+            save_session(s)
+        S = D().get("set_down", None)
+        short = 0.0
+        if S is not None and bool(S.get("touch", False)):
+            h, tz = _set_down_touch(arm, h, tz, s)
+            s.update(handle=h.to_json(), table_z=tz)
+            save_session(s)
+        else:
+            short = _set_down(arm, *P["inside_top"], float(G.lift_mps))
         if short > 0.0:                                      # landed higher: the handle (and the table) is that much
             h = Handle(h.p + short * h.R[:, 0], h.R, h.points, h.score, h.size_m)   # higher (up the handle) -- the
             tz = float(tz) + short if tz is not None else tz                          # fingers come out of it there
             s.update(handle=h.to_json(), table_z=tz)
             save_session(s)
     if "release" in run:
-        grip(float(G.gripper_closed))                        # the fingers close: it lets go
+        if G.get("release_position", None) is None and G.get("release_speed", None) is None:
+            grip(float(G.gripper_closed))                    # the fingers close: it lets go
+        else:
+            grip(float(G.gripper_closed if G.get("release_position", None) is None else G.release_position),
+                 None if G.get("release_speed", None) is None else float(G.release_speed))
         s.update(holding=False, handle=h.to_json(), table_z=tz)
         save_session(s)
         arm.hold(Gripper(tz, h))

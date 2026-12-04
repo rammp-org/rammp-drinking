@@ -225,7 +225,27 @@ def find(robot, arm, out: Path | None = None) -> Handle:
         raise RuntimeError(why)
     log.info("  the handle at (%.3f %.3f %.3f), its face %.0f deg off level toward the camera; %d points, SAM3 %.2f",
              *best.p, np.degrees(np.arcsin(abs(best.R[2, 2]))), best.points, best.score)
+    if bool(H.get("z_from_table", False)):
+        best = on_table(best)
     return best
+
+
+def on_table(h: Handle) -> Handle:
+    """drinking.handle.z_from_table: h moved along its own x (up the handle: across and its turn as found) to the cup's
+    table + mug.handle_centre_above_bottom_m. RuntimeError without the table's height or with the handle lying down."""
+    from rammp_drinking.mug import cup_table
+    th = cup_table()[0]
+    if th is None:
+        raise RuntimeError("drinking.handle.z_from_table needs the table's height (drinking.table.height_m, else "
+                           "workspace.table_height_m: rammp kit calc touch-off)")
+    x = h.R[:, 0]
+    if abs(x[2]) < 0.5:
+        raise RuntimeError("drinking.handle.z_from_table: the handle's up %.0f deg off vertical -- the cup not standing?"
+                           % np.degrees(np.arccos(min(1.0, abs(x[2])))))
+    dz = float(th) + float(D().mug.handle_centre_above_bottom_m) - float(h.p[2])
+    log.info("  the handle's height from the table: moved %+.0f mm up its face", 1000 * dz / x[2])
+    record.event("handle_z_from_table", found_z=float(h.p[2]), moved_m=dz / float(x[2]))
+    return Handle(h.p + x * dz / x[2], h.R, h.points, h.score, h.size_m)
 
 
 def _level(R: np.ndarray) -> np.ndarray:
