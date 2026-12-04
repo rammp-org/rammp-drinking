@@ -3,8 +3,12 @@ the arm's checks take it, the planner's world, the session, and the engine's ava
 
 from __future__ import annotations
 
+import ast
 import math
+import types
 import unittest
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import fixture  # noqa: F401  (the test site: before rammp_drinking is imported)
 import numpy as np  # noqa: E402
@@ -263,6 +267,117 @@ class Session(unittest.TestCase):
         self.assertEqual(config.unmeasured(), [])
         for n in cfg.drinking.poses:
             self.assertTrue(config.captured(n))
+
+
+ENGINE_PY = Path(__file__).resolve().parents[1] / "rammp_drinking" / "engine.py"
+
+
+@dataclass
+class _Action:
+    action_id: str
+    label: str
+    params_schema: dict = field(default_factory=dict)
+    sticky_followup: bool = False
+    perception_classes: list = field(default_factory=list)
+
+
+class _ActionAvailability:
+    def __init__(self, action_id, available, reason=""):
+        self.action_id, self.available, self.reason = action_id, available, reason
+
+
+def _load_drinking():
+    """Drinking's availability()/_write_holding()/_write_put_down(), with only the actions/perception_classes
+    class-level assigns, loaded through `ast` (engine.py imports capability_engine/capability_ui/
+    rammp_orchestrator_interfaces at module level -- ROS packages not installed in this offline-CI
+    environment)."""
+    tree = ast.parse(ENGINE_PY.read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Drinking")
+    cls.bases = []
+    methods = {"availability", "_write_holding", "_write_put_down"}
+    keep_assigns = {"actions", "perception_classes", "display_name", "required_resources"}
+    cls.body = [n for n in cls.body
+                if (isinstance(n, ast.FunctionDef) and n.name in methods)
+                or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in keep_assigns)]
+    scope = {"Action": _Action, "ActionAvailability": _ActionAvailability}
+    exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(ENGINE_PY), "exec"), scope)
+    return scope["Drinking"]
+
+
+def _node(instance_id="cup_1"):
+    cls = _load_drinking()
+    node = cls.__new__(cls)
+    node.instance_id = instance_id
+    return node
+
+
+class Availability(unittest.TestCase):
+    """rammp-drinking#6: pick_up_drink/drink need the gripper empty; give_sip/put_down_drink need it holding a
+    drink (this engine's own perception_classes), gated behind world_state_checking_bypass (default True)."""
+
+    def setUp(self):
+        self.node = _node()
+
+    def test_bypass_defaults_true_and_reports_everything_available(self):
+        got = self.node.availability("cup_1", {})
+        self.assertEqual({a.action_id for a in got}, {"pick_up_drink", "give_sip", "put_down_drink", "drink"})
+        self.assertTrue(all(a.available for a in got))
+
+    def test_an_empty_gripper_allows_pick_up_and_drink_refuses_sip_and_put_down(self):
+        world_state = {"world_state_checking_bypass": False, "gripper": {}}
+        got = {a.action_id: a for a in self.node.availability("cup_1", world_state)}
+        self.assertTrue(got["pick_up_drink"].available)
+        self.assertTrue(got["drink"].available)
+        self.assertFalse(got["give_sip"].available)
+        self.assertFalse(got["put_down_drink"].available)
+
+    def test_holding_the_cup_allows_sip_and_put_down_refuses_pick_up_and_drink(self):
+        world_state = {"world_state_checking_bypass": False, "gripper": {"holding": "cup_1"},
+                       "objects": {"cup_1": {"perception_class": "mug"}}}
+        got = {a.action_id: a for a in self.node.availability("cup_1", world_state)}
+        self.assertFalse(got["pick_up_drink"].available)
+        self.assertFalse(got["drink"].available)
+        self.assertTrue(got["give_sip"].available)
+        self.assertTrue(got["put_down_drink"].available)
+
+    def test_holding_something_else_refuses_sip_and_put_down(self):
+        world_state = {"world_state_checking_bypass": False, "gripper": {"holding": "plate_1"},
+                       "objects": {"plate_1": {"perception_class": "plate"}}}
+        got = {a.action_id: a for a in self.node.availability("cup_1", world_state)}
+        self.assertFalse(got["give_sip"].available)
+        self.assertFalse(got["put_down_drink"].available)
+        self.assertIn("not a drink", got["give_sip"].reason)
+
+
+class WorldStateWrites(unittest.TestCase):
+    """rammp-drinking#6: a successful pick_up_drink writes gripper.holding to the tapped instance; a successful
+    put_down_drink clears it. Both are skipped when the underlying action result says it didn't happen."""
+
+    def setUp(self):
+        self.node = _node()
+        self.writes = []
+        self.ctx = types.SimpleNamespace(write_world_state=lambda **kw: self.writes.append(kw))
+
+    def test_write_holding_records_the_instance_id_once_picked_up(self):
+        self.node._write_holding(self.ctx, {"holding": True})
+        self.assertEqual(self.writes, [{"gripper": {"holding": "cup_1"}}])
+
+    def test_write_holding_is_skipped_when_not_holding(self):
+        self.node._write_holding(self.ctx, {"holding": False})
+        self.assertEqual(self.writes, [])
+
+    def test_write_holding_is_skipped_without_a_tapped_instance(self):
+        self.node.instance_id = ""
+        self.node._write_holding(self.ctx, {"holding": True})
+        self.assertEqual(self.writes, [])
+
+    def test_write_put_down_clears_the_gripper(self):
+        self.node._write_put_down(self.ctx, {"put_down": True})
+        self.assertEqual(self.writes, [{"gripper": {"holding": None}}])
+
+    def test_write_put_down_is_skipped_when_not_put_down(self):
+        self.node._write_put_down(self.ctx, {"put_down": False})
+        self.assertEqual(self.writes, [])
 
 
 if __name__ == "__main__":
