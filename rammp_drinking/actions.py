@@ -5,7 +5,8 @@ delivery. `grip(position, speed, force)` commands the gripper (0 open .. 1 close
   pick_up   the fingers closed; a planned path to drink_gaze; the handle and its opening found (handle.find, kept in the
             session); the arm shape in front of the handle nearest the arm's own, a planned path grasp.rise_m above it,
             straight down in front of it, into the opening and up under its top; the fingers opened slowly: stopped by
-            the handle, the hold -- opened fully, it missed (out_of_handle, an error); straight up with the cup; a
+            the handle, the hold -- opened fully, it missed (out_of_handle, an error); straight up with the cup (with
+            drinking.lift_check: its weight felt on the way up, else stopped there, an error); a
             planned path round the base the short way to drink_hold (every path carrying the cup is the planner's
             HOLD_LEVEL). The session (drink_state.json) keeps the handle, the joints where the cup was lifted and the
             paths run, for put_down
@@ -145,9 +146,19 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         save_session(s)                                      # (held from here: a later stop puts it down from here on)
     if "lift" in run:
         arm.hold(Mug(h, tz))
+        L = D().get("lift_check", None)
+        before = force.zero(robot, "the lift's check") if L is not None and bool(L.get("use", False)) else None
         arm.straight(*P["lifted"], float(G.lift_mps), "lift the cup", inside=("table",), carrying=True, torque_stop=False)
         s["lifted_joints"] = [float(v) for v in arm.q()]
         save_session(s)
+        if before is not None:
+            time.sleep(float(L.settle_s))
+            rose = float(before[2] - force.zero(robot, "the lift's check")[2])   # (the cup's weight: the tool pulled down)
+            if rose < float(L.min_n):
+                raise MoveError("the cup did not rise with the fingers: %.1f N more down on the tool after the lift (at "
+                                "least %.1f) -- the fingers stopped on something else? Still held as far as we know: "
+                                "rammp-drink put-down" % (rose, float(L.min_n)))
+            log.info("    the cup rose with the fingers: %.1f N more down on the tool", rose)
     if "carry" in run:
         arm.hold(Mug(h, tz))
         step("hold", 0.8, "Holding the cup")

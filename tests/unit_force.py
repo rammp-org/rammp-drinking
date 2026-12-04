@@ -129,6 +129,35 @@ class SetDown(unittest.TestCase):
         self.assertTrue(config.session()["holding"])
 
 
+class LiftCheck(unittest.TestCase):
+    def _pick(self, weighs: bool):
+        config.save_session({})
+        sc = CupScene()
+        robot = CupRobot(sc, captured("home"))
+        arm = Arm(robot, kin=robot.kin, held=Gripper())
+        grip.calls = []
+        actions.pick_up(robot, arm, grip, stop_after="hold")
+        stood = grasp_poses(Handle.from_json(config.session()["handle"]))["inside_top"][0][2]
+        robot.wrench_fn = lambda r: noise() + (CUP_N if weighs and tool_z(r) > stood + 0.01 else 0)
+        with setting({"drinking.lift_check.use": True}):
+            return robot, arm, actions.pick_up(robot, arm, grip, start_at="lift")
+
+    def test_the_cups_weight_felt_the_pick_goes_on(self):
+        robot, arm, out = self._pick(True)
+        self.assertTrue(out["holding"])
+        self.assertGreater(robot.ee_reads, 10)
+
+    def test_no_weight_stops_at_the_lift_still_held_and_put_down_recovers(self):
+        with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: -?\\d+\\.\\d N .* put-down"):
+            self._pick(False)
+        self.assertTrue(config.session()["holding"])
+        sc = CupScene()
+        robot = CupRobot(sc, config.session()["lifted_joints"])
+        arm = Arm(robot, kin=robot.kin, held=Gripper())
+        self.assertTrue(actions.put_down(robot, arm, grip)["put_down"])
+        self.assertEqual(config.session(), {})
+
+
 class Sip(unittest.TestCase):
     def test_the_whole_drink_with_every_switch_on(self):
         sc, robot, arm, truth = picked()

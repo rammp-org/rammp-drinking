@@ -92,6 +92,94 @@ class Opening(unittest.TestCase):
         self.assertIsNone(H.opening(np.zeros((480, 640), bool), arm, None, np.zeros(3), np.eye(3)))
 
 
+class Window(unittest.TestCase):
+    """handle.window_m set: the front face only, the window placed from its top edge and nearer side, a filled mask
+    refused. A ring 1 m ahead of the camera (600 px focal): its window rows 140..300, columns 240..380, the bottom 20 rows
+    hidden (the sill's top face, seen from above)."""
+    SIZE = [160 / 600, 140 / 600]
+
+    @staticmethod
+    def ring(filled=False, hidden=20, dv=0):
+        m = np.zeros((480, 640), bool)
+        m[100 + dv:320 + dv, 200:420] = True
+        if not filled:
+            m[140 + dv:300 + dv - hidden, 240:380] = False
+        return m
+
+    def test_the_front_face_not_the_faces_behind_it(self):
+        from rammp_drinking.handle import front_face
+        rng = np.random.default_rng(3)
+        yaw = math.radians(10)
+        n, a = np.array([-math.cos(yaw), -math.sin(yaw), 0.0]), np.array([-math.sin(yaw), math.cos(yaw), 0.0])
+        c = np.array([0.6, 0.1, 0.25])
+        face = c + rng.uniform(-0.044, 0.044, 1500)[:, None] * a + rng.uniform(-0.1, 0.1, 1500)[:, None] * [0, 0, 1]
+        top = c + rng.uniform(-0.044, 0.044, 900)[:, None] * a - rng.uniform(0, 0.014, 900)[:, None] * n + [0, 0, 0.1]
+        back = c - 0.08 * n + rng.uniform(-0.03, 0.03, (300, 3))           # a fat mask's background
+        pts = np.vstack([face, top, back]) + rng.normal(0, 0.002, (2700, 3))
+        first = Rotation.from_euler("z", 15, degrees=True).apply(n) + [0, 0, 0.3]   # a first normal 15 deg off, tilted
+        p, R = front_face(pts, c + 0.4 * n + [0, 0, 0.3], first)
+        self.assertGreater(R[:, 2] @ n, math.cos(math.radians(1.0)))
+        self.assertLess(abs(float((p - c) @ n)), 0.0015)
+        self.assertTrue(np.allclose(R[:, 0], [0, 0, 1]))
+        self.assertAlmostEqual(np.linalg.det(R), 1.0, places=6)
+
+    def _window(self, mask):
+        import types
+        from rammp_drinking import handle as H
+        from rammp_feeding import scene
+        colour = types.SimpleNamespace(fx=600.0, fy=600.0, cx=320.0, cy=240.0)
+        arm = types.SimpleNamespace(cam=types.SimpleNamespace(colour=colour))
+        R = np.stack([[0, -1.0, 0], [-1.0, 0, 0], [0, 0, -1.0]], 1)        # up the image, its face to the camera
+        pose, scene.camera_pose = scene.camera_pose, lambda a, q: (np.zeros(3), np.eye(3))
+        try:
+            return H.window(mask, arm, None, np.array([0.0, 0.0, 1.0]), R, self.SIZE)
+        finally:
+            scene.camera_pose = pose
+
+    def test_placed_from_its_top_edge_not_its_visible_middle(self):
+        p = self._window(self.ring())
+        self.assertTrue(np.allclose(p, [(310 - 320) / 600, (220 - 240) / 600, 1.0], atol=0.003), p)   # rows 140..300
+
+    def test_a_filled_mask_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "no opening like the handle's 267 x 233 mm window"):
+            self._window(self.ring(filled=True))
+        with self.assertRaisesRegex(ValueError, "no opening like"):         # an opening far smaller than the window
+            m = self.ring(filled=True)
+            m[200:230, 300:330] = False
+            self._window(m)
+
+    def test_find_refuses_a_filled_mask_only_with_the_switch(self):
+        import types
+        from rammp_drinking import handle as H
+        from rammp_feeding import config as feeding_config, scene
+        from rammp_feeding.camera import CameraModel, Intrinsics
+        intr = Intrinsics(600.0, 600.0, 320.0, 240.0, 640, 480)
+        arm = types.SimpleNamespace(q=lambda: None, cam=CameraModel(intr, intr, np.eye(4)))
+        o, Rc = np.array([0.0, 0.0, 0.3]), np.stack([[0, -1.0, 0], [0, 0, -1.0], [1.0, 0, 0]], 1)   # looking along x
+
+        def robot(mask):
+            depth = np.where(mask, 1000.0, 0.0).astype(np.float32)          # a flat plate 1 m ahead
+            det = types.SimpleNamespace(label="handle", score=0.9, mask=mask, box=[200, 160, 420, 380])
+            cam = types.SimpleNamespace(frame=lambda after=None: (0, np.zeros((480, 640, 3), np.uint8)),
+                                        depth_median=lambda n, since, wait_s=0: depth)
+            return types.SimpleNamespace(cameras={"camera": cam}, detect=lambda *a: [det])
+        pose, scene.camera_pose = scene.camera_pose, lambda a, q=None: (o, Rc)
+        old = cfg.drinking.handle.get("window_m", None), cfg.drinking.handle.inlier_m
+        feeding_config._set(cfg, "drinking.handle.inlier_m", 0.5)          # (the whole ring: 37 cm across here)
+        try:
+            self.assertIsNotNone(H.find(robot(self.ring(filled=True, dv=60)), arm))   # off: the outline's centre
+            feeding_config._set(cfg, "drinking.handle.window_m", self.SIZE)
+            h = H.find(robot(self.ring(dv=60)), arm)            # (the window below the camera: seen from above)
+            self.assertTrue(np.allclose(h.p, [1.0, 10 / 600, 0.3 - 40 / 600], atol=0.003), h.p)   # rows 200..360
+            self.assertTrue(np.allclose(h.R[:, 2], [-1, 0, 0], atol=1e-3))
+            with self.assertRaisesRegex(RuntimeError, "no opening like the handle's"):
+                H.find(robot(self.ring(filled=True, dv=60)), arm)
+        finally:
+            feeding_config._set(cfg, "drinking.handle.window_m", old[0])
+            feeding_config._set(cfg, "drinking.handle.inlier_m", old[1])
+            scene.camera_pose = pose
+
+
 class Table(unittest.TestCase):
     def test_the_site_table_unless_the_cup_has_its_own(self):
         th, ext = cup_table()
