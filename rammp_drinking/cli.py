@@ -196,7 +196,7 @@ def main(argv=None) -> int:
         s = config.session()
         if s.get("holding") and not config.unmeasured():
             arm.hold(Mug(*actions._held(s)))
-        if c in ("gripper", "pick", "put-down", "drink"):
+        if c in ("gripper", "pick", "sip", "put-down", "drink"):
             grip, end = gripper(robot)
         if c == "check":
             rc = check(robot, arm)
@@ -233,7 +233,8 @@ def main(argv=None) -> int:
             from rammp_feeding.face import Face
             wo = True if a.wait_open else (False if a.no_wait_open else None)
             rc = actions.give_sip(robot, arm, Face(), out=record.stage("sip"), wait_open=wo,
-                                  pre_approach_wait_s=a.wait_s, start_at=start_at, stop_after=stop_after)
+                                  pre_approach_wait_s=a.wait_s, start_at=start_at, stop_after=stop_after,
+                                  fingers=grip.position)
         elif c == "put-down":
             log.info("  %s", actions.put_down(robot, arm, grip, start_at=start_at, stop_after=stop_after))
         elif c == "drink":
@@ -241,7 +242,7 @@ def main(argv=None) -> int:
             wo = True if a.wait_open else (False if a.no_wait_open else None)
             log.info("  %s", actions.pick_up(robot, arm, grip, out=record.stage("pick")))
             rc = actions.give_sip(robot, arm, Face(), out=record.stage("sip"), wait_open=wo,
-                                  pre_approach_wait_s=a.wait_s)
+                                  pre_approach_wait_s=a.wait_s, fingers=grip.position)
             log.info("  %s", actions.put_down(robot, arm, grip))
         elif c == "home":
             if config.session().get("holding"):

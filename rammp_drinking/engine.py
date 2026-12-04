@@ -146,7 +146,8 @@ class Drinking(CapabilityEngine):
                     from rammp_feeding.face import Face
                     self._face = Face()
                 rc = actions.give_sip(robot, arm, self._face, step,
-                                      open_timeout_s=float(config.cfg.node.open_mouth_timeout_s))
+                                      open_timeout_s=float(config.cfg.node.open_mouth_timeout_s),
+                                      fingers=grip.position)
                 return {"sip_given": True} if rc == 0 else {"sip_given": False, "declined": True}
             if action_id == "drink":
                 picked = actions.pick_up(robot, arm, grip, step)
@@ -155,7 +156,8 @@ class Drinking(CapabilityEngine):
                     from rammp_feeding.face import Face
                     self._face = Face()
                 rc = actions.give_sip(robot, arm, self._face, step,
-                                      open_timeout_s=float(config.cfg.node.open_mouth_timeout_s))
+                                      open_timeout_s=float(config.cfg.node.open_mouth_timeout_s),
+                                      fingers=grip.position)
                 put = actions.put_down(robot, arm, grip, step)
                 self._write_put_down(ctx, put)
                 out = {"sip_given": rc == 0, "put_down": bool(put.get("put_down")),

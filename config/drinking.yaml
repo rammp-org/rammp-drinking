@@ -72,6 +72,18 @@ drinking:
       window_s: 0.5             # ends on 0.3 s without a 0.002 step: the twin's cup crept them open 1.0 -> 0.59 over 9 s
       band: 0.01                # in stick-slip, the loop ending at 0.64): their position within band for window_s, else
       timeout_s: 3.0            # still moving after timeout_s -- a miss (closed, backed out). window_s 0: as before
+    held_check:                 # the cup still in the fingers: their position against where the hold left them
+      use: true                 # (held_at; rammp_feeding's utensil.pick.held_check rule) -- more than tol off, or open
+      tol: 0.05                 # within lock_margin: not held (event cup_held), the action FAILS (open: the session no
+                                # longer holds the cup). At the end of the lift, before the swing to the user and before
+                                # the approach. ON by default: a pick that ends with the fingers open never succeeds
+                                # (the twin: front-edge seats SUCCEEDED, the fingers at 0.02, the cup on the table). No
+                                # position served: not checked, logged. false: as before
+      put_down: true            # also before the set-down moves (with use): refused where the fingers read as not
+                                # holding (the same rule), nothing moved toward the table, the session no longer holds
+                                # the cup (pick_up_drink again). The twin, 6 of 6 put-downs after a slipped or dropped
+                                # cup: the fingers pressed into the cup standing or tipped under them, 14-72 mm short,
+                                # 1.5-5.65 deg joint errors, ended only by the driver's goal tolerance. false: as before
     release_position: null      # letting go after the set-down: the fingers to this (0 open .. 1 closed; null:
     release_speed: null         # gripper_closed) at this speed (a fraction; null: the gripper's own) -- slower or partly
                                 # closed turns the standing cup less as they leave the posts (the twin: 1.3-3.4 deg)

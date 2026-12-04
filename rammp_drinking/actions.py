@@ -172,7 +172,8 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             raise MoveError("missed the handle: the fingers opened fully (%.2f) -- closed again and backed out" % at)
         else:
             log.info("    the fingers stopped at %.2f (open %.2f): the handle between them", at, float(G.gripper_open))
-        s.update(holding=True, handle=h.to_json(), table_z=tz, t=time.time())
+        s.update(holding=True, handle=h.to_json(), table_z=tz, t=time.time(), held_at=at)   # (held_at: the hold value
+                                                             # drinking.grasp.held_check compares with)
         if before is not None:                               # the opened fingers' push on the handle, at the same pose
             push = float(force.zero(robot, "the fingers open in the handle")[2] - before[2])   # (no pose drift)
             log.info("    the opened fingers push %+.1f N (up) on the tool", push)
@@ -186,9 +187,12 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         arm.straight(*P["lifted"], float(G.lift_mps), "lift the cup", inside=("table",), carrying=True, torque_stop=False)
         s["lifted_joints"] = [float(v) for v in arm.q()]
         save_session(s)
+        check_held(getattr(grip, "position", None), "at the end of the lift", s)
     if "carry" in run:
         arm.hold(Mug(h, tz))
         step("hold", 0.8, "Holding the cup")
+        if "lift" not in run:                                # (resumed at the carry: the lift's check here)
+            check_held(getattr(grip, "position", None), "before the carry", s)
         arm.travel(captured("drink_hold"), "to drink_hold", carrying=True, level=True, short_way=True)
         s["to_hold"] = arm.last_run
         save_session(s)
@@ -210,10 +214,12 @@ def back(robot, arm: Arm, way=None) -> None:
 
 def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = None, wait_open: bool | None = None,
              open_timeout_s: float | None = None, pre_approach_wait_s: float | None = None,
-             start_at: str = "", stop_after: str = "") -> int:
+             start_at: str = "", stop_after: str = "", fingers: Callable[[], float | None] | None = None) -> int:
     """0: the sip given; 7: the user did not open their mouth (the cup taken back).
     Steps (SIP_STEPS): swing -> look -> wait -> approach -> sip -> back.
-    Drinking defaults to wait_open=True, pre_approach_wait_s=0.0, stop_m=0.10, sip_s=5.0."""
+    Drinking defaults to wait_open=True, pre_approach_wait_s=0.0, stop_m=0.10, sip_s=5.0.
+    fingers: the gripper's position reader, for drinking.grasp.held_check before the swing and before the approach
+    (None: not checked, logged)."""
     from rammp_feeding.deliver import _load_mouth, approach, observe_mouth, wait_before_approach
     run = _slice(SIP_STEPS, start_at, stop_after)
     s = dict(session())
@@ -228,6 +234,7 @@ def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = No
 
     if "swing" in run:
         step("swing", 0.1, "Bringing the drink over")
+        check_held(fingers, "before the swing to the user", s, then="stopped at drink_hold, nothing taken to the user")
         arm.travel(captured("drink_deliver"), "to drink_deliver", carrying=True, level=True, short_way=True)
         way = arm.last_run
         s["to_deliver"] = way
@@ -260,6 +267,7 @@ def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = No
         if mouth is None:
             raise MoveError("no measured mouth yet -- run `rammp-drink sip --start-at look --stop-after look` first")
         try:
+            check_held(fingers, "before the approach", s, then="not taken to the mouth")
             approach(arm, mouth)
         except MoveError as e:
             if "back" in run:
@@ -330,6 +338,60 @@ def _let_go(robot, s: dict) -> None:
 def _on(name: str) -> bool:
     S = D().get(name, None)
     return S is not None and bool(S.get("use", False))
+
+
+class CupLost(MoveError):
+    """drinking.grasp.held_check: the fingers no longer where the hold put them -- the cup not (well) held."""
+
+
+def check_held(read: Callable[[], float | None] | None, where: str, s: dict, then: str = "stopped here",
+               put_down: bool = False) -> None:
+    """drinking.grasp.held_check (on by default): the cup still in the fingers -- at the end of the lift, before the
+    swing to the user, before the approach, and (held_check.put_down, on by default) before the set-down moves -- the
+    put-down refused, and the session no longer holding the cup, open or slipped (pick_up_drink again). rammp_feeding's
+    fork.check_held rule on the cup's hold: the fingers' position now (read: the gripper's re-reader) against where
+    the hold put them (the session's held_at) -- more than held_check.tol off, or open within lock_margin of
+    gripper_open (nothing between them; judged with no hold value kept too): CupLost. Open, the session no longer
+    holds the cup (nothing in the fingers; the next pick closes them); moved but not open, it still does (the cup may
+    hang on: put-down sets it down). No position served: not checked, logged. Each check an event (cup_held)."""
+    G = D().grasp
+    HC = G.get("held_check", None) or {}
+    if not bool(HC.get("use", False)):
+        return
+    tol = float(HC.get("tol", 0.05))
+    ref = s.get("held_at")
+    at = None if read is None else read()
+    if at is None:
+        log.info("    the cup in the fingers %s: not checked (no position served)", where)
+        record.event("cup_held", where=where, ok=None, at=None, ref=ref)
+        return
+    open_ = float(at) < float(G.gripper_open) + float(G.lock_margin)
+    off = None if ref is None else abs(float(at) - float(ref))
+    ok = not open_ and (off is None or off <= tol)
+    record.event("cup_held", where=where, ok=ok, at=float(at), ref=ref, tol=tol, open=open_)
+    if ok:
+        log.info("    the cup in the fingers %s: at %.4f (%s)", where, at,
+                 "no hold value kept: not open" if ref is None else "held at %.4f" % float(ref))
+        return
+    s["lost"] = dict(where=where, at=float(at), ref=ref, t=time.time())
+    if open_ or put_down:
+        s["holding"] = False                                 # (the session's handle kept, for recover)
+    save_session(s)
+    if put_down:
+        raise CupLost("%s: the fingers are at %.4f%s: the cup is not held -- %s. The cup is %s; take it out of the "
+                      "fingers by hand if it still hangs there, stand it up, then run pick_up_drink again (the "
+                      "session no longer holds a cup)" % (
+                          where, at, "" if ref is None else ", held at %.4f after the pick (at most %.2f off, "
+                          "drinking.grasp.held_check.tol)" % (float(ref), tol), then,
+                          "not in the fingers (open): probably on the table where it was picked up or under the "
+                          "lift's path, standing or tipped" if open_ else
+                          "slipping in the fingers: it may hang tilted from them or have dropped onto the table"))
+    raise CupLost("%s: the fingers are at %.4f%s: the cup is not held -- %s; %s" % (
+        where, at, "" if ref is None else ", held at %.4f after the pick (at most %.2f off, drinking.grasp.held_check."
+        "tol)" % (float(ref), tol), then,
+        "open, nothing between them: the cup is not in the gripper (look for it: on the table, or fallen); the next "
+        "pick closes the fingers first" if open_ else
+        "the cup slipping in the fingers, still held as far as we know: look at it, then rammp-drink put-down"))
 
 
 def _weight_n(S, otherwise: float) -> float:
@@ -510,6 +572,10 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         arm.hold(Gripper(tz, h))
     if "place" in run:
         step("place", 0.1, "Taking the cup back to where it stood")
+        if bool((G.get("held_check", None) or {}).get("put_down", True)):
+            check_held(getattr(grip, "position", None), "before the set-down", s, put_down=True,
+                       then="the put-down REFUSED, nothing moved toward the table (open or slipped fingers come down "
+                            "on a cup already standing or tipped under them)")
         q_lift = s.get("lifted_joints") or arm.ik(*P["lifted"], arm.q())
         if q_lift is None:
             raise MoveError("over where the cup stood is out of the arm's reach")

@@ -491,6 +491,107 @@ class HoldSettle(unittest.TestCase):
         self.assertTrue(actions.pick_up(robot, arm, held)["holding"])
 
 
+class HeldCheck(unittest.TestCase):
+    """drinking.grasp.held_check (on by default): the fingers' reading against the hold value kept at the pick. The
+    twin: front-edge seats let the cup slip off 1.5 s into the lift, the fingers at 0.02, and pick_up_drink SUCCEEDED;
+    six put-downs after a slipped or dropped cup pressed the fingers into the cup under them."""
+
+    def _grip(self, reading):
+        def g(position, speed=None, force=None):
+            grip.calls.append(position)
+            return reading[0] if position == 0.0 else 1.0
+        g.position = lambda: reading[0]
+        g.calls = grip.calls
+        return g
+
+    def _picked(self, reading):
+        sc, robot, arm = fresh()
+        g = self._grip(reading)
+        actions.pick_up(robot, arm, g, stop_after="hold")
+        self.assertAlmostEqual(config.session()["held_at"], 0.74)
+        return robot, arm, g
+
+    def test_the_fingers_open_at_the_end_of_the_lift_fail_the_pick(self):
+        reading = [0.74]
+        robot, arm, g = self._picked(reading)
+        execute = robot.execute
+
+        def slips(*a, **k):                                   # the cup slips off as the lift goes: the fingers open
+            out = execute(*a, **k)
+            reading[0] = 0.02
+            return out
+        robot.execute = slips
+        with self.assertRaisesRegex(actions.CupLost, "at the end of the lift: the fingers are at 0.0200, held at 0.7400 "
+                                                     ".*open, nothing between them"):
+            actions.pick_up(robot, arm, g, start_at="lift")
+        s = config.session()
+        self.assertFalse(s["holding"])
+        self.assertEqual(s["lost"]["where"], "at the end of the lift")
+        self.assertNotIn("to_hold", s)                         # (never carried to drink_hold)
+
+    def test_the_fingers_moved_past_tol_fail_the_pick_still_held(self):
+        reading = [0.74]
+        robot, arm, g = self._picked(reading)
+        reading[0] = 0.68
+        with self.assertRaisesRegex(actions.CupLost, "the fingers are at 0.6800, held at 0.7400 .*slipping"):
+            actions.pick_up(robot, arm, g, start_at="lift")
+        self.assertTrue(config.session()["holding"])
+
+    def test_the_fingers_where_the_hold_left_them_go_on(self):
+        reading = [0.74]
+        robot, arm, g = self._picked(reading)
+        reading[0] = 0.74 - 0.0088                             # (one count: within tol)
+        self.assertTrue(actions.pick_up(robot, arm, g, start_at="lift")["holding"])
+
+    def test_off_is_as_before(self):
+        reading = [0.74]
+        robot, arm, g = self._picked(reading)
+        reading[0] = 0.02
+        with setting({"drinking.grasp.held_check.use": False}):
+            self.assertTrue(actions.pick_up(robot, arm, g, start_at="lift")["holding"])
+
+    def test_before_the_swing_to_the_user(self):
+        reading = [0.74]
+        robot, arm, g = self._picked(reading)
+        actions.pick_up(robot, arm, g, start_at="lift")
+        reading[0] = 0.02
+        n = len(robot.moves)
+        with self.assertRaisesRegex(actions.CupLost, "before the swing to the user: .* nothing taken to the user"):
+            actions.give_sip(robot, arm, FakeFace(robot), fingers=g.position)
+        self.assertEqual(len(robot.moves), n)
+
+    def _put_down(self, at):
+        reading = [0.74]
+        robot, arm, g = self._picked(reading)
+        actions.pick_up(robot, arm, g, start_at="lift")
+        reading[0] = at
+        n, T0 = len(robot.moves), arm.tool()[0]
+        with self.assertRaises(actions.CupLost) as e:
+            actions.put_down(robot, arm, g)
+        self.assertEqual(len(robot.moves), n)                  # nothing moved toward the table
+        self.assertLess(float(np.linalg.norm(arm.tool()[0] - T0)), 1e-6)
+        self.assertFalse(config.session()["holding"])          # (pick_up_drink may run again)
+        self.assertEqual(g.calls[-1], 0.0)                     # (the fingers not commanded)
+        return str(e.exception)
+
+    def test_the_put_down_refused_with_the_fingers_open(self):
+        msg = self._put_down(0.02)
+        self.assertRegex(msg, "before the set-down: .* REFUSED, nothing moved toward the table.* not in the fingers "
+                              "\\(open\\).* run pick_up_drink again")
+
+    def test_the_put_down_refused_with_the_fingers_drifted_past_tol(self):
+        msg = self._put_down(0.67)
+        self.assertRegex(msg, "held at 0.7400 .* slipping in the fingers.* run pick_up_drink again")
+
+    def test_the_put_down_check_off_is_as_before(self):
+        reading = [0.74]
+        robot, arm, g = self._picked(reading)
+        actions.pick_up(robot, arm, g, start_at="lift")
+        reading[0] = 0.02
+        with setting({"drinking.grasp.held_check.put_down": False}):
+            self.assertTrue(actions.put_down(robot, arm, g)["put_down"])
+
+
 class ReleaseCheck(unittest.TestCase):
     """drinking.release_check: backed out after the set-down, the force against the empty fingers' at the same place
     before the pick -- the cup still hanging on them is caught (the twin: put_down true with the cup on the fingers)."""
