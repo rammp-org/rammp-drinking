@@ -22,6 +22,9 @@ from rammp_feeding import config as feeding_config, force  # noqa: E402
 from rammp_feeding.arm import Arm, MoveError  # noqa: E402
 
 RNG = np.random.default_rng(11)
+# The fake arm steps per reading, ~10x faster than real time: force.touch.blank_s (real seconds) would blank whole
+# moves (rammp_feeding's unit_force tests the blanking on a fake paced in real time). Off here.
+feeding_config._set(cfg, "force.touch.blank_s", 0.0)
 CUP_N = np.array([0.0, 0.0, -7.0, 0.0, 0.0, 0.0])      # a full cup's weight as the driver reads it (no payload model)
 ALL = {"delivery.guard_approach": True, "delivery.guard_back_off": True, "delivery.sensitive_contact": True,
        "delivery.hold.use": True, "drinking.set_down.use": True}

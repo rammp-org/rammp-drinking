@@ -114,8 +114,8 @@ drinking:
   lift_check:                   # the lift starts by touch (rammp_feeding's force.touch, its moving baseline): up at
     use: false                  # mps until the cup's weight comes onto the fingers -- weight_fraction x mug.weight_n
     min_n: 1.5                  # (else min_n) more down on the tool, as a change over a few mm, not a level compared
-    weight_fraction: 0.5        # across the lift (the estimate drifts ~0.1 N per mm with the pose: Snorlax, free air,
-    mps: 0.010                  # more than a cup over 150-185 mm). Not felt within probe_m: the fingers stopped by
+    weight_fraction: 0.5        # across the lift (the estimate's bias moves with the pose: Snorlax, 0.008-0.1
+    mps: 0.010                  # N per mm by the measure, several N over 150-185 mm). Not felt within probe_m: the fingers stopped by
     probe_m: 0.040              # something else, stopped there, reported. Its travel is the hang (as touch_bar's).
     push_margin_n: 0.5          # (and touch_bar's lift) the opened fingers' push on the handle, read at the hold's pose
                                 # before and after they open (the twin: 1.4 N up), lets go as they rise and reads as
@@ -123,7 +123,7 @@ drinking:
     baseline_s: null            # Off: as before. baseline_s [lo, hi]: in place of force.touch.baseline_s ([0.2, 0.5]):
                                 # a cup that tips onto the fingers over more than ~5 mm (10 mm/s x 0.5 s) shows only
                                 # part of its weight as a change in 0.5 s -- a longer hi sees more of it, and hi x mps x
-                                # 0.1 N/mm more drift
+                                # the pose's drift (up to 0.1 N/mm) more drift
   level_tol_deg: 10.0          # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
   min_tcp_above_table_m: 0.03   # an empty gripper's planned paths: the fingers at least this far above the table
   table:                        # the cup's table, where it is not the site's one table (workspace, shared with feeding)

@@ -334,7 +334,8 @@ def _on(name: str) -> bool:
 
 def _weight_n(S, otherwise: float) -> float:
     """S.weight_fraction x the cup's weight (drinking.mug.weight_n) where it is known, else `otherwise`. (Not the
-    weight the arm feels after the lift: the estimate drifts ~0.1 N per mm with the pose, more than a cup over a lift.)"""
+    weight the arm feels after the lift: the estimate's bias moves with the pose,
+    several N over a long move on Snorlax.)"""
     w = D().mug.get("weight_n", None)
     return float(S.weight_fraction) * float(w) if w is not None else float(otherwise)
 
