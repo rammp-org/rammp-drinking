@@ -68,6 +68,10 @@ drinking:
     open_force: 0.4             # ... at this fraction of its force: they settle on the handle without tipping the cup
     lock_margin: 0.05           # opened to within this of gripper_open: nothing between them, the handle missed
     gripper_timeout_s: 8.0      # a gripper command waits until the fingers stop, at most this long (a slow full stroke)
+    hold_settle:                # the hold judged where the fingers came to rest, not where the gripper's loop ended (it
+      window_s: 0.5             # ends on 0.3 s without a 0.002 step: the twin's cup crept them open 1.0 -> 0.59 over 9 s
+      band: 0.01                # in stick-slip, the loop ending at 0.64): their position within band for window_s, else
+      timeout_s: 3.0            # still moving after timeout_s -- a miss (closed, backed out). window_s 0: as before
     release_position: null      # letting go after the set-down: the fingers to this (0 open .. 1 closed; null:
     release_speed: null         # gripper_closed) at this speed (a fraction; null: the gripper's own) -- slower or partly
                                 # closed turns the standing cup less as they leave the posts (the twin: 1.3-3.4 deg)
@@ -80,6 +84,7 @@ drinking:
     within_m: 0.025             # starts by touch too, at mps for at most hang_max_m: the travel until the fingers carry
     back_off_m: 0.003           # the cup (its weight, as above) is the hang, kept for the set-down; nothing carried
     hang_max_m: 0.040           # in hang_max_m: stopped there, an error (the fingers not under the bar)
+    baseline_s: null            # the touches' moving baseline (null: force.touch.baseline_s; lift_check's, above)
   sip_s: 5.0                    # the cup held at the mouth this long (5 s to drink), then back: there is no sip detector
   set_down:                     # setting the cup down where it stood, on the arm driver's force estimate (rammp_feeding's
     use: false                  # force.*: /ee_state, zeroed with the cup in hand as the move starts). Off: as before
@@ -92,21 +97,33 @@ drinking:
     touch: false                # the set-down by touch (needs nothing else on): fast to slow_last_m above the window
     window_m: 0.035             # round where the cup should land (where it stood + the hang the lift measured, 0 without
     slow_last_m: 0.030          # touch_bar), then at slow_mps by touch (rammp_feeding's force.touch) to window_m under
-    slow_mps: 0.010             # it, landed where the force back up passes weight_fraction x the weight the lift felt
-    weight_fraction: 0.5        # (else mug.weight_n, else along_n); met above the window, across, or nothing: a miss,
+    slow_mps: 0.010             # it, landed where the force back up passes weight_fraction x mug.weight_n (else
+    weight_fraction: 0.5        # along_n) as a change over a few mm; met above the window, across, or nothing: a miss,
     release_m: 0.006            # still held. Landed: the fingers lowered to release_m under where they held it at the
+    fast_baseline_s: [0.05, 0.1]  # (the fast part's guard: against its force 0.1-0.05 s before, at lift_mps 4-8 mm of
+                                # drift-free travel, not its zero 150+ mm up)
                                 # pick (off the bar however low the cup hung), then closed; the session's handle where
                                 # the cup now stands (lower than picked where it landed lower)
     yaw_back_deg: 0.0           # a correction to where the cup is set down, against its walk per cycle (rammp kit calc
     offset_m: [0.0, 0.0]        # cup-walk): the set-down's pose turned this far about the vertical through the handle,
                                 # and moved this far (base x, y). 0: as before. Applied with or without touch
-  lift_check:                   # after the lift, the cup's weight on the arm driver's force estimate (/ee_state, the
-    use: false                  # arm still before and after, rammp_feeding's force.zero / force.settled): the fingers
-    min_n: 1.5                  # stopped by the handle, not by something else, and the cup off the table -- at least
-    weight_fraction: 0.5        # weight_fraction x mug.weight_n (else min_n) more down on the tool, read once it has
-    settle_window_s: 0.5        # settled: its spread at most settle_spread_n over settle_window_s, within
-    settle_spread_n: 1.0        # settle_timeout_s (a cup still swinging or sliding out: stopped, reported). Off: as
-    settle_timeout_s: 4.0       # before
+  release_check:                # after the set-down, the fingers backed out in front of the handle: the force on the
+    use: false                  # tool against the empty fingers' at the same place before the pick (read then, the arm
+    max_n: 1.0                  # still: no pose drift between the two) -- more than max_n apart, the cup still hangs on
+                                # them: stopped there, reported (the twin: put_down true with the cup on the fingers)
+  lift_check:                   # the lift starts by touch (rammp_feeding's force.touch, its moving baseline): up at
+    use: false                  # mps until the cup's weight comes onto the fingers -- weight_fraction x mug.weight_n
+    min_n: 1.5                  # (else min_n) more down on the tool, as a change over a few mm, not a level compared
+    weight_fraction: 0.5        # across the lift (the estimate drifts ~0.1 N per mm with the pose: Snorlax, free air,
+    mps: 0.010                  # more than a cup over 150-185 mm). Not felt within probe_m: the fingers stopped by
+    probe_m: 0.040              # something else, stopped there, reported. Its travel is the hang (as touch_bar's).
+    push_margin_n: 0.5          # (and touch_bar's lift) the opened fingers' push on the handle, read at the hold's pose
+                                # before and after they open (the twin: 1.4 N up), lets go as they rise and reads as
+                                # weight: the threshold at least that push + this
+    baseline_s: null            # Off: as before. baseline_s [lo, hi]: in place of force.touch.baseline_s ([0.2, 0.5]):
+                                # a cup that tips onto the fingers over more than ~5 mm (10 mm/s x 0.5 s) shows only
+                                # part of its weight as a change in 0.5 s -- a longer hi sees more of it, and hi x mps x
+                                # 0.1 N/mm more drift
   level_tol_deg: 10.0          # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
   min_tcp_above_table_m: 0.03   # an empty gripper's planned paths: the fingers at least this far above the table
   table:                        # the cup's table, where it is not the site's one table (workspace, shared with feeding)

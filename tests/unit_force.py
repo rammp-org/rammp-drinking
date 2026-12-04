@@ -78,7 +78,7 @@ def tool_z(r) -> float:
 class Defaults(unittest.TestCase):
     def test_every_switch_is_off_and_nothing_reads_the_force(self):
         for k in list(ALL) + ["drinking.set_down.use", "drinking.set_down.touch", "drinking.touch_bar.use",
-                              "drinking.lift_check.use", "drinking.handle.z_from_table"]:
+                              "drinking.lift_check.use", "drinking.handle.z_from_table", "drinking.release_check.use"]:
             self.assertFalse(cfg.get(k, False), k)
         self.assertEqual((cfg.drinking.set_down.yaw_back_deg, list(cfg.drinking.set_down.offset_m)), (0.0, [0.0, 0.0]))
         for k in ("mug.weight_n", "grasp.release_position", "grasp.release_speed"):
@@ -143,6 +143,7 @@ class LiftCheck(unittest.TestCase):
         actions.pick_up(robot, arm, grip, stop_after="hold")
         stood = grasp_poses(Handle.from_json(config.session()["handle"]))["inside_top"][0][2]
         robot.wrench_fn = lambda r: noise() + (CUP_N if weighs and tool_z(r) > stood + 0.01 else 0)
+        self.robot, self.arm = robot, arm
         with setting({"drinking.lift_check.use": True}):
             return robot, arm, actions.pick_up(robot, arm, grip, start_at="lift")
 
@@ -152,13 +153,13 @@ class LiftCheck(unittest.TestCase):
         self.assertGreater(robot.ee_reads, 10)
 
     def test_no_weight_stops_at_the_lift_still_held_and_put_down_recovers(self):
-        with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: -?\\d+\\.\\d N .* put-down"):
+        with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: its weight \\(1.5 N\\) not felt "
+                                               "in 40 mm up .* put-down"):
             self._pick(False)
         self.assertTrue(config.session()["holding"])
-        sc = CupScene()
-        robot = CupRobot(sc, config.session()["lifted_joints"])
-        arm = Arm(robot, kin=robot.kin, held=Gripper())
-        self.assertTrue(actions.put_down(robot, arm, grip)["put_down"])
+        self.assertNotIn("lifted_joints", config.session())             # (stopped 40 mm up, not lifted)
+        self.robot.wrench_fn = None
+        self.assertTrue(actions.put_down(self.robot, self.arm, grip)["put_down"])
         self.assertEqual(config.session(), {})
 
 
@@ -308,6 +309,27 @@ class SetDownTouch(unittest.TestCase):
             self._put(0.090)
         self.assertTrue(config.session()["holding"])
 
+    def test_the_drift_of_the_long_way_down_is_not_the_table(self):
+        """Snorlax's ~0.1 N per mm of travel, up the way down (as the table would push): 16 N over the ~160 mm from
+        the lift's top -- the fixed zero of set_down.use alone trips on it high; set_down.touch's moving baselines
+        (fast: 0.05-0.1 s, slow: 0.2-0.5 s) land on the table. In real time (the fake paced at 100 Hz)."""
+        def drifting(robot, top, land):
+            z0 = tool_z(robot)
+            robot.effort_fn = lambda t: np.zeros(7)
+            table = weight(top + land, sign=1.0)
+            return lambda r: table(r) + np.r_[0, 0, 100.0 * (z0 - tool_z(r)), 0, 0, 0]
+        sc, robot, arm, truth = picked()
+        top = grasp_poses(Handle.from_json(config.session()["handle"]))["inside_top"][0][2]
+        robot.wrench_fn = drifting(robot, top, 0.020)
+        with setting({"drinking.set_down.use": True}):
+            with self.assertRaisesRegex(MoveError, "set the cup down STOPPED: .* back up the way down, \\d+ mm above"):
+                actions.put_down(robot, arm, grip)
+        sc, robot, arm, truth = picked()
+        robot.wrench_fn = drifting(robot, top, 0.020)
+        with setting({"drinking.set_down.touch": True}):
+            actions.put_down(robot, arm, grip, stop_after="release")
+        self.assertAlmostEqual(config.session()["landed"]["landed_m"], 0.020 - 0.002, delta=0.004)
+
     def test_with_the_bar_and_the_hang_from_the_pick(self):
         sc, robot, arm = fresh()
         truth = Handle(np.asarray(sc.handle_p, float), np.asarray(sc.handle_R, float))
@@ -362,7 +384,7 @@ class Release(unittest.TestCase):
         self.assertEqual((grip.calls[-1], speeds[-1]), (0.6, 0.05))
 
 
-class SettleAndWeight(unittest.TestCase):
+class LiftWeight(unittest.TestCase):
     def _lift(self, fn, extra):
         sc, robot, arm = fresh()
         actions.pick_up(robot, arm, grip, stop_after="hold")
@@ -371,32 +393,50 @@ class SettleAndWeight(unittest.TestCase):
         with setting({"drinking.lift_check.use": True, **extra}):
             return actions.pick_up(robot, arm, grip, start_at="lift")
 
-    def test_a_swinging_cup_never_settles(self):
-        import time
-        t0 = time.time()
-        swing = lambda r, stood: noise() + (CUP_N + np.r_[3.0 * np.sin(2 * np.pi * 1.5 * (time.time() - t0)), 0, 0, 0,
-                                                          0, 0] if tool_z(r) > stood + 0.01 else 0)
-        with self.assertRaisesRegex(MoveError, "the lift's check: the force on the tool did not settle in 1.0 s"):
-            self._lift(swing, {"drinking.lift_check.settle_timeout_s": 1.0})
-        self.assertTrue(config.session()["holding"])
-
-    def test_a_swing_that_dies_out_is_read_once_settled(self):
-        import time
-        t0 = [None]
-
-        def dying(r, stood):
-            if tool_z(r) <= stood + 0.01:
-                return noise()
-            t0[0] = t0[0] or time.time()
-            a = 3.0 * np.exp(-(time.time() - t0[0]) / 0.3)
-            return noise() + CUP_N + np.r_[0, 0, a * np.sin(2 * np.pi * 1.5 * (time.time() - t0[0])), 0, 0, 0]
-        self._lift(dying, {})
-        self.assertAlmostEqual(config.session()["cup_weight_n"], 7.0, delta=0.4)
-
     def test_the_threshold_from_the_cups_weight(self):
-        heavy = lambda r, stood: noise() + (CUP_N if tool_z(r) > stood + 0.01 else 0)
-        with self.assertRaisesRegex(MoveError, "did not rise with the fingers: \\d+\\.\\d N .*\\(at least 10.0\\)"):
+        heavy = lambda r, stood: noise() + (CUP_N if tool_z(r) > stood + 0.01 else 0)    # 7 N
+        with self.assertRaisesRegex(MoveError, "did not rise with the fingers: its weight \\(10.0 N\\)"):
             self._lift(heavy, {"drinking.mug.weight_n": 20.0})
+        self.assertTrue(self._lift(heavy, {"drinking.mug.weight_n": 8.0})["holding"])    # (4 N of 7)
+
+    def test_the_fingers_push_letting_go_is_not_the_cups_weight(self):
+        """The twin: the opened fingers push the tool up 1.4 N on the handle; rising, the push lets go -- a change down
+        on the tool, as the cup's weight. Read at the hold's pose before and after they open (no pose drift), the
+        threshold is raised over it: an empty lift (1.8 N of push here, over min_n 1.5) is still a miss."""
+        pushing = [False]
+
+        def opening(position, speed=None, force=None):
+            grip.calls.append(position)
+            pushing[0] = position == 0.0
+            return 0.5 if position == 0.0 else 1.0
+        sc, robot, arm = fresh()
+        z = [None]
+
+        def felt(r):
+            if not pushing[0]:
+                return noise()
+            z[0] = z[0] or tool_z(r)
+            return noise() + np.r_[0, 0, 1.8 if tool_z(r) < z[0] + 0.003 else 0.0, 0, 0, 0]
+        robot.wrench_fn = felt
+        with setting({"drinking.lift_check.use": True}):
+            with self.assertLogs("rammp", "INFO") as logs:
+                with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: its weight \\(2.\\d N\\)"):
+                    actions.pick_up(robot, arm, opening)
+        self.assertAlmostEqual(config.session()["push_n"], 1.8, delta=0.2)
+        self.assertTrue(any("over the opened fingers' push" in m for m in logs.output))
+
+    def test_the_drift_of_a_long_lift_is_not_the_cups_weight(self):
+        """Snorlax: the estimate drifts ~0.1 N per mm of travel. An empty lift with that drift (down on the tool, as a
+        cup would pull) is not taken for the cup: the check is the change over a few mm at the lift's start, in real
+        time (the fake paced at 100 Hz by its effort_fn)."""
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, grip, stop_after="hold")
+        z0 = tool_z(robot)
+        robot.effort_fn = lambda t: np.zeros(7)
+        robot.wrench_fn = lambda r: noise() + np.r_[0, 0, -100.0 * (tool_z(r) - z0), 0, 0, 0]
+        with setting({"drinking.lift_check.use": True}):
+            with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers"):
+                actions.pick_up(robot, arm, grip, start_at="lift")
 
 
 class ZFromTable(unittest.TestCase):
@@ -417,6 +457,134 @@ class ZFromTable(unittest.TestCase):
         with setting({"drinking.table.height_m": None, "workspace.table_height_m": None}):
             with self.assertRaisesRegex(RuntimeError, "z_from_table needs the table's height"):
                 on_table(Handle(np.zeros(3), np.eye(3)[:, [2, 1, 0]]))
+
+
+class HoldSettle(unittest.TestCase):
+    def test_fingers_creeping_open_are_a_miss(self):
+        """The twin's pick: the gripper's loop ended at 0.64 while the cup pivoted and crept them open (to 0.59 over
+        9 s, then 0): judged where they come to rest -- still moving at hold_settle.timeout_s, a miss, backed out."""
+        import time
+        t0 = [None]
+
+        def creeping(position, speed=None, force=None):
+            grip.calls.append(position)
+            t0[0] = time.time() if position == 0.0 else None
+            return 0.64 if position == 0.0 else 1.0
+        creeping.position = lambda: 0.64 - 0.05 * (time.time() - t0[0]) if t0[0] else 1.0
+        sc, robot, arm = fresh()
+        with setting({"drinking.grasp.hold_settle.timeout_s": 1.0}):
+            with self.assertRaisesRegex(MoveError, "missed the handle: the fingers still moving 1.0 s after they first "
+                                                   "stopped \\(0.64, now 0.5\\d\\)"):
+                actions.pick_up(robot, arm, creeping)
+        self.assertEqual(grip.calls[-1], 1.0)
+        self.assertFalse(config.session().get("holding"))
+
+    def test_fingers_at_rest_on_the_handle_hold(self):
+        def held(position, speed=None, force=None):
+            grip.calls.append(position)
+            return 0.5 if position == 0.0 else 1.0
+        held.position = lambda: 0.5
+        sc, robot, arm = fresh()
+        self.assertTrue(actions.pick_up(robot, arm, held)["holding"])
+
+
+class ReleaseCheck(unittest.TestCase):
+    """drinking.release_check: backed out after the set-down, the force against the empty fingers' at the same place
+    before the pick -- the cup still hanging on them is caught (the twin: put_down true with the cup on the fingers)."""
+
+    def _cycle(self, hangs: bool):
+        sc, robot, arm = fresh()
+        robot.wrench_fn = lambda r: noise()
+        with setting({"drinking.release_check.use": True}):
+            actions.pick_up(robot, arm, grip)
+            self.assertIn("empty_pre_f", config.session())
+            if hangs:
+                robot.wrench_fn = lambda r: noise() + CUP_N
+            return actions.put_down(robot, arm, grip)
+
+    def test_let_go(self):
+        self.assertTrue(self._cycle(False)["put_down"])
+
+    def test_still_hanging_is_stopped_in_front_of_the_handle(self):
+        with self.assertRaisesRegex(MoveError, "the cup still on the fingers\\? [67].\\d N .*\\(at most 1.0\\)"):
+            self._cycle(True)
+
+
+class EngineRecord(unittest.TestCase):
+    def test_the_node_keeps_a_run_record_named_as_the_clis(self):
+        """The node's actions open the run record (record.enabled), named drink_<the CLI's command>: rammp kit eval
+        drink reads them. The engine library, its UI and its messages stubbed (not in the offline image)."""
+        import sys
+        import types
+        from rammp_feeding import record
+        from rammp_feeding.config import runs_dir
+        from rammp_feeding.kit_eval import DRINK_RUNS
+
+        class Engine:
+            def __init__(self, engine_id):
+                self.mock, self.arm, self._group, self._reset, self._assigned_token = False, None, None, None, b""
+
+            def declare_parameter(self, name, default):
+                return types.SimpleNamespace(value=default)
+
+            def create_publisher(self, *a):
+                return None
+
+        class UI:
+            user_stopped = False
+
+            def __init__(self, *a, **k):
+                pass
+
+            def motion(self, msg, fn, **k):
+                return fn()
+
+            def moving(self, *a):
+                pass
+
+            def error(self, *a):
+                pass
+
+            def done(self, *a, **k):
+                pass
+        stubs = {"capability_engine": types.SimpleNamespace(Action=lambda *a, **k: types.SimpleNamespace(
+                     action_id=a[0], label=a[1]), Cancelled=Exception, CapabilityEngine=Engine, EngineError=Exception,
+                     run=None),
+                 "capability_ui": types.SimpleNamespace(RunUI=UI, cancel_own_run=None),
+                 "rammp_orchestrator_interfaces": types.ModuleType("rammp_orchestrator_interfaces"),
+                 "rammp_orchestrator_interfaces.msg": types.SimpleNamespace(ActionAvailability=None),
+                 "std_msgs": types.ModuleType("std_msgs"), "std_msgs.msg": types.SimpleNamespace(Empty=None)}
+        saved = {k: sys.modules.get(k) for k in [*stubs, "rammp_drinking.engine"]}
+        sys.modules.update(stubs)
+        sys.modules.pop("rammp_drinking.engine", None)
+        env = dict(__import__("os").environ)
+        try:
+            from rammp_drinking import engine
+            e = engine.Drinking.__new__(engine.Drinking)
+            Engine.__init__(e, "drinking")
+            e._face, e._mock_holding = None, False
+            config.save_session({})
+            sc = CupScene()
+            robot = CupRobot(sc, captured("home"))
+            robot.close = lambda: None
+            e._robot = lambda check: robot
+            e._grip = grip
+            grip.calls = []
+            ctx = types.SimpleNamespace(cancelled=lambda: False, checkpoint=lambda: None, progress=lambda *a, **k: None)
+            before = set(runs_dir().glob("*_drink_pick")) if runs_dir().exists() else set()
+            with setting({"record.enabled": True}):
+                self.assertTrue(e.execute("pick_up_drink", {}, ctx)["holding"])
+            new = set(runs_dir().glob("*_drink_pick")) - before
+            self.assertEqual(len(new), 1)
+            self.assertTrue((new.pop() / "log.txt").is_file())
+            self.assertIsNone(record._dir["session"])                 # (closed: the next action starts its own)
+            self.assertTrue(all("drink_" + n in DRINK_RUNS for n in engine.RUN_NAMES.values()))
+        finally:
+            for k, v in saved.items():
+                sys.modules.pop(k, None) if v is None else sys.modules.__setitem__(k, v)
+            __import__("os").environ.clear()
+            __import__("os").environ.update(env)
+            config.save_session({})
 
 
 class Sip(unittest.TestCase):

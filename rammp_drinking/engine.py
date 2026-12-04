@@ -37,6 +37,10 @@ CODES = {"gaze": ("pickup_failed", False), "find": ("cup_not_found", True), "gra
          "home": ("move_failed", False)}
 
 
+# the run record's folder per action: the CLI command's name (rammp kit eval drink reads drink_<command>)
+RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_down", "drink": "drink"}
+
+
 class Drinking(CapabilityEngine):
     display_name = "Drinking"
     perception_classes = ["drink cup", "cup", "mug"]           # "drink cup": perception's label for a cup or mug
@@ -111,8 +115,13 @@ class Drinking(CapabilityEngine):
             ui.moving(message, pct, name)
             log.info("  [%s] %s", action_id, message)
 
-        grip = self._grip
+        def grip(position: float, speed: float | None = None, force: float | None = None) -> float | None:
+            return self._grip(position, speed, force)
+        grip.position = lambda: actions.fingers(self.arm)    # (re-read: the hold judged where the fingers come to rest)
         robot = None
+        from rammp_feeding import record
+        record.end_session()
+        record.session("drink_" + RUN_NAMES[action_id])      # (record.enabled: the run record, named as the CLI's)
 
         def do_work():
             nonlocal robot
@@ -167,6 +176,7 @@ class Drinking(CapabilityEngine):
                 ui.error(f"Couldn't {label.lower()}: {error}.")
             raise error
         finally:
+            record.end_session()
             if robot is not None:
                 if getattr(robot, "world_pushed", False):     # the shared planner's own world back, for its other users
                     try:

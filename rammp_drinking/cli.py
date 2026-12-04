@@ -84,6 +84,7 @@ def gripper(robot):
         if not a.gripper(float(position), float(config.D().grasp.gripper_timeout_s), force=force, speed=speed):
             raise MoveError("the gripper: %s" % (a.last_error or "refused"))
         return actions.fingers(a)
+    grip.position = lambda: actions.fingers(a)               # (re-read: the hold judged where the fingers come to rest)
     return grip, a.end_action
 
 
