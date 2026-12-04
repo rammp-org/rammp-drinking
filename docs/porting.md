@@ -41,6 +41,9 @@ Add to `/srv/rammp_feeding/config/local.yaml` (from [`config/machines/template.y
 | `drinking.grasp.inside_bottom_m`, `inside_top_m`, `lifted_m` | The fingers' depth in the handle (z: 0.008 puts their tips about 4 cm past its face) and how far up under its top bar they open (x) |
 | `drinking.handle.window_m` | Ruler: the window inside the handle, `[height, width]` (the demo cup: `[0.107, 0.064]`). Set, the handle's plane is fitted through its front face only and the window placed from its top edge and nearer side (from above, the sill's top face hides its bottom: unset, the aim sits 6-13 mm high on the demo cup), and a mask with no such window is refused. Then z is from the front face: z = (closed fingertips past the tool frame) - (how far past the face they should go) |
 | `drinking.lift_check.use` | After the lift, the cup's weight on the arm's force estimate (/ee_state), else the pick stops there (fingers stopped by something other than the handle); `rammp-drink put-down` then sets it back |
+| `drinking.mug.weight_n` | Optional: the cup as it will be carried on a kitchen scale, x 9.81 (N). The lift's check, the bar's touch and the set-down's landing then take half of it as their threshold |
+| `drinking.touch_bar.use`, `set_down.touch` | Contact as the datum (docs/interface.md, "Force switches"): one at a time with rammp-feeding's kit presets `drink-touch-bar`, `drink-set-down-touch` |
+| `drinking.set_down.yaw_back_deg`, `offset_m` | After two or more cycles with a `rammp-drink find-handle` after each set-down: `rammp kit calc cup-walk` |
 
 `drinking.handle.prompts` are SAM3's words for the handle (a coloured handle: name its colour first). The fingers aim at
 the opening inside the handle's outline; `handle.inlier_m` must take in the whole handle (a C 17 cm tall: 0.12).

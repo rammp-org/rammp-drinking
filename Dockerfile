@@ -31,7 +31,7 @@ RUN pip3 install --no-cache-dir "mediapipe==0.10.15" "numpy<2" "opencv-contrib-p
 # ExecuteAction's token, which the base's v2.0.0 lacks) -- keep these three ARGs in sync with rammp-feeding/Dockerfile's
 # own pins.
 # (OpenCV and MediaPipe need libGL and GLib, below; the rest comes from rosdep.)
-ARG FEEDING_REF=fa31ee2d97ebc8afef7ffb036403d25890ee3074
+ARG FEEDING_REF=81c6e5c0e09ed005863e9e0fac98bf6a6fc8755e
 ARG CUROBO_REF=v2.0.1
 ARG ENGINES_SHA=6bf729f4f2db281a85d793208079aee9386b6c9b
 ARG UI_BRIDGE_INTERFACES_REF=v2.1.0
