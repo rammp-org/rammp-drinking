@@ -206,8 +206,9 @@ class Drinking(CapabilityEngine):
     def _write_holding(self, ctx, picked: dict) -> None:
         """rammp-drinking#6: a successful pick_up_drink (standalone, or the pick phase of drink) writes the
         gripper to holding this instance (skipped without a tapped instance_id, e.g. a direct goal)."""
-        if picked.get("holding") and self.instance_id:
-            ctx.write_world_state(gripper={"holding": self.instance_id})
+        instance_id = getattr(self, "instance_id", "")
+        if picked.get("holding") and instance_id:
+            ctx.write_world_state(gripper={"holding": instance_id})
 
     def _write_put_down(self, ctx, put: dict) -> None:
         """rammp-drinking#6: a successful put_down_drink (standalone, or the put-down phase of drink) writes
