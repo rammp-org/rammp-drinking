@@ -6,8 +6,10 @@ find       one colour frame and a depth median from frames after the arm stopped
            the base frame's up laid into that plane (the cup stands on the table: the handle runs up it); y = z x x;
            the origin the centre of the points' smallest enclosing rectangle in the plane, or, where the mask's
            outline encloses an opening (its convex hull less the mask: a ring or a C against the cup's wall), the
-           opening's centre on that plane -- where the fingers go
-grasp      a tool pose per drinking.grasp offset, in the handle's frame turned by grasp.rpy_deg, then levelled: roll
+           opening's centre on that plane -- where the fingers go. With handle.window_m (the window's measured size):
+           the plane upright through the front face's layer of points (front_face), the centre from the window's
+           edges on the camera's side and its size (window), and no such window in the mask a refusal, not a guess
+grasp     a tool pose per drinking.grasp offset, in the handle's frame turned by grasp.rpy_deg, then levelled: roll
            level_roll_deg, pitch 0, and the yaw that gives (the old system's poses, exactly)
 """
 
@@ -71,19 +73,92 @@ def frame_from_points(pts: np.ndarray, camera_at: np.ndarray) -> tuple[np.ndarra
     return c + cu * x + cv * y, np.stack([x, y, n], 1), [float(sx), float(sy)]
 
 
-def opening(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray):
-    """The opening the handle's mask outlines -- its convex hull less the mask, the largest piece (4-connected) of at
-    least handle.min_opening_px -- as (its centre on the handle's plane, [its height, its width] there); None without
-    one, seen nearly edge-on, or narrower either way than handle.min_opening_m (the closed fingers)."""
+def _holes(mask: np.ndarray):
+    """The pieces (4-connected) of the mask's convex hull less the mask: cv2's (count, labels, stats, centroids), or
+    None for an empty mask."""
     import cv2
-    from rammp_feeding import scene
     m = np.asarray(mask, np.uint8)
     cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not cs:
         return None
     hull = np.zeros_like(m)
     cv2.fillConvexPoly(hull, cv2.convexHull(max(cs, key=cv2.contourArea)), 1)
-    n, lab, stats, cent = cv2.connectedComponentsWithStats(((hull > 0) & (m == 0)).astype(np.uint8), connectivity=4)
+    return cv2.connectedComponentsWithStats(((hull > 0) & (m == 0)).astype(np.uint8), connectivity=4)
+
+
+def front_face(pts: np.ndarray, camera_at: np.ndarray, n: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(a point on it, base <- handle R) of the handle's front face, the cup standing: the plane upright (x straight up)
+    whose densest 6 mm layer of the points is densest, turned up to 25 deg either way from n (a first normal) -- the top
+    faces seen from above, the posts' sides and a fat mask's background are other layers -- then refit through that
+    layer (its line seen from above), twice."""
+    n = np.array([n[0], n[1], 0.0])
+    if np.linalg.norm(n) < 1e-3:
+        raise ValueError("the handle's face is level -- not a cup standing on the table")
+    yaw0 = np.arctan2(n[1], n[0])
+    best = None
+    for yaw in yaw0 + np.radians(np.arange(-25.0, 25.25, 0.5)):
+        m = np.array([np.cos(yaw), np.sin(yaw), 0.0])
+        s = pts @ m
+        hist, edges = np.histogram(s, bins=np.arange(s.min(), s.max() + 0.004, 0.002))
+        dense = np.convolve(hist, np.ones(3), "same")
+        k = int(np.argmax(dense))
+        if best is None or dense[k] > best[0]:
+            best = (dense[k], m, 0.5 * (edges[k] + edges[k + 1]))
+    _, n, s0 = best
+    for _ in range(2):
+        layer = pts[np.abs(pts @ n - s0) < 0.005]
+        c = layer.mean(0)
+        u = np.linalg.svd(layer[:, :2] - c[:2], full_matrices=False)[2][0]
+        n = np.array([-u[1], u[0], 0.0])
+        s0 = float(c @ n)
+    if n @ (camera_at - c) < 0:
+        n = -n
+    x = np.array([0.0, 0.0, 1.0])
+    return c, np.stack([x, np.cross(n, x), n], 1)
+
+
+def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m) -> np.ndarray:
+    """The centre of the handle's window (size_m: its [height, width], a ruler) on the handle's plane (p, R): an
+    opening inside the mask's outline (_holes, largest first, at least handle.min_opening_px) between half and 1.2
+    times the window's size both ways, placed from its edges on the camera's side -- the top bar's underside and the
+    nearer post, whose inner faces the camera cannot see (from above, the sill's top face hides the window's bottom;
+    from one side, the far post's inner face hides that side) -- and the window's size. ValueError without one (a mask
+    that took the window in, seen edge-on): the fingers are not sent to a guess."""
+    from rammp_feeding import scene
+    hh, ww = (float(v) for v in size_m)
+    o, Rc = scene.camera_pose(arm, q)
+    if abs(float(Rc[:, 2] @ R[:, 2])) < 0.3:
+        raise ValueError("the handle's face is nearly edge-on to the camera")
+    holes = _holes(mask)
+    c = arm.cam.colour
+    seen = []
+    for i in (1 + np.argsort(-holes[2][1:, 4]) if holes is not None else []):
+        if holes[2][i, 4] < int(D().handle.min_opening_px):
+            break
+        v, u = np.nonzero(holes[1] == i)
+        d = np.stack([(u - c.cx) / c.fx, (v - c.cy) / c.fy, np.ones(len(u))], 1) @ Rc.T
+        a = (o + d * (float((p - o) @ R[:, 2]) / (d @ R[:, 2]))[:, None] - p) @ R[:, :2]   # on the plane: up, across
+        lo, hi = a.min(0), a.max(0)
+        seen.append("%.0f x %.0f" % tuple(1000 * (hi - lo)))
+        if not (0.5 * hh <= hi[0] - lo[0] <= 1.2 * hh and 0.5 * ww <= hi[1] - lo[1] <= 1.2 * ww):
+            continue
+        side = np.where((o - p) @ R[:, :2] >= 0, 1.0, -1.0)    # the camera's side of the plane's centre, each way
+        edge = np.where(side > 0, hi, lo)
+        return p + R[:, :2] @ (edge - side * np.array([hh, ww]) / 2)
+    raise ValueError("no opening like the handle's %.0f x %.0f mm window in its mask (%s) -- the mask took the window "
+                     "in, or the handle is hidden" % (1000 * hh, 1000 * ww, ", ".join(seen) or "none"))
+
+
+def opening(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray):
+    """The opening the handle's mask outlines -- its convex hull less the mask, the largest piece (4-connected) of at
+    least handle.min_opening_px -- as (its centre on the handle's plane, [its height, its width] there); None without
+    one, seen nearly edge-on, or narrower either way than handle.min_opening_m (the closed fingers)."""
+    import cv2
+    from rammp_feeding import scene
+    holes = _holes(mask)
+    if holes is None:
+        return None
+    n, lab, stats, cent = holes
     if n < 2:
         return None
     i = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
@@ -129,8 +204,16 @@ def find(robot, arm, out: Path | None = None) -> Handle:
             why = "the handle's mask has %d depth points (at least %d)" % (len(pts), int(H.min_points))
             continue
         p, R, size = frame_from_points(pts, o)
-        hole = opening(d.mask, arm, q, p, R)
-        if hole is not None:
+        if H.get("window_m", None) is not None:        # the window's measured size: its front face and its window
+            try:
+                p, R = front_face(pts, o, R[:, 2])
+                p = window(d.mask, arm, q, p, R, H.window_m)
+            except ValueError as e:
+                why = str(e)
+                continue
+            log.info("  the handle's window placed from its top bar and nearer post (%.0f x %.0f mm)",
+                     *(1000 * float(v) for v in H.window_m))
+        elif (hole := opening(d.mask, arm, q, p, R)) is not None:
             log.info("  the handle's opening %.0f x %.0f mm (high x across), %.0f mm from its outline's centre",
                      1000 * hole[1][0], 1000 * hole[1][1], 1000 * np.linalg.norm(hole[0] - p))
             p = hole[0]

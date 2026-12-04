@@ -31,6 +31,11 @@ drinking:
     min_opening_px: 150         # the opening inside the mask's outline (its hull less the mask) at least this many
     min_opening_m: 0.03         # pixels and this wide both ways (the closed fingers): they go into its centre; else
                                 # into the outline's centre
+    window_m: null              # the window's [height, width] inside the handle (a ruler; the demo cup: [0.107, 0.064]).
+                                # Set: the plane through the handle's front face only (not its top faces, seen from
+                                # above), the centre from the window's top edge and nearer side and this size (the
+                                # sill's top face hides its bottom from above), and a mask with no opening of about
+                                # this size refused (SAM3 took the window in) instead of aimed at its outline's centre
   grasp:                        # the old system's grasp, in the handle's frame (x up the handle, y right to left, z out of
                                 # its face toward the camera); the tool's orientation there level: roll level_roll_deg,
                                 # pitch 0, the yaw the handle gives (the old system's)
@@ -66,7 +71,11 @@ drinking:
     landed_within_m: 0.015      # landed this close above where it stood (the handle's depth reading, the table's own
                                 # height): set down there, the handle kept that much higher for the fingers' way out;
                                 # higher, or across: stopped, the cup still held, reported -- nothing pushed
-  level_tol_deg: 10.0           # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
+  lift_check:                   # after the lift, the cup's weight on the arm driver's force estimate (/ee_state, the
+    use: false                  # arm still before and after, rammp_feeding's force.zero): the fingers stopped by the
+    min_n: 1.5                  # handle, not by something else, and the cup off the table -- at least min_n more down
+    settle_s: 0.3               # on the tool (an empty cup ~3 N), else stopped there, reported. Off: as before
+  level_tol_deg: 10.0          # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
   min_tcp_above_table_m: 0.03   # an empty gripper's planned paths: the fingers at least this far above the table
   table:                        # the cup's table, where it is not the site's one table (workspace, shared with feeding)
     height_m: null              # its top, z (null: workspace.table_height_m)

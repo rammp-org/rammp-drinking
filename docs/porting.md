@@ -39,6 +39,8 @@ Add to `/srv/rammp_feeding/config/local.yaml` (from [`config/machines/template.y
 | `drinking.mug.handle_centre_above_bottom_m` | The handle's centre above the cup's bottom: to the point `rammp-drink find-handle` reports (its opening's centre, where it finds one) |
 | `drinking.mug.handle_to_axis_m` | Ruler: the handle's centre to the cup's axis behind its face; for a handle beside the cup (its opening toward the camera), `[x, y, z]` in the handle's frame (x up, y right to left, z out of its face) |
 | `drinking.grasp.inside_bottom_m`, `inside_top_m`, `lifted_m` | The fingers' depth in the handle (z: 0.008 puts their tips about 4 cm past its face) and how far up under its top bar they open (x) |
+| `drinking.handle.window_m` | Ruler: the window inside the handle, `[height, width]` (the demo cup: `[0.107, 0.064]`). Set, the handle's plane is fitted through its front face only and the window placed from its top edge and nearer side (from above, the sill's top face hides its bottom: unset, the aim sits 6-13 mm high on the demo cup), and a mask with no such window is refused. Then z is from the front face: z = (closed fingertips past the tool frame) - (how far past the face they should go) |
+| `drinking.lift_check.use` | After the lift, the cup's weight on the arm's force estimate (/ee_state), else the pick stops there (fingers stopped by something other than the handle); `rammp-drink put-down` then sets it back |
 
 `drinking.handle.prompts` are SAM3's words for the handle (a coloured handle: name its colour first). The fingers aim at
 the opening inside the handle's outline; `handle.inlier_m` must take in the whole handle (a C 17 cm tall: 0.12).
