@@ -262,7 +262,9 @@ class Cup(unittest.TestCase):
         pickup, carry = world(0.01, h, 0.03), world(None, None, 0.0)
         push(robot, pickup)
         push(robot, carry)
-        self.assertEqual(sent, [pickup["obstacles"], carry["obstacles"]])
+        self.assertEqual(sent, [[dict(o, name="drinking_" + o["name"]) for o in w["obstacles"] if o["name"] != "pedestal"]
+                                for w in (pickup, carry)])
+        self.assertIn("drinking_table", [o["name"] for o in sent[0]])   # the planner refuses Dojo's own names
         self.assertTrue(robot.world_pushed)
 
 

@@ -20,6 +20,7 @@ from rammp_drinking.config import D, cfg
 from rammp_drinking.handle import Handle, handle_in_tool, nominal
 from rammp_feeding.arm import Held
 from rammp_feeding.geometry import rpy_matrix
+from rammp_feeding.scene import planner_boxes
 
 
 def cup_table() -> tuple[float | None, dict]:
@@ -98,8 +99,9 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
 
 
 def push(robot, w: dict) -> None:
-    """Replace the task boxes in the shared planner, alongside the robot's own world."""
-    robot.set_obstacles(w["obstacles"])
+    """Replace the task boxes in the shared planner, alongside the robot's own world (no pedestal, drinking_ names:
+    rammp_feeding.scene.planner_boxes)."""
+    robot.set_obstacles(planner_boxes(w["obstacles"], "drinking_"))
     robot.world_pushed = True
 
 
