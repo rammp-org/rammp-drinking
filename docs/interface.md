@@ -81,7 +81,8 @@ Feeding's other motion switch, `delivery.swing_to_joints`, is the fork's swing a
 Served under `/drinking/`, types from `rammp_orchestrator_interfaces`: `activate`, `execute_action`, `control`,
 `hibernate`; and `acquire_control`, `release_control` (`rammp_common_interfaces/srv/AcquireControl`,
 `ReleaseControl`). It registers through `/rammp_orchestrator/register_engine`. Activated by the perception classes
-`drink cup` (rammp-perception's label for a cup or mug), `cup` and `mug`. Locks the `arm`.
+`drink cup` (rammp-perception's label for a cup or mug), `cup` and `mug`. Locks the `arm` and the `gripper`. Running
+it from the touchscreen: [Drinking from the UI](ui-runbook.md).
 
 | Action | Label | Available | Result payload |
 | --- | --- | --- | --- |
@@ -91,10 +92,21 @@ Served under `/drinking/`, types from `rammp_orchestrator_interfaces`: `activate
 | `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down) |
 
 Whether the gripper holds the cup is `drink_state.json` in the state folder: written as the gripper takes the cup,
-removed as it lets go, so a restarted node still knows. A sip takes `drinking.sip_s` at the mouth; the wait for an open
+removed as it lets go, so a restarted node still knows. An action refuses on it before anything moves
+(`already_holding`, `not_holding`). "Available" above is the gating `availability()` reports from the world state
+(`gripper.holding`, the held object's `perception_class` one of ours) when the orchestrator's
+`world_state_checking_bypass` is false. With it true (its default), every action is offered.
+
+World state: `gripper.holding` is the tapped cup's `instance_id` after a pick and `null` after a put-down. It is also
+written as the session changes in an action that fails or is stopped part way (the cup taken, or let go or lost),
+so the orchestrator surfaces the held cup, or stops surfacing one that is on the table.
+
+UI: each action shows a progress panel with Stop. It ends with a Done panel in plain words (`rammp_drinking/ui_text.py`:
+what happened, whether the cup is still in the gripper, what to do). The raw error goes to the node's log (`[<action>]
+failed at <step> (<code>): ...`) and to the run record (event `action_failed`). A sip takes `drinking.sip_s` at the mouth; the wait for an open
 mouth is bounded (`node.open_mouth_timeout_s`). Error codes: `cup_not_found`, `pickup_failed`, `delivery_failed`,
 `presentation_refused`, `putdown_failed`, `move_failed`, `robot_unavailable`, `not_set_up`, `already_holding`,
-`not_holding`. A cancel stops the move in flight and waits for the arm to settle; the next action first backs away from
+`not_holding`, `unknown_action`; `exception` (from the engine library) for a bug. A cancel stops the move in flight and waits for the arm to settle; the next action first backs away from
 the user, or out of the handle.
 
 ## Parameters
