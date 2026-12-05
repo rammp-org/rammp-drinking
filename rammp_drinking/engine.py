@@ -66,6 +66,7 @@ class Drinking(CapabilityEngine):
         self._reset = self.create_publisher(Empty, str(config.cfg.ros.planner_reset), 1)
         self._face = None                                    # MediaPipe, loaded by the first sip and kept
         self._mock_holding = False                           # (mock: no state written)
+        self._said_holding = None                            # what this run last wrote to gripper.holding (_sync_held)
 
     def _holding(self) -> bool:
         return self._mock_holding if self.mock else bool(config.session().get("holding"))
@@ -110,6 +111,8 @@ class Drinking(CapabilityEngine):
                               "the gripper already holds the cup" if holding else "the gripper holds no cup",
                               recoverable=False)
 
+        self._said_holding = holding                         # (the session at the start: what the world was told)
+
         def check():                                         # polled by every wait and every move in flight
             if ctx.cancelled():
                 raise Cancelled()
@@ -119,6 +122,7 @@ class Drinking(CapabilityEngine):
 
         def step(name, pct, message):
             stage[0] = name
+            self._sync_held(ctx)                             # the cup taken or let go since the last step: said now
             ctx.checkpoint()                                 # pause and cancel between steps
             ctx.progress(name, pct, message, pausable=False)
             ui.moving(message, pct, name)
@@ -193,6 +197,7 @@ class Drinking(CapabilityEngine):
                 ui.error(f"Couldn't {label.lower()}: {error}.")
             raise error
         finally:
+            self._sync_held(ctx)                             # however it ended: the gripper as the session has it
             record.end_session()
             if robot is not None:
                 if getattr(robot, "world_pushed", False):     # the shared planner's own world back, for its other users
@@ -213,12 +218,38 @@ class Drinking(CapabilityEngine):
         instance_id = getattr(self, "instance_id", "")
         if picked.get("holding") and instance_id:
             ctx.write_world_state(gripper={"holding": instance_id})
+            self._said_holding = True
 
     def _write_put_down(self, ctx, put: dict) -> None:
         """rammp-drinking#6: a successful put_down_drink (standalone, or the put-down phase of drink) writes
         the gripper back to empty."""
         if put.get("put_down"):
             ctx.write_world_state(gripper={"holding": None})
+            self._said_holding = False
+
+    def _sync_held(self, ctx) -> None:
+        """gripper.holding as the session has it (drink_state.json: what execute() itself refuses on), written
+        where it changed during this run and was not yet said: a pick that failed or was stopped after the hold
+        (still held), a put-down that failed after the fingers let go, or one refused because they read open
+        (no longer held). Without it the orchestrator keeps surfacing a cup that is on the table as the held
+        object, or none for the one in the fingers. Only this run's own change is written (an empty gripper
+        is never written over something else's hold). After a cancel the request still goes out, but the
+        engine library does not wait for its answer (it raises Cancelled): logged, never raised. Never
+        changes how the action ends."""
+        try:
+            now = self._holding()
+            if self._said_holding is None or now == self._said_holding:
+                return
+            self._said_holding = now
+            instance_id = getattr(self, "instance_id", "")
+            if now and not instance_id:                      # (a direct goal, no tapped cup to name)
+                return
+            ctx.write_world_state(gripper={"holding": instance_id if now else None})
+            log.info("  world state: the gripper %s", "holds %s" % instance_id if now else "is empty")
+        except Cancelled:
+            log.warning("  world state: gripper.holding sent as the action was cancelled; its answer not awaited")
+        except Exception as e:  # noqa: BLE001  (the action's outcome is decided elsewhere)
+            log.warning("  world state: gripper.holding not written (%s: %s)", type(e).__name__, e)
 
     def _mock(self, action_id, ctx) -> dict:
         """No hardware: a RunUI panel (progress + Stop) stands in for the arm actually moving, so the UI's

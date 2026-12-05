@@ -286,6 +286,10 @@ class _ActionAvailability:
         self.action_id, self.available, self.reason = action_id, available, reason
 
 
+class _Cancelled(Exception):
+    """capability_engine's Cancelled (a write's answer not awaited once the action is cancelled)."""
+
+
 def _load_drinking():
     """Drinking's availability()/_write_holding()/_write_put_down(), with only the actions/perception_classes
     class-level assigns, loaded through `ast` (engine.py imports capability_engine/capability_ui/
@@ -294,12 +298,13 @@ def _load_drinking():
     tree = ast.parse(ENGINE_PY.read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Drinking")
     cls.bases = []
-    methods = {"availability", "_write_holding", "_write_put_down"}
+    methods = {"availability", "_write_holding", "_write_put_down", "_sync_held", "_holding"}
     keep_assigns = {"actions", "perception_classes", "display_name", "required_resources"}
     cls.body = [n for n in cls.body
                 if (isinstance(n, ast.FunctionDef) and n.name in methods)
                 or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in keep_assigns)]
-    scope = {"Action": _Action, "ActionAvailability": _ActionAvailability}
+    scope = {"Action": _Action, "ActionAvailability": _ActionAvailability, "Cancelled": _Cancelled, "config": config,
+             "log": __import__("logging").getLogger("rammp")}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(ENGINE_PY), "exec"), scope)
     return scope["Drinking"]
 
@@ -308,6 +313,8 @@ def _node(instance_id="cup_1"):
     cls = _load_drinking()
     node = cls.__new__(cls)
     node.instance_id = instance_id
+    node.mock = False
+    node._said_holding = None
     return node
 
 
@@ -378,6 +385,65 @@ class WorldStateWrites(unittest.TestCase):
     def test_write_put_down_is_skipped_when_not_put_down(self):
         self.node._write_put_down(self.ctx, {"put_down": False})
         self.assertEqual(self.writes, [])
+
+
+class WorldStateSync(unittest.TestCase):
+    """gripper.holding kept as the session has it when an action ends otherwise than by success: written once, for
+    this run's own change only (_sync_held, from every step and as execute ends)."""
+
+    def setUp(self):
+        from unittest import mock
+        self.node = _node()
+        self.writes = []
+        self.ctx = types.SimpleNamespace(write_world_state=lambda **kw: self.writes.append(kw))
+        self.held = {}
+        patcher = mock.patch.object(config, "session", lambda: self.held)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_put_down_that_failed_after_letting_go_says_empty(self):
+        self.node._said_holding, self.held = True, {}
+        self.node._sync_held(self.ctx)
+        self.node._sync_held(self.ctx)                               # (the next call: nothing new to say)
+        self.assertEqual(self.writes, [{"gripper": {"holding": None}}])
+
+    def test_a_pick_stopped_after_the_hold_says_held(self):
+        self.node._said_holding, self.held = False, {"holding": True}
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [{"gripper": {"holding": "cup_1"}}])
+
+    def test_no_change_no_write(self):
+        self.node._said_holding, self.held = False, {"handle": {}}
+        self.node._sync_held(self.ctx)
+        self.node._said_holding, self.held = True, {"holding": True}
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [])
+
+    def test_outside_a_run_nothing_is_written(self):
+        self.held = {"holding": True}                                # (_said_holding None: no run started)
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [])
+
+    def test_held_without_a_tapped_cup_is_not_written(self):
+        self.node.instance_id, self.node._said_holding, self.held = "", False, {"holding": True}
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [])
+
+    def test_the_success_write_is_not_repeated(self):
+        self.node._said_holding, self.held = False, {"holding": True}
+        self.node._write_holding(self.ctx, {"holding": True})
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [{"gripper": {"holding": "cup_1"}}])
+
+    def test_a_cancelled_write_is_logged_not_raised(self):
+        def cancelled(**kw):
+            self.writes.append(kw)
+            raise _Cancelled()
+        self.ctx.write_world_state = cancelled
+        self.node._said_holding, self.held = True, {}
+        with self.assertLogs("rammp", "WARNING"):
+            self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [{"gripper": {"holding": None}}])
 
 
 class _Base:
