@@ -160,3 +160,6 @@ planner:
   world_file: /config/drink_world.yaml          # our collision world, pushed before each planned move ...
   world_file_in_planner: /feeding/drink_world.yaml   # ... where the planner's container reads it: the deployment mounts
                                                      # the shared state folder into the planner at /feeding
+  # base_layers: rammp_feeding's planner.base_layers (rammp-feeding #33), the layers of the robot's own world.yaml that
+  # our pushed world lists again (mug.world): a set_world replaces world.yaml, and the floor with it. Not set here: as
+  # rammp_feeding has it (absent before #33: none listed)
