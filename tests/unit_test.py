@@ -280,6 +280,19 @@ class Session(unittest.TestCase):
         self.assertEqual(config.unmeasured(), [])
         for n in cfg.drinking.poses:
             self.assertTrue(config.captured(n))
+        self.assertEqual(config.uncaptured(), [])
+
+    def test_an_uncaptured_pose_is_named(self):
+        p = config.state_dir() / "drink_gaze.json"
+        kept = p.read_text()
+        p.unlink()
+        try:
+            self.assertEqual(config.uncaptured(), ["drink_gaze"])
+            self.assertTrue(any("not yet captured (rammp-drink capture): drink_gaze" in line
+                                for _, line in config.state_report()))
+        finally:
+            p.write_text(kept)
+        self.assertEqual(config.uncaptured(), [])
 
 
 ENGINE_PY = Path(__file__).resolve().parents[1] / "rammp_drinking" / "engine.py"

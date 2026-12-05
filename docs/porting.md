@@ -16,13 +16,24 @@ container): the site file, the table, the wrist camera's mount and the home pose
 ```bash
 docker pull ghcr.io/rammp-org/rammp-drinking:latest
 ```
-- Save this as `/usr/local/bin/rammp-drink`, make it executable, and never run it while sheppy's `drinking` node is up:
+- Save this as `rammp-drink` on the robot (e.g. `~/rammp-drink.sh`), make it executable, and never run it while
+  sheppy's `drinking` node is up. It runs the CLI as the manifest runs the node: the fleet's DDS settings, the shared
+  state, and the deployment's `task_worlds` folder for the world it hands the planner (the `rammp-deploy` group, 1004 on
+  Snorlax, so uid 1000 can write there):
   ```bash
   #!/usr/bin/env bash
   tty=-i; [ -t 0 ] && tty=-it
-  exec docker run --rm $tty --network host --ipc host --user 1000:1000 -e ROS_DOMAIN_ID=0 -e HOME=/tmp \
+  deploy=/home/snorlax/rammp-deployments/december_2026
+  worlds=planner.world_file=/planner_worlds/drink_world.yaml,planner.world_file_in_planner=/config/robot/curobo/task_worlds/drink_world.yaml
+  exec docker run --rm $tty --label rammp-cli=1 --network host --ipc host --user 1000:1000 --group-add 1004 \
+    -e ROS_DOMAIN_ID=0 -e RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
+    -e CYCLONEDDS_URI=file:///etc/cyclonedds/fleet.xml,file:///etc/cyclonedds/robot.xml \
+    -e HOME=/tmp -e RAMMP_SET="$worlds${RAMMP_SET:+,$RAMMP_SET}" \
+    -v $deploy/config/robots/current/cyclonedds.xml:/etc/cyclonedds/robot.xml:ro \
+    -v $deploy/config/dds/cyclonedds-fleet.xml:/etc/cyclonedds/fleet.xml:ro \
     -v /srv/rammp_feeding/config:/config -v /srv/rammp_feeding/runs:/runs \
-    ghcr.io/rammp-org/rammp-drinking:latest ros2 run rammp_drinking rammp-drink "$@"
+    -v "$deploy/config/robots/current/curobo/task_worlds:/planner_worlds" \
+    ghcr.io/rammp-org/rammp-drinking:latest /module_ws/install/rammp_drinking/lib/rammp_drinking/rammp-drink "$@"
   ```
 - rammp-deployments' manifest: the `drinking` node, copied from this repo's `rammp-alternative.yaml`. Our world goes
   into the folder both `curobo_planner` alternatives already mount at `/feeding`. It replaces the planner's boot
@@ -66,7 +77,8 @@ the opening inside the handle's outline; `handle.inlier_m` must take in the whol
    the wrist camera on their face: the planner has no path to a look that reaches over the robot's model of its
    occupant). Both are levelled exactly as they are captured (`drinking.level_tol_deg`). Then take the cup out:
    `rammp-drink gripper close`.
-3. `rammp-drink check`: every row OK.
+3. `rammp-drink check`: every row OK. Until all of `drinking.poses` are captured, the node's start lists the missing
+   ones ("not yet captured") and every action refuses with `not_set_up` before the gripper or the arm moves.
 
 ## 4. Verify, then drink
 1. `rammp-drink pick`, with the cup at its place. Watch the fingers go into the handle and lift it.
