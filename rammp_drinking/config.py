@@ -62,6 +62,12 @@ def unmeasured() -> list[str]:
     return [k for k in MEASURED if cfg.get(k, None) is None]
 
 
+def uncaptured() -> list[str]:
+    """The site's arm poses (drinking.poses) not yet captured: an action needing one would fail part way (pick_up_drink
+    closed the gripper, then found no drink_gaze), so the actions refuse before anything moves until all are there."""
+    return [n for n in cfg.drinking.poses if not (state_dir() / (n + ".json")).exists()]
+
+
 def captured(name: str) -> list[float]:
     """A captured pose's joints (deg): state_dir/<name>.json, rammp-drink capture <name>."""
     p = state_dir() / (name + ".json")
@@ -100,5 +106,7 @@ def state_report() -> list[tuple[int, str]]:
                                                     or "none")
     if unmeasured():
         line += "; not yet measured: " + ", ".join(unmeasured())
+    if uncaptured():
+        line += "; not yet captured (rammp-drink capture): " + ", ".join(uncaptured())
     return [(logging.INFO, line)] + [(logging.WARNING, "ignored, as if missing: %s; the actions answer not_set_up until "
                                       "it is fixed" % u) for u in feeding_config.UNREADABLE]

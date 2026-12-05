@@ -99,10 +99,11 @@ class Drinking(CapabilityEngine):
         from rammp_feeding import scene
         from rammp_feeding.arm import Arm, MoveError
         from rammp_feeding.ros import RobotError
-        if config.feeding_config.UNREADABLE or config.unmeasured():
-            self._refuse(ctx, action_id, EngineError(
-                "not_set_up", "; ".join(config.feeding_config.UNREADABLE or
-                                        ["not measured: " + ", ".join(config.unmeasured())]), recoverable=False))
+        missing = list(config.feeding_config.UNREADABLE) or (
+            (["not measured: " + ", ".join(config.unmeasured())] if config.unmeasured() else []) +
+            (["not captured: " + ", ".join(config.uncaptured())] if config.uncaptured() else []))
+        if missing:                                          # (before the gripper or the arm is commanded)
+            self._refuse(ctx, action_id, EngineError("not_set_up", "; ".join(missing), recoverable=False))
         holding = self._holding()
         if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
             self._refuse(ctx, action_id, EngineError("unknown_action", "unknown action: %s" % action_id,
