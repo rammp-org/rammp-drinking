@@ -2,5 +2,6 @@
 export default {
   index: 'Introduction',
   porting: 'Deployment checklist',
-  interface: 'Interface reference'
+  interface: 'Interface reference',
+  'ui-runbook': 'Drinking from the UI'
 }

@@ -67,9 +67,10 @@ the opening inside the handle's outline; `handle.inlier_m` must take in the whol
 1. `rammp-drink pick`, with the cup at its place. Watch the fingers go into the handle and lift it.
 2. `rammp-drink sip`, seated facing `drink_deliver`. The cup's tip stops `delivery.stop_m` (`drinking.delivery`)
    short of the mouth.
-3. `rammp-drink put-down`. Then add `drinking` to the sheppy profile: the orchestrator starts its actions (standalone,
+3. `rammp-drink put-down`. Then the node: rammp-deployments' `gen_1_5_full` profile runs it with the orchestrator and
+   the touchscreen ([Drinking from the UI](ui-runbook.md)). Standalone (`use_orchestrator:=false`):
    `ros2 action send_goal /drinking/execute_action rammp_orchestrator_interfaces/action/ExecuteAction
-   '{engine_id: drinking, action_id: pick_up_drink}'`, then `give_sip`, `put_down_drink`).
+   '{engine_id: drinking, action_id: pick_up_drink}'`, then `give_sip`, `put_down_drink`.
 
 The force switches ([interface](interface.md#force-switches)) are all off and untried on a robot: switch one on at a
 time, first with no one in the chair. So is the planned moves' re-timing ([interface](interface.md#motion-switches)):

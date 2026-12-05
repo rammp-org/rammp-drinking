@@ -1,0 +1,117 @@
+---
+title: Drinking from the UI
+---
+
+# Drinking from the UI
+
+How to run drinking from the chair's touchscreen on Snorlax, through the orchestrator, and what each panel means.
+This page follows box opening's `docs/DEMO_TESTING.md` (rammp-kitchen-capability-engines), "With the UI". The robot
+must already be set up for drinking ([Deployment checklist](porting.md): site file, captured poses, `rammp-drink check`
+all OK, and one pick, sip and put-down from the command line).
+
+**Attended only.** Someone stays at the e-stop for every button that moves the arm.
+
+## Bring-up
+
+1. The gripper is empty: the fork is out (by hand, or feeding's put-back where it hangs on a stand).
+2. The cup stands at its place (where `drink_gaze` was captured), its handle in view of the wrist camera.
+3. The user sits facing `drink_deliver`.
+4. The shared site file (`/srv/rammp_feeding/config/local.yaml`) has
+   `planner.world_layers: [/config/robot/curobo/layer_mebot_floor.yaml]`. Without it the planner drops its floor
+   while drinking's world is loaded ([Deployment checklist](porting.md), section 1).
+5. Start the stack (rammp-deployments, `december_2026/profiles/gen_1_5_full.yaml`; it runs drinking's `:latest`):
+   ```bash
+   cd ~/rammp-deployments && sheppy up gen_1_5_full --manifest december_2026/sheppy-manifest.yaml
+   ```
+   Do not also run `rammp-drink` (the CLI) while sheppy's `drinking` node is up: both would command the arm.
+6. Check the node is up: its log (sheppy's container for the `drinking` node, e.g. `docker logs sheppy-drinking`) shows
+   `drinking up` and `reply retry installed`. Its first lines also list the state folder's files. A missing pose
+   or an unmeasured value shows up there first, and later as "Drinking isn't set up on this robot yet".
+
+Try the buttons first with the mock (`drinking_mock` in the profile, or the node's `mock:=true`): nothing moves. Each
+action shows its progress panel, then "Mock: ... No arm motion."
+
+## What to tap
+
+Tap the cup (the scene segmenter's `drink cup`; `cup` and `mug` work too). The buttons:
+
+| Button | Action | Needs | Ends with |
+| --- | --- | --- | --- |
+| Pick up the drink | `pick_up_drink` | the gripper empty | the cup held upright at `drink_hold` |
+| Take a sip | `give_sip` | the cup in the gripper | the cup back at `drink_hold`, still held |
+| Put the drink down | `put_down_drink` | the cup in the gripper | the cup where it was picked up, the arm home |
+| Give a drink (full cycle) | `drink` | the gripper empty | all three in one action; the cup always goes back down |
+
+The deployed orchestrator labels its buttons with the action id (`pick_up_drink`, ...), not these labels. The labels
+are in drinking's registration (`ActionSpec.label`), but the orchestrator's `_build_selected_panel` does not use them
+yet.
+
+The orchestrator runs with `world_state_checking_bypass` true (its default), so all four buttons show whatever the
+gripper holds. A button that does not fit refuses before anything moves, with "The gripper is already holding the
+cup" or "The gripper isn't holding the cup", and Nothing moved.
+
+After a pick, the orchestrator selects the held cup by itself (`gripper.holding`, which drinking writes as the cup is
+taken and let go, including when an action fails part way). Its buttons come back without a tap.
+
+A normal drink is **Pick up the drink**, then **Take a sip** (as often as wanted), then **Put the drink down**.
+**Give a drink** does one sip in one press.
+
+## While it runs
+
+Each action shows a progress panel with **Stop**. The panel's lines are the action's steps:
+
+| Action | Steps shown |
+| --- | --- |
+| Pick up | Getting the arm ready; Looking for the cup; Finding the cup's handle; Moving above handle pre-grasp; Holding the cup |
+| Sip | Getting the arm ready; Bringing the drink over; Waiting for an open mouth; Moving drink near the mouth; Holding the drink for a sip; Taking the drink back |
+| Put down | Getting the arm ready; Taking the cup back to where it stood; Going home |
+
+"Waiting for an open mouth": the user opens their mouth to say yes. With no open mouth within
+`node.open_mouth_timeout_s` (25 s), the drink is taken back and nothing is wrong. The cup is held at the mouth for
+`drinking.sip_s` (5 s), then taken back; there is no sip detector.
+
+## What the final messages mean
+
+Every action ends with a message and **Done** (it waits at most 60 s). The log and the run record keep the raw
+error: the node's `[<action>] failed at <step> (<code>): ...` line, and the run record's `action_failed` event.
+
+| Message | What happened | What to do |
+| --- | --- | --- |
+| The cup is in the gripper. Tap Take a sip when you are ready. | Pick done | Take a sip |
+| Done. The arm has taken the drink back and still holds the cup. | Sip done | Another sip, or Put the drink down |
+| No open mouth was seen in time, so the drink was taken back. | No sip (not an error) | Try again when ready |
+| The cup is back on the table and the arm is home. | Put-down done | |
+| The camera couldn't find the cup's handle. | `cup_not_found`: SAM3 found no handle | Stand the cup at its place, handle in view |
+| The fingers missed the cup's handle. ... | The gripper did not close on the handle; it closed again and backed out | Check the cup, try again |
+| The cup slipped in the gripper or fell out of it. | The fingers moved after the hold (held check) | Look for the cup; take it out of the fingers by hand if it hangs there |
+| The cup is out of the arm's reach. | The handle is too far away or faces the wrong way | Move the cup nearer the front of the arm |
+| The arm couldn't see your mouth, so it didn't bring the drink closer. | `presentation_refused` | Face the camera, Take a sip again |
+| The arm felt a push at your mouth and stopped the sip. | A force switch at the mouth | |
+| The arm felt something under the cup on its way down and stopped. | Set-down force guard | Clear the cup's place |
+| Drinking isn't set up on this robot yet. | `not_set_up`: a site value or pose is missing | [Deployment checklist](porting.md) |
+| Part of the robot's software didn't respond. | `robot_unavailable` | Check the arm driver, planner and cameras are running |
+| The emergency stop is pressed, ... / The planner couldn't find a safe path ... | The arm driver's or planner's own failure (shared wording) | As the message says |
+
+"The cup is still in the gripper." is added whenever the action ended with the cup held. "Nothing moved." is added
+when it was refused before moving.
+
+## How to stop
+
+| How | Effect |
+| --- | --- |
+| **Stop** on the panel | Cancels the action: the move in flight stops and the arm holds. The panel then says "Stopped. The arm is holding still where it was." (and "The cup is still in the gripper." if it is). The next drinking action first backs away from the user, or out of the handle. |
+| Software e-stop | The arm holds where it is, powered (box opening's `docs/DEMO_TESTING.md`, "How to stop the robot", has the commands). |
+| Physical e-stop | Last resort: it cuts power and the arm drops, with the cup. |
+
+After a Stop with the cup in the gripper: **Put the drink down** sets it back where it was picked up. A cup that hangs
+crooked or that a held check reported lost: take it out of the fingers by hand, stand it at its place, then **Pick up
+the drink** again.
+
+## Known gaps
+
+- The orchestrator cancels an action after 120 s with no progress (`execute_timeout`). Drinking reports progress at
+  every step and before each final message. No step is expected to come near 120 s on its own, but this has not been
+  timed on the robot.
+- The buttons show action ids until the orchestrator uses the registered labels.
+- None of this page has been run on Snorlax yet with the real orchestrator and the arm moving. Only the mock flow
+  has (2026-12-05, off-robot in Docker).
