@@ -195,9 +195,13 @@ class Table(unittest.TestCase):
         sent = []
         robot = types.SimpleNamespace(set_obstacles=sent.append)
         with patch.dict(cfg["drinking"]["table"], {"height_m": 0.01, "extent_m": extents}):
-            self.assertEqual(_table_boxes(0.01, 0.0, clear_base=True)[0]["dims"][0], 0.0)
+            self.assertEqual(_table_boxes(0.01, 0.0, clear_base=True), [])
             push(robot, world(0.01, None, 0.0))
         self.assertEqual(sent, [[]])
+        reversed_x = dict(x=[cutoff + 0.3, cutoff + 0.1], y=[-0.3, 0.3])     # a bad extent: sent, so the planner refuses
+        with patch.dict(cfg["drinking"]["table"], {"height_m": 0.01, "extent_m": reversed_x}):
+            push(robot, world(0.01, None, 0.0))
+        self.assertLess(sent[-1][0]["dims"][0], 0)
 
     def test_the_site_table_unless_the_cup_has_its_own(self):
         th, ext = cup_table()

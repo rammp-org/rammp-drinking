@@ -49,7 +49,10 @@ def _table_boxes(top: float | None, raise_m: float, every: bool = True, clear_ba
     min_x = float(cfg.motion.free_space.table_clear_of_base_m) if clear_base else -math.inf
     out = []
     for i, (z, ext) in enumerate(tables(top)[:None if every else 1]):
-        tx = [max(float(ext.x[0]), min_x), float(ext.x[1])]
+        x0, x1 = float(ext.x[0]), float(ext.x[1])
+        if x0 < x1 <= min_x:                                     # the base clearance leaves nothing of it (a reversed
+            continue                                             # extent goes on, for the planner to refuse)
+        tx = [max(x0, min_x), x1]
         ty = [float(v) for v in ext.y]
         out.append(dict(name="table" if i == 0 else "table_%d" % (i + 1), position=[sum(tx) / 2, sum(ty) / 2,
                         z + raise_m - 0.025], dims=[tx[1] - tx[0], ty[1] - ty[0], 0.05]))
