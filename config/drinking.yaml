@@ -160,8 +160,6 @@ planner:
   world_file: /config/drink_world.yaml          # our collision world, pushed before each planned move ...
   world_file_in_planner: /feeding/drink_world.yaml   # ... where the planner's container reads it: the deployment mounts
                                                      # the shared state folder into the planner at /feeding
-  world_layers: []              # layer files the pushed world lists (`layers:`), as the planner's container sees them: a
-                                # pushed world replaces the planner's boot world.yaml, and its layers with it (its config's
-                                # layers, the chair and the person, stay). [] as before. Snorlax/flatbot (rammp-deployments
-                                # december_2026): [/config/robot/curobo/layer_mebot_floor.yaml], the floor. A file the
-                                # planner cannot find fails every planned move (set_world refused)
+  # base_layers: rammp_feeding's planner.base_layers (rammp-feeding #33), the layers of the robot's own world.yaml that
+  # our pushed world lists again (mug.world): a set_world replaces world.yaml, and the floor with it. Not set here: as
+  # rammp_feeding has it (absent before #33: none listed)

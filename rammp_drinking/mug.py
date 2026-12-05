@@ -97,8 +97,8 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
         o["position"], o["dims"] = [float(v) for v in o["position"]], [float(v) for v in o["dims"]]
         o["rpy_deg"] = [float(v) for v in o.get("rpy_deg", [0.0, 0.0, 0.0])]
     w = dict(base_frame=str(cfg.arm.base_frame), obstacles=obs, objects=[], targets=[])
-    layers = [str(v) for v in (cfg.get("planner.world_layers", None) or [])]
-    if layers:                                               # (the boot world's own layers, which a push replaces)
+    layers = [str(v) for v in (cfg.get("planner.base_layers", None) or [])]
+    if layers:                                               # (the robot world's own layers, which a push replaces)
         w["layers"] = layers
     return w
 

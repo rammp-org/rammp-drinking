@@ -257,14 +257,16 @@ class Cup(unittest.TestCase):
 
     def test_the_pushed_world_lists_the_planner_layers_it_names(self):
         h = Handle(np.array([0.4, 0.0, 0.06]), nominal().R)
-        self.assertNotIn("layers", world(0.01, h, 0.03))                              # [] (the default): as before
+        old = cfg.get("planner.base_layers", None)
         floor = "/config/robot/curobo/layer_mebot_floor.yaml"
-        config.feeding_config._set(cfg, "planner.world_layers", [floor])
         try:
+            config.feeding_config._set(cfg, "planner.base_layers", [])
+            self.assertNotIn("layers", world(0.01, h, 0.03))                          # []: none listed
+            config.feeding_config._set(cfg, "planner.base_layers", [floor])
             self.assertEqual(world(0.01, h, 0.03)["layers"], [floor])
             self.assertEqual(world(None, None, 0.0)["layers"], [floor])               # (the carry's world too)
         finally:
-            config.feeding_config._set(cfg, "planner.world_layers", [])
+            config.feeding_config._set(cfg, "planner.base_layers", old)
 
 
 class Session(unittest.TestCase):

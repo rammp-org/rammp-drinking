@@ -27,8 +27,10 @@ docker pull ghcr.io/rammp-org/rammp-drinking:latest
 - rammp-deployments' manifest: the `drinking` node, copied from this repo's `rammp-alternative.yaml`. Our world goes
   into the folder both `curobo_planner` alternatives already mount at `/feeding`. It replaces the planner's boot
   `world.yaml` while an action plans, and the layers that file lists go with it. On Snorlax and flatbot that is the
-  floor, so set `planner.world_layers: [/config/robot/curobo/layer_mebot_floor.yaml]` in `local.yaml` (the path as the
-  planner's container sees it; a file it cannot find fails every planned move).
+  floor. Our world lists it again from `planner.base_layers` (rammp-feeding's setting, shared through `local.yaml`; from
+  rammp-feeding #33 on, its default is `[/config/robot/curobo/layer_mebot_floor.yaml]`, the path as the planner's
+  container sees it). On a robot whose planner has no such file, set it to `[]`: a layer the planner cannot find fails
+  every planned move.
 
 ## 2. The site file
 Add to `/srv/rammp_feeding/config/local.yaml` (from [`config/machines/template.yaml`](../config/machines/template.yaml)):
