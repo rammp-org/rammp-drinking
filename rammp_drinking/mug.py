@@ -13,10 +13,8 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 import numpy as np
-import yaml
 
 from rammp_drinking.config import D, cfg
 from rammp_drinking.handle import Handle, handle_in_tool, nominal
@@ -96,22 +94,12 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
     for o in obs:
         o["position"], o["dims"] = [float(v) for v in o["position"]], [float(v) for v in o["dims"]]
         o["rpy_deg"] = [float(v) for v in o.get("rpy_deg", [0.0, 0.0, 0.0])]
-    w = dict(base_frame=str(cfg.arm.base_frame), obstacles=obs, objects=[], targets=[])
-    layers = [str(v) for v in (cfg.get("planner.base_layers", None) or [])]
-    if layers:                                               # (the robot world's own layers, which a push replaces)
-        w["layers"] = layers
-    return w
+    return dict(base_frame=str(cfg.arm.base_frame), obstacles=obs, objects=[], targets=[])
 
 
 def push(robot, w: dict) -> None:
-    """Our world into the shared planner: a YAML file both containers see, then set_world (the planner's own back when
-    the command ends: rammp_feeding.scene.restore_world)."""
-    p = Path(str(cfg.planner.world_file)).expanduser()
-    text = yaml.safe_dump(w)
-    if not p.exists() or p.read_text() != text:                # (written only when it changes)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
-    robot.set_world(str(cfg.planner.world_file_in_planner or p))
+    """Replace the task boxes in the shared planner, alongside the robot's own world."""
+    robot.set_obstacles(w["obstacles"])
     robot.world_pushed = True
 
 

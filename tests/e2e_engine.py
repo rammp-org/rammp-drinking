@@ -1,6 +1,6 @@
 """The drinking engine end to end on the real arm stack (tests/test_e2e.sh): the node as sheppy runs it, standalone, driven
 through its own /drinking/execute_action as the orchestrator would, with the real 2.0 driver (each goal accepted, then
-cancelled: rammp_feeding's tests/sim_arm.py), its description node and the 2.0.1 planner (its HOLD_LEVEL for every path
+cancelled: rammp_feeding's tests/sim_arm.py), its description node and the 2.1.0 planner (its HOLD_LEVEL for every path
 that carries the cup), and the gripper through the engine library to the driver. The cameras, SAM3, the cup and the face
 are tests/cup_robot.py's.
 
@@ -15,14 +15,11 @@ and none of its subscriptions left once it has ended."""
 from __future__ import annotations
 
 import json
-import os
 import sys
 import threading
 import time
 
 import fixture  # (the test site: before rammp_drinking is imported)
-
-os.environ["RAMMP_SET"] += ",planner.world_file=/share/drink_world.yaml,planner.world_file_in_planner=/feeding/drink_world.yaml"
 
 import numpy as np  # noqa: E402
 import rclpy  # noqa: E402
@@ -81,12 +78,12 @@ def main() -> int:
     threading.Thread(target=ex.spin, daemon=True).start()
     act = ActionClient(client, ExecuteAction, "/drinking/execute_action")
     from rammp_curobo_interfaces.action import PlanToPose
-    from rammp_curobo_interfaces.srv import SetWorld
-    plan, world = ActionClient(client, PlanToPose, "/rammp_curobo/plan_to_pose"), client.create_client(SetWorld,
-                                                                                                       "/rammp_curobo/set_world")
+    from rammp_curobo_interfaces.srv import UpdateScene
+    plan = ActionClient(client, PlanToPose, "/rammp_curobo/plan_to_pose")
+    update_scene = client.create_client(UpdateScene, "/rammp_curobo/update_scene")
     t_end = time.time() + 600                           # the planner compiles its kernels on a first run
     while not (act.wait_for_server(timeout_sec=5.0) and plan.wait_for_server(timeout_sec=5.0)
-               and world.wait_for_service(timeout_sec=5.0)):
+               and update_scene.wait_for_service(timeout_sec=5.0)):
         assert time.time() < t_end, "the engine or the planner did not come up"
     time.sleep(1.0)
     idle_subs = client.count_subscribers("/joint_states")

@@ -38,7 +38,7 @@ Only while an action runs (each action's subscriptions are destroyed as it ends)
 | `/set_contact_thresholds` | `rammp_arm_interfaces/srv/SetContactThresholds` | `arm` | Only with `delivery.sensitive_contact`: SENSITIVE for the approach and the sip, DEFAULT after (on an error or a cancel too) |
 | `/rammp_curobo/plan_to_joints` | `rammp_curobo_interfaces/action/PlanToJoints` | `planner` | Free-space paths with the gripper empty |
 | `/rammp_curobo/plan_to_pose` | `rammp_curobo_interfaces/action/PlanToPose` | `planner` | Every path that carries the cup, `HOLD_LEVEL` |
-| `/rammp_curobo/set_world` | `rammp_curobo_interfaces/srv/SetWorld` | `planner` | Our world while an action plans: `/config/drink_world.yaml`, read by the planner at `/feeding/drink_world.yaml` |
+| `/rammp_curobo/update_scene` | `rammp_curobo_interfaces/srv/UpdateScene` | `planner` | Replaces drinking's collision boxes in `arm_mount` alongside the robot's own world before planning |
 | `/perception/sam3/detect` | `rammp_perception_interfaces/srv/Detect` | `sam3` | The cup's handle (boxes and masks) |
 
 ## Force switches

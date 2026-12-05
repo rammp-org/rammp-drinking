@@ -24,13 +24,10 @@ docker pull ghcr.io/rammp-org/rammp-drinking:latest
     -v /srv/rammp_feeding/config:/config -v /srv/rammp_feeding/runs:/runs \
     ghcr.io/rammp-org/rammp-drinking:latest ros2 run rammp_drinking rammp-drink "$@"
   ```
-- rammp-deployments' manifest: the `drinking` node, copied from this repo's `rammp-alternative.yaml`. Our world goes
-  into the folder both `curobo_planner` alternatives already mount at `/feeding`. It replaces the planner's boot
-  `world.yaml` while an action plans, and the layers that file lists go with it. On Snorlax and flatbot that is the
-  floor. Our world lists it again from `planner.base_layers` (rammp-feeding's setting, shared through `local.yaml`; from
-  rammp-feeding #33 on, its default is `[/config/robot/curobo/layer_mebot_floor.yaml]`, the path as the planner's
-  container sees it). On a robot whose planner has no such file, set it to `[]`: a layer the planner cannot find fails
-  every planned move.
+- rammp-deployments' manifest: the `drinking` node, copied from this repo's `rammp-alternative.yaml`.
+  Run RAMMP-CuRobo 2.1.0. Drinking sends its collision boxes through `/rammp_curobo/update_scene` in `arm_mount`.
+  The robot's own world and configured layers, including the floor, stay in place while planning.
+
 
 ## 2. The site file
 Add to `/srv/rammp_feeding/config/local.yaml` (from [`config/machines/template.yaml`](../config/machines/template.yaml)):

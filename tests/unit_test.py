@@ -17,7 +17,7 @@ from scipy.spatial.transform import Rotation  # noqa: E402
 from rammp_drinking import config  # noqa: E402
 from rammp_drinking.config import cfg  # noqa: E402
 from rammp_drinking.handle import Handle, frame_from_points, grasp_poses, handle_in_tool, nominal  # noqa: E402
-from rammp_drinking.mug import Gripper, Mug, cup_axis, cup_table, table_z, world  # noqa: E402
+from rammp_drinking.mug import Gripper, Mug, cup_axis, cup_table, push, table_z, world  # noqa: E402
 
 
 def old_pose(handle_pos, handle_quat, offset_rpy, offset_xyz):
@@ -255,18 +255,15 @@ class Cup(unittest.TestCase):
         self.assertEqual(Gripper(0.01, h).floor(0.4, 0.0), 0.01 + float(cfg.drinking.min_tcp_above_table_m))
         self.assertEqual(Gripper(None).floor(0.4, 0.0), -math.inf)
 
-    def test_the_pushed_world_lists_the_planner_layers_it_names(self):
+    def test_push_sends_the_current_obstacles(self):
         h = Handle(np.array([0.4, 0.0, 0.06]), nominal().R)
-        old = cfg.get("planner.base_layers", None)
-        floor = "/config/robot/curobo/layer_mebot_floor.yaml"
-        try:
-            config.feeding_config._set(cfg, "planner.base_layers", [])
-            self.assertNotIn("layers", world(0.01, h, 0.03))                          # []: none listed
-            config.feeding_config._set(cfg, "planner.base_layers", [floor])
-            self.assertEqual(world(0.01, h, 0.03)["layers"], [floor])
-            self.assertEqual(world(None, None, 0.0)["layers"], [floor])               # (the carry's world too)
-        finally:
-            config.feeding_config._set(cfg, "planner.base_layers", old)
+        sent = []
+        robot = types.SimpleNamespace(set_obstacles=sent.append)
+        pickup, carry = world(0.01, h, 0.03), world(None, None, 0.0)
+        push(robot, pickup)
+        push(robot, carry)
+        self.assertEqual(sent, [pickup["obstacles"], carry["obstacles"]])
+        self.assertTrue(robot.world_pushed)
 
 
 class Session(unittest.TestCase):

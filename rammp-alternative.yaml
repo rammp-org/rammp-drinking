@@ -1,8 +1,8 @@
 # This module's node for a rammp-deployments manifest (rammp-deployments/CONTRIBUTING.md: "a module's own
 # rammp-alternative*.yaml fragment is the source for what belongs in a node here"). For the arm stack's 2.0 generation
-# (kinova-gen3-ros2 2.0.0, rammp-curobo 2.0.1), alongside rammp-feeding's node, whose state folder it shares: one site
-# file (the table, the wrist camera, the profiles), one wrist camera mount, one home pose; its planner world goes there
-# too (drink_world.yaml), which both curobo_planner alternatives already mount at /feeding.
+# (kinova-gen3-ros2 2.0.0, rammp-curobo 2.1.0), alongside rammp-feeding's node, whose state folder it shares: one site
+# file (the table, the wrist camera, the profiles), one wrist camera mount, one home pose.
+# Drinking sends its collision boxes through the planner's UpdateScene service.
 - name: drinking
   description: Robot-assisted drinking -- a capability engine the orchestrator drives, one sip per action
   select: single
@@ -27,7 +27,7 @@
         user: "1000:1000"
         # The state shared with rammp-feeding (patterns/storing-state-across-runs): the site file, the wrist camera's
         # mount, the arm poses (drink_gaze, drink_hold, drink_deliver beside feeding's), the cup this session
-        # (drink_state.json), the world it hands the planner; the run record beside it (only with `record` on).
+        # (drink_state.json); the run record beside it (only with `record` on).
         volumes:
           - /srv/rammp_feeding/config:/config     # the host's folders, owned by uid 1000 (rammp-feeding's docs/porting.md)
           - /srv/rammp_feeding/runs:/runs
