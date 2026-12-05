@@ -14,8 +14,10 @@ the mouth. It shares feeding's state folder: one site file, one table, one wrist
 needs the gripper empty: the fork comes out first (by hand, or by rammp-feeding's put_down_fork where it hangs on a
 stand) and goes back after (pick_up_fork).
 
-**Release 0.1.6:** `ghcr.io/rammp-org/rammp-drinking:0.1.6` (GHCR, arm64; also `:latest`), on `rammp-feeding:0.7.2`, for the arm
-stack's 2.0 generation (kinova-gen3-ros2 2.0.0, rammp-curobo 2.0.1).
+**Version 0.2.2:** `ghcr.io/rammp-org/rammp-drinking:0.2.2` (GHCR, arm64; also `:latest` and `:sha-<commit>`), with
+rammp-feeding's source at the Dockerfile's `FEEDING_REF` vendored in, for the arm stack's 2.0 generation
+(kinova-gen3-ros2 2.0.0, rammp-curobo 2.0.1). CI tags each merge to main with package.xml's version, so every PR that
+changes the image bumps it (package.xml and setup.py), or the merge overwrites the previous version's tag.
 
 ## How a drink goes
 Run the entire drinking flow one sub-part at a time (verify each step, then run the next):

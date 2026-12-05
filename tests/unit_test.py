@@ -297,6 +297,10 @@ class _ActionAvailability:
         self.action_id, self.available, self.reason = action_id, available, reason
 
 
+class _Cancelled(Exception):
+    """capability_engine's Cancelled (a write's answer not awaited once the action is cancelled)."""
+
+
 def _load_drinking():
     """Drinking's availability()/_write_holding()/_write_put_down(), with only the actions/perception_classes
     class-level assigns, loaded through `ast` (engine.py imports capability_engine/capability_ui/
@@ -305,12 +309,13 @@ def _load_drinking():
     tree = ast.parse(ENGINE_PY.read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Drinking")
     cls.bases = []
-    methods = {"availability", "_write_holding", "_write_put_down"}
+    methods = {"availability", "_write_holding", "_write_put_down", "_sync_held", "_holding"}
     keep_assigns = {"actions", "perception_classes", "display_name", "required_resources"}
     cls.body = [n for n in cls.body
                 if (isinstance(n, ast.FunctionDef) and n.name in methods)
                 or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in keep_assigns)]
-    scope = {"Action": _Action, "ActionAvailability": _ActionAvailability}
+    scope = {"Action": _Action, "ActionAvailability": _ActionAvailability, "Cancelled": _Cancelled, "config": config,
+             "log": __import__("logging").getLogger("rammp")}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(ENGINE_PY), "exec"), scope)
     return scope["Drinking"]
 
@@ -319,6 +324,8 @@ def _node(instance_id="cup_1"):
     cls = _load_drinking()
     node = cls.__new__(cls)
     node.instance_id = instance_id
+    node.mock = False
+    node._said_holding = None
     return node
 
 
@@ -389,6 +396,165 @@ class WorldStateWrites(unittest.TestCase):
     def test_write_put_down_is_skipped_when_not_put_down(self):
         self.node._write_put_down(self.ctx, {"put_down": False})
         self.assertEqual(self.writes, [])
+
+
+class WorldStateSync(unittest.TestCase):
+    """gripper.holding kept as the session has it when an action ends otherwise than by success: written once, for
+    this run's own change only (_sync_held, from every step and as execute ends)."""
+
+    def setUp(self):
+        from unittest import mock
+        self.node = _node()
+        self.writes = []
+        self.ctx = types.SimpleNamespace(write_world_state=lambda **kw: self.writes.append(kw))
+        self.held = {}
+        patcher = mock.patch.object(config, "session", lambda: self.held)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_put_down_that_failed_after_letting_go_says_empty(self):
+        self.node._said_holding, self.held = True, {}
+        self.node._sync_held(self.ctx)
+        self.node._sync_held(self.ctx)                               # (the next call: nothing new to say)
+        self.assertEqual(self.writes, [{"gripper": {"holding": None}}])
+
+    def test_a_pick_stopped_after_the_hold_says_held(self):
+        self.node._said_holding, self.held = False, {"holding": True}
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [{"gripper": {"holding": "cup_1"}}])
+
+    def test_no_change_no_write(self):
+        self.node._said_holding, self.held = False, {"handle": {}}
+        self.node._sync_held(self.ctx)
+        self.node._said_holding, self.held = True, {"holding": True}
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [])
+
+    def test_outside_a_run_nothing_is_written(self):
+        self.held = {"holding": True}                                # (_said_holding None: no run started)
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [])
+
+    def test_held_without_a_tapped_cup_is_not_written(self):
+        self.node.instance_id, self.node._said_holding, self.held = "", False, {"holding": True}
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [])
+
+    def test_the_success_write_is_not_repeated(self):
+        self.node._said_holding, self.held = False, {"holding": True}
+        self.node._write_holding(self.ctx, {"holding": True})
+        self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [{"gripper": {"holding": "cup_1"}}])
+
+    def test_a_cancelled_write_is_logged_not_raised(self):
+        def cancelled(**kw):
+            self.writes.append(kw)
+            raise _Cancelled()
+        self.ctx.write_world_state = cancelled
+        self.node._said_holding, self.held = True, {}
+        with self.assertLogs("rammp", "WARNING"):
+            self.node._sync_held(self.ctx)
+        self.assertEqual(self.writes, [{"gripper": {"holding": None}}])
+
+
+class UiText(unittest.TestCase):
+    """The final notices' plain words (rammp_drinking.ui_text): drinking's own failures by their raw message, the code's
+    words otherwise, where the cup is, and never the raw message's parameter names or commands."""
+
+    def setUp(self):
+        from rammp_drinking import ui_text
+        self.T = ui_text
+
+    def test_a_missed_handle(self):
+        text = self.T.failure("pickup_failed", "missed the handle: the fingers opened fully (0.02) -- closed again and "
+                              "backed out")
+        self.assertTrue(text.startswith("The fingers missed the cup's handle."), text)
+        self.assertNotIn("0.02", text)
+
+    def test_the_cup_lost_at_the_put_down_says_where_to_look(self):
+        raw = ("before the set-down: the fingers are at 0.0200, held at 0.7400 after the pick (at most 0.05 off, "
+               "drinking.grasp.held_check.tol): the cup is not held -- the put-down REFUSED, nothing moved")
+        text = self.T.failure("putdown_failed", raw, held=False)
+        self.assertIn("slipped", text)
+        self.assertIn("Check where the cup is", text)
+        self.assertNotIn("held_check", text)
+
+    def test_the_cup_still_held_is_said(self):
+        text = self.T.failure("delivery_failed", "to drink_deliver: something odd", held=True)
+        self.assertEqual(text, "The arm couldn't bring the drink to you. The cup is still in the gripper. Try again.")
+
+    def test_a_refusal_says_nothing_moved(self):
+        text = self.T.failure("not_holding", "the gripper holds no cup", moved=False)
+        self.assertEqual(text, "The gripper isn't holding the cup. Nothing moved. Use Pick up the drink first.")
+
+    def test_not_set_up_names_no_parameter(self):
+        text = self.T.failure("not_set_up", "not measured: drinking.mug.radius_m", moved=False)
+        self.assertNotIn("radius_m", text)
+        self.assertIn("isn't set up", text)
+
+    def test_an_unknown_code_keeps_the_message(self):
+        self.assertEqual(self.T.failure("odd_code", "something new"), "Something new.")
+
+    def test_the_shared_rules_are_used_for_the_arm_and_planner(self):
+        from unittest import mock
+        W = types.SimpleNamespace(
+            explain=lambda raw: (("The emergency stop is pressed, so the arm can't move.", "Release it.")
+                                 if "e-stop" in raw else (raw, None)),
+            clean=lambda raw: raw, failure_text=lambda r, s=None, t=None: " ".join(p for p in (r, s, t) if p))
+        with mock.patch.object(self.T, "W", W):
+            text = self.T.failure("move_failed", "home: e-stop pressed")
+        self.assertEqual(text, "The emergency stop is pressed, so the arm can't move. Release it.")
+
+    def test_done(self):
+        self.assertIn("in the gripper", self.T.done("pick_up_drink", {"holding": True}))
+        self.assertIn("No open mouth", self.T.done("give_sip", {"sip_given": False, "declined": True}))
+        self.assertIn("back on the table", self.T.done("put_down_drink", {"put_down": True}))
+        self.assertTrue(self.T.done("drink", {"sip_given": True, "put_down": True}).startswith("Done. The cup is back"))
+        self.assertIn("no sip", self.T.done("drink", {"sip_given": False, "declined": True, "put_down": True}))
+
+
+class _Base:
+    """CapabilityEngine's part __init__ uses: declare_parameter's value is its default, a publisher is nothing."""
+
+    def __init__(self, engine_id):
+        self.engine_id = engine_id
+
+    def declare_parameter(self, name, default):
+        return types.SimpleNamespace(value=default)
+
+    def create_publisher(self, *args):
+        return None
+
+
+class Node(unittest.TestCase):
+    """The engine's node as the orchestrator sees it: both resources it commands, and rammp_feeding's reply retry
+    installed as feeding's own node installs it (after the logging, from the loaded configuration)."""
+
+    def test_the_arm_and_the_gripper_are_declared(self):
+        self.assertEqual(_load_drinking().required_resources, ["arm", "gripper"])
+
+    def test_the_reply_retry_is_installed_after_the_logging(self):
+        from unittest import mock
+
+        from rammp_drinking.config import PARAMS
+        from rammp_feeding import record, reply_retry
+        tree = ast.parse(ENGINE_PY.read_text())
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Drinking")
+        cls.bases = [ast.Name(id="_Base", ctx=ast.Load())]
+        cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"]
+        scope = {"_Base": _Base, "config": config, "PARAMS": PARAMS, "apply_parameters": lambda values: None,
+                 "log": __import__("logging").getLogger("rammp")}   # (the test site's settings kept as they are)
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(ENGINE_PY), "exec"),
+             scope)
+        calls = []
+        std_msgs = types.ModuleType("std_msgs.msg")
+        std_msgs.Empty = object
+        with mock.patch.object(record, "setup_logging", lambda: calls.append("logging")), \
+                mock.patch.object(reply_retry, "install_from", lambda c: calls.append(("retry", c))), \
+                mock.patch.dict("sys.modules", {"std_msgs": types.ModuleType("std_msgs"), "std_msgs.msg": std_msgs}):
+            scope["Drinking"]()
+        self.assertEqual(calls, ["logging", ("retry", config.cfg)])
+        self.assertTrue(config.cfg.get("node.reply_retry"))        # (on in rammp_feeding's defaults, not off here)
 
 
 if __name__ == "__main__":

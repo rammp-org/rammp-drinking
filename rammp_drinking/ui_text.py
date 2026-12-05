@@ -1,0 +1,127 @@
+"""What the drinking actions' final notices on the UI say: Done, or what went wrong, in plain words, with where the cup
+is and what to do next. The log and the run record keep the run's own message (the raw error, engine.Drinking's
+`failed` line and event); the panel never shows stage names, parameter names or CLI commands.
+
+Text only: nothing here decides anything. No ROS imports (the offline tests load it); capability_ui.wording (the engine
+library's shared words for the arm driver's and the planner's failures) is imported where it is installed.
+"""
+
+from __future__ import annotations
+
+import re
+
+try:
+    from capability_ui import wording as W
+except ImportError:                                          # (offline tests without the engine library: tests stub it)
+    W = None
+
+HELD = "The cup is still in the gripper."
+NOTHING_MOVED = "Nothing moved."
+CHECK_CUP = "Check where the cup is before the next try. If it still hangs from the fingers, take it out by hand."
+
+# error_code (engine.CODES and execute's own) -> (what happened, what to do). None: not said.
+WORDS = {
+    "not_set_up": ("Drinking isn't set up on this robot yet.",
+                   "Someone needs to finish its setup (the measurements in docs/porting.md)."),
+    "unknown_action": ("The robot was asked for a drinking action it doesn't have.", None),
+    "already_holding": ("The gripper is already holding the cup.", "Use Take a sip or Put the drink down."),
+    "not_holding": ("The gripper isn't holding the cup.", "Use Pick up the drink first."),
+    "cup_not_found": ("The camera couldn't find the cup's handle.",
+                      "Make sure the cup is standing on the table in view of the arm's camera, then try again."),
+    "pickup_failed": ("The arm couldn't pick up the cup.", "Try again."),
+    "delivery_failed": ("The arm couldn't bring the drink to you.", "Try again."),
+    "presentation_refused": ("The arm couldn't see your mouth, so it didn't bring the drink closer.",
+                             "Face the arm's camera, then try Take a sip again."),
+    "putdown_failed": ("The arm couldn't put the cup down.", "Check where the arm and the cup are, then try again."),
+    "move_failed": ("The arm couldn't finish its move.", "Check where the arm is, then try again."),
+    "robot_unavailable": ("Part of the robot's software didn't respond.",
+                          "Check that the arm driver, planner and cameras are running, then try again."),
+}
+
+# Drinking's own failures, by what the raw message says (actions.py, handle.py): (pattern, what happened, what to do).
+# The first match wins; they go before the shared rules and the code's words, which they are more exact than.
+OWN = (
+    (r"missed the handle",
+     "The fingers missed the cup's handle. The gripper closed again and the arm backed away.",
+     "Check the cup is standing with its handle in view, then try again."),
+    (r"the cup is not held", "The cup slipped in the gripper or fell out of it.", CHECK_CUP),
+    (r"out of the arm's reach", "The cup is out of the arm's reach.",
+     "Move the cup nearer the front of the arm, then try again."),
+    (r"the sip STOPPED", "The arm felt a push at your mouth and stopped the sip.", None),
+    (r"STOPPED: .* the way down", "The arm felt something under the cup on its way down and stopped.",
+     "Check that nothing is under or beside the cup's place, then try again."),
+    (r"nothing took the cup's weight", "The table wasn't where the arm expected, so it stopped lowering the cup.",
+     "Check the table, then try again."),
+    (r"did not rise with the fingers|its weight not felt", "The cup didn't lift with the fingers.",
+     "Check the cup is standing free on the table, then try again."),
+    (r"nothing met .* up from the handle", "The fingers didn't find the top of the cup's handle.", "Try again."),
+    (r"the cup still on the fingers\?", "The cup may still be on the fingers after letting go.", CHECK_CUP),
+    (r"where the cup was picked up is not known", "The arm doesn't know where the cup was picked up.",
+     "Take the cup out of the gripper by hand."),
+    (r"handle's face is (level|nearly edge-on)|no opening like the handle", "The camera couldn't make out the cup's "
+     "handle.", "Turn the cup so its handle faces the arm, then try again."),
+)
+
+
+def _sentence(text):
+    text = " ".join(str(text or "").split()).strip()
+    text = text[:1].upper() + text[1:]
+    return text if not text or text.endswith((".", "!", "?", "...")) else text + "."
+
+
+def _join(reason, state=None, todo=None):
+    if W is not None:
+        return W.failure_text(reason, state, todo)
+    return " ".join(p for p in (_sentence(reason), _sentence(state), _sentence(todo)) if p)
+
+
+def _shared(raw):
+    """The engine library's plain words for an arm driver's or planner's failure in `raw`, or None where no shared
+    rule knows it (explain() then returns the message itself)."""
+    if W is None:
+        return None
+    reason, todo = W.explain(raw)
+    return None if reason == W.clean(raw) else (reason, todo)
+
+
+def failure(error_code, message, held=False, moved=True):
+    """The failed notice for an EngineError (`error_code`, its raw `message`): drinking's own words for the message
+    where it says what went wrong, else the shared rules' (an e-stop, a planner failure), else the code's own. `held`:
+    the session still holds the cup after the run. `moved`: False for a refusal before anything moved."""
+    raw = " ".join(str(message or "").split())
+    reason, todo = WORDS.get(error_code, (None, None))
+    own = next(((r, t) for p, r, t in OWN if re.search(p, raw)), None)
+    shared = None if own else _shared(raw)
+    if own:
+        reason, todo = own
+    elif shared:
+        reason, todo = shared[0], shared[1] or todo
+    if reason is None:                                       # (a code with no words of its own: the message, cleaned)
+        reason = W.clean(raw) if W is not None else (_sentence(raw) or "Something went wrong.")
+    state = NOTHING_MOVED if not moved else HELD if held else None
+    return _join(reason, state, todo)
+
+
+def unexpected(error, held=False):
+    """The failed notice for an exception that is not an EngineError (a bug, a lost service)."""
+    shared = _shared("%s: %s" % (type(error).__name__, error))
+    reason, todo = shared if shared else ("Something went wrong in the drinking program.", None)
+    return _join(reason, HELD if held else None, todo or "Check where the arm and the cup are before the next try.")
+
+
+def done(action_id, result):
+    """The Done notice for `action_id`'s `result` (engine.Drinking.execute's)."""
+    result = result or {}
+    if action_id == "pick_up_drink":
+        return "The cup is in the gripper. Tap Take a sip when you are ready."
+    if action_id == "give_sip":
+        if result.get("declined"):
+            return "No open mouth was seen in time, so the drink was taken back. " + HELD
+        return "Done. The arm has taken the drink back and still holds the cup."
+    if action_id == "put_down_drink":
+        return "The cup is back on the table and the arm is home."
+    if action_id == "drink":
+        sip = ("No open mouth was seen in time, so no sip was given." if result.get("declined") or
+               not result.get("sip_given", True) else "Done.")
+        return sip + " The cup is back on the table and the arm is home." if result.get("put_down") else sip
+    return "Done."

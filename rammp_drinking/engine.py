@@ -23,6 +23,7 @@ import logging
 import time
 
 from rammp_drinking import config  # noqa: I001  (first: rammp_feeding loads with drinking's defaults)
+from rammp_drinking import ui_text
 from rammp_drinking.config import PARAMS, apply_parameters
 
 from capability_engine import Action, Cancelled, CapabilityEngine, EngineError, run
@@ -44,7 +45,7 @@ RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_
 class Drinking(CapabilityEngine):
     display_name = "Drinking"
     perception_classes = ["drink cup", "cup", "mug"]           # "drink cup": perception's label for a cup or mug
-    required_resources = ["arm"]
+    required_resources = ["arm", "gripper"]                  # the gripper holds the cup: commanded here, through self.arm
     actions = [
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
         Action("give_sip", "Take a sip", sticky_followup=True),
@@ -58,12 +59,15 @@ class Drinking(CapabilityEngine):
         apply_parameters(values)
         from rammp_feeding import record
         record.setup_logging()
+        from rammp_feeding import reply_retry               # a goal's accept not lost to a client just started
+        reply_retry.install_from(config.cfg)
         for level, line in config.state_report():
             log.log(level, "  %s", line)
         from std_msgs.msg import Empty
         self._reset = self.create_publisher(Empty, str(config.cfg.ros.planner_reset), 1)
         self._face = None                                    # MediaPipe, loaded by the first sip and kept
         self._mock_holding = False                           # (mock: no state written)
+        self._said_holding = None                            # what this run last wrote to gripper.holding (_sync_held)
 
     def _holding(self) -> bool:
         return self._mock_holding if self.mock else bool(config.session().get("holding"))
@@ -96,17 +100,20 @@ class Drinking(CapabilityEngine):
         from rammp_feeding.arm import Arm, MoveError
         from rammp_feeding.ros import RobotError
         if config.feeding_config.UNREADABLE or config.unmeasured():
-            raise EngineError("not_set_up", "; ".join(config.feeding_config.UNREADABLE or
-                                                        ["not measured: " + ", ".join(config.unmeasured())]),
-                              recoverable=False)
+            self._refuse(ctx, action_id, EngineError(
+                "not_set_up", "; ".join(config.feeding_config.UNREADABLE or
+                                        ["not measured: " + ", ".join(config.unmeasured())]), recoverable=False))
         holding = self._holding()
         if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
-            raise EngineError("unknown_action", "unknown action: %s" % action_id, recoverable=False)
+            self._refuse(ctx, action_id, EngineError("unknown_action", "unknown action: %s" % action_id,
+                                                     recoverable=False))
         needs_empty = action_id in ("pick_up_drink", "drink")
         if needs_empty and holding or not needs_empty and not holding:
-            raise EngineError("already_holding" if holding else "not_holding",
-                              "the gripper already holds the cup" if holding else "the gripper holds no cup",
-                              recoverable=False)
+            self._refuse(ctx, action_id, EngineError(
+                "already_holding" if holding else "not_holding",
+                "the gripper already holds the cup" if holding else "the gripper holds no cup", recoverable=False))
+
+        self._said_holding = holding                         # (the session at the start: what the world was told)
 
         def check():                                         # polled by every wait and every move in flight
             if ctx.cancelled():
@@ -117,6 +124,7 @@ class Drinking(CapabilityEngine):
 
         def step(name, pct, message):
             stage[0] = name
+            self._sync_held(ctx)                             # the cup taken or let go since the last step: said now
             ctx.checkpoint()                                 # pause and cancel between steps
             ctx.progress(name, pct, message, pausable=False)
             ui.moving(message, pct, name)
@@ -175,8 +183,7 @@ class Drinking(CapabilityEngine):
         except Cancelled:
             raise
         except EngineError as error:
-            if not ui.user_stopped:
-                ui.error(f"Couldn't {label.lower()}: {error}.")
+            self._failed(ctx, ui, action_id, stage[0], error)
             raise
         except (MoveError, RobotError, RuntimeError, OSError, ValueError) as e:
             code, recoverable = CODES.get(stage[0], ("move_failed", False))
@@ -187,10 +194,13 @@ class Drinking(CapabilityEngine):
             elif stage[0] in ("present", "look", "approach") and "mouth" in str(e):
                 code, recoverable = "presentation_refused", True
             error = EngineError(code, str(e), recoverable=recoverable)
-            if not ui.user_stopped:
-                ui.error(f"Couldn't {label.lower()}: {error}.")
+            self._failed(ctx, ui, action_id, stage[0], error)
             raise error
+        except Exception as e:                               # (a bug: the engine library reports it as "exception")
+            self._failed(ctx, ui, action_id, stage[0], e)
+            raise
         finally:
+            self._sync_held(ctx)                             # however it ended: the gripper as the session has it
             record.end_session()
             if robot is not None:
                 if getattr(robot, "world_pushed", False):     # the shared planner's own world back, for its other users
@@ -199,11 +209,48 @@ class Drinking(CapabilityEngine):
                     except Exception as e:  # noqa: BLE001
                         log.error("  the planner's own world was not restored (%s): it still holds ours", e)
                 robot.close()
-        ui.done(f"{label}: done.")
+        self._notice_due(ctx, "done")
+        ui.done(ui_text.done(action_id, result))
         return result
 
     def _label(self, action_id: str) -> str:
-        return next(a.label for a in self.actions if a.action_id == action_id)
+        return next((a.label for a in self.actions if a.action_id == action_id), action_id)
+
+    def _refuse(self, ctx, action_id: str, error: EngineError) -> None:
+        """A refusal before anything moved: logged with its raw message, said on the UI in plain words
+        (ui_text), raised."""
+        log.error("  [%s] refused (%s): %s", action_id, error.error_code, error)
+        self._notice_due(ctx, "refused")
+        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).refuse(
+            ui_text.failure(error.error_code, str(error), moved=False))
+        raise error
+
+    def _failed(self, ctx, ui, action_id: str, stage: str, error: Exception) -> None:
+        """A run that failed: the raw error in the log and the run record (event action_failed), the plain words on
+        the UI (ui_text: what happened, whether the cup is still in the gripper, what to do). After the person's own
+        Stop, RunUI.motion has already said Stopped."""
+        code = getattr(error, "error_code", "exception")
+        log.error("  [%s] failed at %s (%s): %s", action_id, stage, code, error)
+        try:
+            from rammp_feeding import record
+            record.event("action_failed", action=action_id, stage=stage, error_code=code, message=str(error)[:500])
+        except Exception:  # noqa: BLE001  (never in the way of the result)
+            pass
+        if ui.user_stopped:
+            return
+        held = self._holding()
+        self._notice_due(ctx, "failed")
+        ui.error(ui_text.failure(code, str(error), held=held) if isinstance(error, EngineError)
+                 else ui_text.unexpected(error, held=held))
+
+    @staticmethod
+    def _notice_due(ctx, phase: str) -> None:
+        """One progress item before a final notice: the orchestrator restarts its 120 s silence watchdog at each
+        one, so the notice's wait for Done (RunUI.NOTICE_TIMEOUT_S, 60 s) never runs into it."""
+        try:
+            ctx.progress(phase, 1.0, phase, pausable=False)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _write_holding(self, ctx, picked: dict) -> None:
         """rammp-drinking#6: a successful pick_up_drink (standalone, or the pick phase of drink) writes the
@@ -211,12 +258,38 @@ class Drinking(CapabilityEngine):
         instance_id = getattr(self, "instance_id", "")
         if picked.get("holding") and instance_id:
             ctx.write_world_state(gripper={"holding": instance_id})
+            self._said_holding = True
 
     def _write_put_down(self, ctx, put: dict) -> None:
         """rammp-drinking#6: a successful put_down_drink (standalone, or the put-down phase of drink) writes
         the gripper back to empty."""
         if put.get("put_down"):
             ctx.write_world_state(gripper={"holding": None})
+            self._said_holding = False
+
+    def _sync_held(self, ctx) -> None:
+        """gripper.holding as the session has it (drink_state.json: what execute() itself refuses on), written
+        where it changed during this run and was not yet said: a pick that failed or was stopped after the hold
+        (still held), a put-down that failed after the fingers let go, or one refused because they read open
+        (no longer held). Without it the orchestrator keeps surfacing a cup that is on the table as the held
+        object, or none for the one in the fingers. Only this run's own change is written (an empty gripper
+        is never written over something else's hold). After a cancel the request still goes out, but the
+        engine library does not wait for its answer (it raises Cancelled): logged, never raised. Never
+        changes how the action ends."""
+        try:
+            now = self._holding()
+            if self._said_holding is None or now == self._said_holding:
+                return
+            self._said_holding = now
+            instance_id = getattr(self, "instance_id", "")
+            if now and not instance_id:                      # (a direct goal, no tapped cup to name)
+                return
+            ctx.write_world_state(gripper={"holding": instance_id if now else None})
+            log.info("  world state: the gripper %s", "holds %s" % instance_id if now else "is empty")
+        except Cancelled:
+            log.warning("  world state: gripper.holding sent as the action was cancelled; its answer not awaited")
+        except Exception as e:  # noqa: BLE001  (the action's outcome is decided elsewhere)
+            log.warning("  world state: gripper.holding not written (%s: %s)", type(e).__name__, e)
 
     def _mock(self, action_id, ctx) -> dict:
         """No hardware: a RunUI panel (progress + Stop) stands in for the arm actually moving, so the UI's
@@ -240,7 +313,7 @@ class Drinking(CapabilityEngine):
                     "drink": {"sip_given": True, "put_down": True}}[action_id]
         result = ui.motion(f"{label} (mock).", do_work)
         ctx.progress(action_id, 1.0, "Done (mock)", pausable=False)
-        ui.done(f"{label}: done.", mock=True)
+        ui.done(ui_text.done(action_id, result), mock=True)
         return result
 
     # ------------------------------------------------------------------ the robot, per action
