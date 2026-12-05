@@ -17,7 +17,7 @@ from scipy.spatial.transform import Rotation  # noqa: E402
 from rammp_drinking import config  # noqa: E402
 from rammp_drinking.config import cfg  # noqa: E402
 from rammp_drinking.handle import Handle, frame_from_points, grasp_poses, handle_in_tool, nominal  # noqa: E402
-from rammp_drinking.mug import Gripper, Mug, cup_axis, cup_table, table_z, world  # noqa: E402
+from rammp_drinking.mug import Gripper, Mug, cup_axis, cup_table, push, table_z, world  # noqa: E402
 
 
 def old_pose(handle_pos, handle_quat, offset_rpy, offset_xyz):
@@ -185,6 +185,24 @@ class Window(unittest.TestCase):
 
 
 class Table(unittest.TestCase):
+    def test_table_ending_at_base_clearance_sends_no_table_box(self):
+        from unittest.mock import patch
+
+        from rammp_drinking.mug import _table_boxes
+
+        cutoff = float(cfg.motion.free_space.table_clear_of_base_m)
+        extents = dict(x=[cutoff - 0.10, cutoff], y=[-0.3, 0.3])
+        sent = []
+        robot = types.SimpleNamespace(set_obstacles=sent.append)
+        with patch.dict(cfg["drinking"]["table"], {"height_m": 0.01, "extent_m": extents}):
+            self.assertEqual(_table_boxes(0.01, 0.0, clear_base=True), [])
+            push(robot, world(0.01, None, 0.0))
+        self.assertEqual(sent, [[]])
+        reversed_x = dict(x=[cutoff + 0.3, cutoff + 0.1], y=[-0.3, 0.3])     # a bad extent: sent, so the planner refuses
+        with patch.dict(cfg["drinking"]["table"], {"height_m": 0.01, "extent_m": reversed_x}):
+            push(robot, world(0.01, None, 0.0))
+        self.assertLess(sent[-1][0]["dims"][0], 0)
+
     def test_the_site_table_unless_the_cup_has_its_own(self):
         th, ext = cup_table()
         self.assertEqual(th, cfg.workspace.get("table_height_m", None))
@@ -255,18 +273,17 @@ class Cup(unittest.TestCase):
         self.assertEqual(Gripper(0.01, h).floor(0.4, 0.0), 0.01 + float(cfg.drinking.min_tcp_above_table_m))
         self.assertEqual(Gripper(None).floor(0.4, 0.0), -math.inf)
 
-    def test_the_pushed_world_lists_the_planner_layers_it_names(self):
+    def test_push_sends_the_current_obstacles(self):
         h = Handle(np.array([0.4, 0.0, 0.06]), nominal().R)
-        old = cfg.get("planner.base_layers", None)
-        floor = "/config/robot/curobo/layer_mebot_floor.yaml"
-        try:
-            config.feeding_config._set(cfg, "planner.base_layers", [])
-            self.assertNotIn("layers", world(0.01, h, 0.03))                          # []: none listed
-            config.feeding_config._set(cfg, "planner.base_layers", [floor])
-            self.assertEqual(world(0.01, h, 0.03)["layers"], [floor])
-            self.assertEqual(world(None, None, 0.0)["layers"], [floor])               # (the carry's world too)
-        finally:
-            config.feeding_config._set(cfg, "planner.base_layers", old)
+        sent = []
+        robot = types.SimpleNamespace(set_obstacles=sent.append)
+        pickup, carry = world(0.01, h, 0.03), world(None, None, 0.0)
+        push(robot, pickup)
+        push(robot, carry)
+        self.assertEqual(sent, [[dict(o, name="drinking_" + o["name"]) for o in w["obstacles"] if o["name"] != "pedestal"]
+                                for w in (pickup, carry)])
+        self.assertIn("drinking_table", [o["name"] for o in sent[0]])   # the planner refuses Dojo's own names
+        self.assertTrue(robot.world_pushed)
 
 
 class Session(unittest.TestCase):

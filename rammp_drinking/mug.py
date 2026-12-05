@@ -13,15 +13,14 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 import numpy as np
-import yaml
 
 from rammp_drinking.config import D, cfg
 from rammp_drinking.handle import Handle, handle_in_tool, nominal
 from rammp_feeding.arm import Held
 from rammp_feeding.geometry import rpy_matrix
+from rammp_feeding.scene import planner_boxes
 
 
 def cup_table() -> tuple[float | None, dict]:
@@ -50,7 +49,10 @@ def _table_boxes(top: float | None, raise_m: float, every: bool = True, clear_ba
     min_x = float(cfg.motion.free_space.table_clear_of_base_m) if clear_base else -math.inf
     out = []
     for i, (z, ext) in enumerate(tables(top)[:None if every else 1]):
-        tx = [max(float(ext.x[0]), min_x), float(ext.x[1])]
+        x0, x1 = float(ext.x[0]), float(ext.x[1])
+        if x0 < x1 <= min_x:                                     # the base clearance leaves nothing of it (a reversed
+            continue                                             # extent goes on, for the planner to refuse)
+        tx = [max(x0, min_x), x1]
         ty = [float(v) for v in ext.y]
         out.append(dict(name="table" if i == 0 else "table_%d" % (i + 1), position=[sum(tx) / 2, sum(ty) / 2,
                         z + raise_m - 0.025], dims=[tx[1] - tx[0], ty[1] - ty[0], 0.05]))
@@ -96,22 +98,13 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
     for o in obs:
         o["position"], o["dims"] = [float(v) for v in o["position"]], [float(v) for v in o["dims"]]
         o["rpy_deg"] = [float(v) for v in o.get("rpy_deg", [0.0, 0.0, 0.0])]
-    w = dict(base_frame=str(cfg.arm.base_frame), obstacles=obs, objects=[], targets=[])
-    layers = [str(v) for v in (cfg.get("planner.base_layers", None) or [])]
-    if layers:                                               # (the robot world's own layers, which a push replaces)
-        w["layers"] = layers
-    return w
+    return dict(base_frame=str(cfg.arm.base_frame), obstacles=obs, objects=[], targets=[])
 
 
 def push(robot, w: dict) -> None:
-    """Our world into the shared planner: a YAML file both containers see, then set_world (the planner's own back when
-    the command ends: rammp_feeding.scene.restore_world)."""
-    p = Path(str(cfg.planner.world_file)).expanduser()
-    text = yaml.safe_dump(w)
-    if not p.exists() or p.read_text() != text:                # (written only when it changes)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
-    robot.set_world(str(cfg.planner.world_file_in_planner or p))
+    """Replace the task boxes in the shared planner, alongside the robot's own world (no pedestal, drinking_ names:
+    rammp_feeding.scene.planner_boxes)."""
+    robot.set_obstacles(planner_boxes(w["obstacles"], "drinking_"))
     robot.world_pushed = True
 
 

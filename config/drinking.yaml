@@ -155,11 +155,3 @@ drinking:
     # at the mouth for the sip). hold is not advised with a cup: a full one (~7 N) on the soft_hold spring is offset by
     # several degrees to carry it (refused past max_offset_deg), and any error in that weight sags the rim 10-20 mm/N
     # toward the user's chin -- try it with an empty cup first, if at all
-
-planner:
-  world_file: /config/drink_world.yaml          # our collision world, pushed before each planned move ...
-  world_file_in_planner: /feeding/drink_world.yaml   # ... where the planner's container reads it: the deployment mounts
-                                                     # the shared state folder into the planner at /feeding
-  # base_layers: rammp_feeding's planner.base_layers (rammp-feeding #33), the layers of the robot's own world.yaml that
-  # our pushed world lists again (mug.world): a set_world replaces world.yaml, and the floor with it. Not set here: as
-  # rammp_feeding has it (absent before #33: none listed)

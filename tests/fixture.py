@@ -41,5 +41,4 @@ MUG = dict(tip_in_tool_m=[0.07, 0.10, 0.18], radius_m=0.04, height_m=0.10, handl
 os.environ.update(RAMMP_NO_LOCAL="1", RAMMP_STATE_DIR=str(STATE),
                   RAMMP_SET=SITE_SET + ",".join("drinking.mug.%s=%s" % kv for kv in MUG.items()) + ","
                             "drinking.sip_s=0.5,drinking.delivery.pre_approach_wait_s=0.05,"
-                            "deployment.runs_dir=%s,record.enabled=true,"
-                            "planner.world_file=%s,planner.world_file_in_planner=" % (WORK / "runs", STATE / "drink_world.yaml"))
+                            "deployment.runs_dir=%s,record.enabled=true" % (WORK / "runs"))

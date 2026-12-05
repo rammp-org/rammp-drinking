@@ -16,9 +16,8 @@ all OK, and one pick, sip and put-down from the command line).
 1. The gripper is empty: the fork is out (by hand, or feeding's put-back where it hangs on a stand).
 2. The cup stands at its place (where `drink_gaze` was captured), its handle in view of the wrist camera.
 3. The user sits facing `drink_deliver`.
-4. The planner keeps its floor while drinking's world is loaded. Drinking's world lists `planner.base_layers`
-   (rammp-feeding's setting, default the floor from rammp-feeding #33 on). Do not set it to `[]` in the shared
-   `local.yaml` on Snorlax ([Deployment checklist](porting.md), section 1).
+4. The stack runs RAMMP-CuRobo 2.1.0 with `/rammp_curobo/update_scene` available. The planner keeps its floor while
+   drinking's boxes are active ([Deployment checklist](porting.md), section 1).
 5. Start the stack (rammp-deployments, `december_2026/profiles/gen_1_5_full.yaml`; it runs drinking's `:latest`):
    ```bash
    cd ~/rammp-deployments && sheppy up gen_1_5_full --manifest december_2026/sheppy-manifest.yaml
