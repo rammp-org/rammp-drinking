@@ -31,7 +31,7 @@ RUN pip3 install --no-cache-dir "mediapipe==0.10.15" "numpy<2" "opencv-contrib-p
 # rammp-feeding/Dockerfile's own pins. The rammp_ui_bridge_interfaces capability_ui's RunUI needs and the
 # ExecuteAction token capability_engine reads come with the base (interfaces v2.1.0 and later).
 # (OpenCV and MediaPipe need libGL and GLib, below; the rest comes from rosdep.)
-ARG FEEDING_REF=cda3b1f4c8d82930fbe310a59fe0c8900274a57a
+ARG FEEDING_REF=cfa7a749c7462ff5eec8e591e68f5a00ca756111
 # UpdateScene lets drinking send collision boxes directly to the planner.
 ARG CUROBO_REF=v2.1.0
 ARG ENGINES_SHA=6bf729f4f2db281a85d793208079aee9386b6c9b
