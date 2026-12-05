@@ -185,6 +185,20 @@ class Window(unittest.TestCase):
 
 
 class Table(unittest.TestCase):
+    def test_table_ending_at_base_clearance_sends_no_table_box(self):
+        from unittest.mock import patch
+
+        from rammp_drinking.mug import _table_boxes
+
+        cutoff = float(cfg.motion.free_space.table_clear_of_base_m)
+        extents = dict(x=[cutoff - 0.10, cutoff], y=[-0.3, 0.3])
+        sent = []
+        robot = types.SimpleNamespace(set_obstacles=sent.append)
+        with patch.dict(cfg["drinking"]["table"], {"height_m": 0.01, "extent_m": extents}):
+            self.assertEqual(_table_boxes(0.01, 0.0, clear_base=True)[0]["dims"][0], 0.0)
+            push(robot, world(0.01, None, 0.0))
+        self.assertEqual(sent, [[]])
+
     def test_the_site_table_unless_the_cup_has_its_own(self):
         th, ext = cup_table()
         self.assertEqual(th, cfg.workspace.get("table_height_m", None))
