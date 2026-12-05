@@ -45,7 +45,7 @@ RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_
 class Drinking(CapabilityEngine):
     display_name = "Drinking"
     perception_classes = ["drink cup", "cup", "mug"]           # "drink cup": perception's label for a cup or mug
-    required_resources = ["arm"]
+    required_resources = ["arm", "gripper"]                  # the gripper holds the cup: commanded here, through self.arm
     actions = [
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
         Action("give_sip", "Take a sip", sticky_followup=True),
@@ -59,6 +59,8 @@ class Drinking(CapabilityEngine):
         apply_parameters(values)
         from rammp_feeding import record
         record.setup_logging()
+        from rammp_feeding import reply_retry               # a goal's accept not lost to a client just started
+        reply_retry.install_from(config.cfg)
         for level, line in config.state_report():
             log.log(level, "  %s", line)
         from std_msgs.msg import Empty

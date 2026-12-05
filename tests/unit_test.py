@@ -502,5 +502,49 @@ class UiText(unittest.TestCase):
         self.assertIn("no sip", self.T.done("drink", {"sip_given": False, "declined": True, "put_down": True}))
 
 
+class _Base:
+    """CapabilityEngine's part __init__ uses: declare_parameter's value is its default, a publisher is nothing."""
+
+    def __init__(self, engine_id):
+        self.engine_id = engine_id
+
+    def declare_parameter(self, name, default):
+        return types.SimpleNamespace(value=default)
+
+    def create_publisher(self, *args):
+        return None
+
+
+class Node(unittest.TestCase):
+    """The engine's node as the orchestrator sees it: both resources it commands, and rammp_feeding's reply retry
+    installed as feeding's own node installs it (after the logging, from the loaded configuration)."""
+
+    def test_the_arm_and_the_gripper_are_declared(self):
+        self.assertEqual(_load_drinking().required_resources, ["arm", "gripper"])
+
+    def test_the_reply_retry_is_installed_after_the_logging(self):
+        from unittest import mock
+
+        from rammp_drinking.config import PARAMS
+        from rammp_feeding import record, reply_retry
+        tree = ast.parse(ENGINE_PY.read_text())
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Drinking")
+        cls.bases = [ast.Name(id="_Base", ctx=ast.Load())]
+        cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"]
+        scope = {"_Base": _Base, "config": config, "PARAMS": PARAMS, "apply_parameters": lambda values: None,
+                 "log": __import__("logging").getLogger("rammp")}   # (the test site's settings kept as they are)
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[cls], type_ignores=[])), str(ENGINE_PY), "exec"),
+             scope)
+        calls = []
+        std_msgs = types.ModuleType("std_msgs.msg")
+        std_msgs.Empty = object
+        with mock.patch.object(record, "setup_logging", lambda: calls.append("logging")), \
+                mock.patch.object(reply_retry, "install_from", lambda c: calls.append(("retry", c))), \
+                mock.patch.dict("sys.modules", {"std_msgs": types.ModuleType("std_msgs"), "std_msgs.msg": std_msgs}):
+            scope["Drinking"]()
+        self.assertEqual(calls, ["logging", ("retry", config.cfg)])
+        self.assertTrue(config.cfg.get("node.reply_retry"))        # (on in rammp_feeding's defaults, not off here)
+
+
 if __name__ == "__main__":
     unittest.main()
