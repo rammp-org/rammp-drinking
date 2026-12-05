@@ -446,5 +446,61 @@ class WorldStateSync(unittest.TestCase):
         self.assertEqual(self.writes, [{"gripper": {"holding": None}}])
 
 
+class UiText(unittest.TestCase):
+    """The final notices' plain words (rammp_drinking.ui_text): drinking's own failures by their raw message, the code's
+    words otherwise, where the cup is, and never the raw message's parameter names or commands."""
+
+    def setUp(self):
+        from rammp_drinking import ui_text
+        self.T = ui_text
+
+    def test_a_missed_handle(self):
+        text = self.T.failure("pickup_failed", "missed the handle: the fingers opened fully (0.02) -- closed again and "
+                              "backed out")
+        self.assertTrue(text.startswith("The fingers missed the cup's handle."), text)
+        self.assertNotIn("0.02", text)
+
+    def test_the_cup_lost_at_the_put_down_says_where_to_look(self):
+        raw = ("before the set-down: the fingers are at 0.0200, held at 0.7400 after the pick (at most 0.05 off, "
+               "drinking.grasp.held_check.tol): the cup is not held -- the put-down REFUSED, nothing moved")
+        text = self.T.failure("putdown_failed", raw, held=False)
+        self.assertIn("slipped", text)
+        self.assertIn("Check where the cup is", text)
+        self.assertNotIn("held_check", text)
+
+    def test_the_cup_still_held_is_said(self):
+        text = self.T.failure("delivery_failed", "to drink_deliver: something odd", held=True)
+        self.assertEqual(text, "The arm couldn't bring the drink to you. The cup is still in the gripper. Try again.")
+
+    def test_a_refusal_says_nothing_moved(self):
+        text = self.T.failure("not_holding", "the gripper holds no cup", moved=False)
+        self.assertEqual(text, "The gripper isn't holding the cup. Nothing moved. Use Pick up the drink first.")
+
+    def test_not_set_up_names_no_parameter(self):
+        text = self.T.failure("not_set_up", "not measured: drinking.mug.radius_m", moved=False)
+        self.assertNotIn("radius_m", text)
+        self.assertIn("isn't set up", text)
+
+    def test_an_unknown_code_keeps_the_message(self):
+        self.assertEqual(self.T.failure("odd_code", "something new"), "Something new.")
+
+    def test_the_shared_rules_are_used_for_the_arm_and_planner(self):
+        from unittest import mock
+        W = types.SimpleNamespace(
+            explain=lambda raw: (("The emergency stop is pressed, so the arm can't move.", "Release it.")
+                                 if "e-stop" in raw else (raw, None)),
+            clean=lambda raw: raw, failure_text=lambda r, s=None, t=None: " ".join(p for p in (r, s, t) if p))
+        with mock.patch.object(self.T, "W", W):
+            text = self.T.failure("move_failed", "home: e-stop pressed")
+        self.assertEqual(text, "The emergency stop is pressed, so the arm can't move. Release it.")
+
+    def test_done(self):
+        self.assertIn("in the gripper", self.T.done("pick_up_drink", {"holding": True}))
+        self.assertIn("No open mouth", self.T.done("give_sip", {"sip_given": False, "declined": True}))
+        self.assertIn("back on the table", self.T.done("put_down_drink", {"put_down": True}))
+        self.assertTrue(self.T.done("drink", {"sip_given": True, "put_down": True}).startswith("Done. The cup is back"))
+        self.assertIn("no sip", self.T.done("drink", {"sip_given": False, "declined": True, "put_down": True}))
+
+
 if __name__ == "__main__":
     unittest.main()

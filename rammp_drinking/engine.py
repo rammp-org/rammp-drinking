@@ -23,6 +23,7 @@ import logging
 import time
 
 from rammp_drinking import config  # noqa: I001  (first: rammp_feeding loads with drinking's defaults)
+from rammp_drinking import ui_text
 from rammp_drinking.config import PARAMS, apply_parameters
 
 from capability_engine import Action, Cancelled, CapabilityEngine, EngineError, run
@@ -97,17 +98,18 @@ class Drinking(CapabilityEngine):
         from rammp_feeding.arm import Arm, MoveError
         from rammp_feeding.ros import RobotError
         if config.feeding_config.UNREADABLE or config.unmeasured():
-            raise EngineError("not_set_up", "; ".join(config.feeding_config.UNREADABLE or
-                                                        ["not measured: " + ", ".join(config.unmeasured())]),
-                              recoverable=False)
+            self._refuse(ctx, action_id, EngineError(
+                "not_set_up", "; ".join(config.feeding_config.UNREADABLE or
+                                        ["not measured: " + ", ".join(config.unmeasured())]), recoverable=False))
         holding = self._holding()
         if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
-            raise EngineError("unknown_action", "unknown action: %s" % action_id, recoverable=False)
+            self._refuse(ctx, action_id, EngineError("unknown_action", "unknown action: %s" % action_id,
+                                                     recoverable=False))
         needs_empty = action_id in ("pick_up_drink", "drink")
         if needs_empty and holding or not needs_empty and not holding:
-            raise EngineError("already_holding" if holding else "not_holding",
-                              "the gripper already holds the cup" if holding else "the gripper holds no cup",
-                              recoverable=False)
+            self._refuse(ctx, action_id, EngineError(
+                "already_holding" if holding else "not_holding",
+                "the gripper already holds the cup" if holding else "the gripper holds no cup", recoverable=False))
 
         self._said_holding = holding                         # (the session at the start: what the world was told)
 
@@ -179,8 +181,7 @@ class Drinking(CapabilityEngine):
         except Cancelled:
             raise
         except EngineError as error:
-            if not ui.user_stopped:
-                ui.error(f"Couldn't {label.lower()}: {error}.")
+            self._failed(ctx, ui, action_id, stage[0], error)
             raise
         except (MoveError, RobotError, RuntimeError, OSError, ValueError) as e:
             code, recoverable = CODES.get(stage[0], ("move_failed", False))
@@ -191,9 +192,11 @@ class Drinking(CapabilityEngine):
             elif stage[0] in ("present", "look", "approach") and "mouth" in str(e):
                 code, recoverable = "presentation_refused", True
             error = EngineError(code, str(e), recoverable=recoverable)
-            if not ui.user_stopped:
-                ui.error(f"Couldn't {label.lower()}: {error}.")
+            self._failed(ctx, ui, action_id, stage[0], error)
             raise error
+        except Exception as e:                               # (a bug: the engine library reports it as "exception")
+            self._failed(ctx, ui, action_id, stage[0], e)
+            raise
         finally:
             self._sync_held(ctx)                             # however it ended: the gripper as the session has it
             record.end_session()
@@ -204,11 +207,48 @@ class Drinking(CapabilityEngine):
                     except Exception as e:  # noqa: BLE001
                         log.error("  the planner's own world was not restored (%s): it still holds ours", e)
                 robot.close()
-        ui.done(f"{label}: done.")
+        self._notice_due(ctx, "done")
+        ui.done(ui_text.done(action_id, result))
         return result
 
     def _label(self, action_id: str) -> str:
-        return next(a.label for a in self.actions if a.action_id == action_id)
+        return next((a.label for a in self.actions if a.action_id == action_id), action_id)
+
+    def _refuse(self, ctx, action_id: str, error: EngineError) -> None:
+        """A refusal before anything moved: logged with its raw message, said on the UI in plain words
+        (ui_text), raised."""
+        log.error("  [%s] refused (%s): %s", action_id, error.error_code, error)
+        self._notice_due(ctx, "refused")
+        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).refuse(
+            ui_text.failure(error.error_code, str(error), moved=False))
+        raise error
+
+    def _failed(self, ctx, ui, action_id: str, stage: str, error: Exception) -> None:
+        """A run that failed: the raw error in the log and the run record (event action_failed), the plain words on
+        the UI (ui_text: what happened, whether the cup is still in the gripper, what to do). After the person's own
+        Stop, RunUI.motion has already said Stopped."""
+        code = getattr(error, "error_code", "exception")
+        log.error("  [%s] failed at %s (%s): %s", action_id, stage, code, error)
+        try:
+            from rammp_feeding import record
+            record.event("action_failed", action=action_id, stage=stage, error_code=code, message=str(error)[:500])
+        except Exception:  # noqa: BLE001  (never in the way of the result)
+            pass
+        if ui.user_stopped:
+            return
+        held = self._holding()
+        self._notice_due(ctx, "failed")
+        ui.error(ui_text.failure(code, str(error), held=held) if isinstance(error, EngineError)
+                 else ui_text.unexpected(error, held=held))
+
+    @staticmethod
+    def _notice_due(ctx, phase: str) -> None:
+        """One progress item before a final notice: the orchestrator restarts its 120 s silence watchdog at each
+        one, so the notice's wait for Done (RunUI.NOTICE_TIMEOUT_S, 60 s) never runs into it."""
+        try:
+            ctx.progress(phase, 1.0, phase, pausable=False)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _write_holding(self, ctx, picked: dict) -> None:
         """rammp-drinking#6: a successful pick_up_drink (standalone, or the pick phase of drink) writes the
@@ -271,7 +311,7 @@ class Drinking(CapabilityEngine):
                     "drink": {"sip_given": True, "put_down": True}}[action_id]
         result = ui.motion(f"{label} (mock).", do_work)
         ctx.progress(action_id, 1.0, "Done (mock)", pausable=False)
-        ui.done(f"{label}: done.", mock=True)
+        ui.done(ui_text.done(action_id, result), mock=True)
         return result
 
     # ------------------------------------------------------------------ the robot, per action
