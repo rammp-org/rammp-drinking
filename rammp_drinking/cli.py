@@ -188,6 +188,11 @@ def main(argv=None) -> int:
     from rammp_feeding.ros import Robot
     record.setup_logging()
     record.session("drink_" + a.command.replace("-", "_"))
+    if record.on():                                  # the stages hand over through runs/latest: on a fresh runs dir
+        try:                                         # (no feeding bite yet) start one, else every command stops
+            record.latest_bite()                     # with feeding's "no bite yet -- rammp perceive first"
+        except FileNotFoundError:
+            record.bite()
     robot = Robot(name="rammp_drinking", roles=("camera",))
     rc, end = 0, None
     try:
