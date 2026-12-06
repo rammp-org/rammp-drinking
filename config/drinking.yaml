@@ -25,7 +25,15 @@ drinking:
     max_tilt_deg: 15.0          # the cup's axis at most this far off vertical on any move that holds it
     padding_m: 0.01             # the cup grown this much for our check of each planned path
   handle:                       # finding the cup's handle: the wrist camera from drink_gaze, SAM3's mask, the depth under it
-    prompts: [black handle, black cup handle, cup handle, mug handle, black rectangular handle]   # SAM3's words for it: best-scored mask with depth is taken
+    prompts: [blue handle, blue cup handle, blue mug handle, cup handle, mug handle]   # SAM3's words for it (the demo
+                                # cup: a white tumbler with black straps and a blue handle -- the colour first): the
+                                # best-scored mask with depth that passes the checks below is taken
+    reject_stand_m: 0.12        # a mask whose points' centre is this close (across the table) to rammp_feeding's fork
+                                # stand (utensil_state.json) is the stand, not the handle -- on Snorlax both are blue
+                                # (null: no such check)
+    min_size_m: null            # [high, across]: a mask's flat face smaller than this is not the handle (the stand's
+                                # 58 x 24 mm opening, a strap's buckle); its face must also stand upright (a level face
+                                # -- the stand's top, a lid -- is passed over for the next mask)
     score_threshold: 0.3
     depth_frames: 10            # per-pixel median over this many frames after the arm stopped
     depth_wait_s: 3.0
@@ -98,6 +106,13 @@ drinking:
     hang_max_m: 0.040           # in hang_max_m: stopped there, an error (the fingers not under the bar)
     baseline_s: null            # the touches' moving baseline (null: force.touch.baseline_s; lift_check's, above)
   sip_s: 5.0                    # the cup held at the mouth this long (5 s to drink), then back: there is no sip detector
+  sip_guard:                    # the approach's contact stop kept on while the cup is held at the mouth (with
+    use: true                   # rammp_feeding's delivery.guard_approach; its limits: approach_along_n back along the
+                                # straw, approach_across_n across it), against its zero there: a push stops the sip and
+                                # the cup is taken back. Not with delivery.hold (its own limit)
+  user_boxes:                   # the user in the planner's world for the swing to drink_deliver, before the sip's own
+    use: true                   # look measures the mouth: rammp_feeding's user boxes round the last measured mouth
+    max_age_s: 14400.0          # (last_mouth.json) at most this old; dropped as the sip ends
   set_down:                     # setting the cup down where it stood, on the arm driver's force estimate (rammp_feeding's
     use: false                  # force.*: /ee_state, zeroed with the cup in hand as the move starts). Off: as before
     along_n: 2.5                # the force back up the way down: the table taking the cup (an empty cup ~3 N, a full one

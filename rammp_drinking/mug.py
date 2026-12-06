@@ -78,11 +78,18 @@ def _boxes(obstacles: list[dict]):
             np.array([np.asarray(o["dims"]) / 2 for o in obstacles]).reshape(-1, 3), [o["name"] for o in obstacles])
 
 
+def user_boxes() -> list[dict]:
+    """rammp_feeding's user boxes round the measured mouth (scene.measured_mouth), turned along the way it was approached
+    (its axis, where one was given; else rammp_feeding's default, -x); none before a mouth is known."""
+    from rammp_feeding import scene
+    m = scene.user_mouth()
+    return [] if m is None else scene.user_obstacles(m, scene._MOUTH.get("axis"))
+
+
 def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
     """The planner's world: the cup's table, its top at `table` (None: not yet seen), raised by raise_m (the site's
     table, when the cup has its own, only in our checks: raised, its near edge would reach the arm's base); the cup
     standing at its handle `cup` (None: held, or not seen); the user once their mouth is measured."""
-    from rammp_feeding.scene import user_mouth, user_obstacles
     obs = [dict(name="pedestal", position=[0.0, 0.0, -0.05], dims=[0.14, 0.14, 0.04])]   # (the planner's own: unpadded)
     obs += _table_boxes(table, raise_m, every=False, clear_base=True)
     if cup is not None:
@@ -90,9 +97,7 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
         b, up = cup_axis(cup)
         r, h = float(M.radius_m), float(M.height_m)
         obs.append(dict(name="cup", position=[float(v) for v in b + up * h / 2], dims=[2 * r, 2 * r, h]))
-    m = user_mouth()
-    if m is not None:
-        obs += user_obstacles(m)
+    obs += user_boxes()
     for o in obs:
         o["position"], o["dims"] = [float(v) for v in o["position"]], [float(v) for v in o["dims"]]
         o["rpy_deg"] = [float(v) for v in o.get("rpy_deg", [0.0, 0.0, 0.0])]
@@ -166,12 +171,7 @@ class Mug(Held):
         return [[float(v) for v in s] for s in self._spheres]
 
     def boxes(self):
-        from rammp_feeding.scene import user_mouth, user_obstacles
-        obs = _table_boxes(self.table, 0.0)
-        m = user_mouth()
-        if m is not None:
-            obs += user_obstacles(m)
-        return _boxes(obs)
+        return _boxes(_table_boxes(self.table, 0.0) + user_boxes())
 
     def push_world(self, robot) -> None:
         push(robot, world(self.table, None, self.hang_m()))

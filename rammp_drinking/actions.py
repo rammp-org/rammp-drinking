@@ -220,6 +220,16 @@ def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = No
     Drinking defaults to wait_open=True, pre_approach_wait_s=0.0, stop_m=0.10, sip_s=5.0.
     fingers: the gripper's position reader, for drinking.grasp.held_check before the swing and before the approach
     (None: not checked, logged)."""
+    from rammp_feeding import scene
+    try:
+        return _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approach_wait_s, start_at,
+                         stop_after, fingers)
+    finally:
+        scene.measured_mouth(None)                           # (the user's boxes: for this trip to and from the user only)
+
+
+def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approach_wait_s, start_at, stop_after,
+              fingers) -> int:
     from rammp_feeding.deliver import _load_mouth, approach, observe_mouth, wait_before_approach
     run = _slice(SIP_STEPS, start_at, stop_after)
     s = dict(session())
@@ -235,6 +245,7 @@ def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = No
     if "swing" in run:
         step("swing", 0.1, "Bringing the drink over")
         check_held(fingers, "before the swing to the user", s, then="stopped at drink_hold, nothing taken to the user")
+        user_boxes_from_last_mouth(arm)
         arm.travel(captured("drink_deliver"), "to drink_deliver", carrying=True, level=True, short_way=True)
         way = arm.last_run
         s["to_deliver"] = way
@@ -296,15 +307,48 @@ def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = No
     return 0
 
 
+def user_boxes_from_last_mouth(arm: Arm) -> bool:
+    """The user in the planner's world for the swing to drink_deliver (mug.world lists rammp_feeding's
+    scene.user_obstacles round scene.user_mouth()): before this sip measures the mouth, the last one measured
+    (state_dir/last_mouth.json, feeding's or drinking's), when drinking.user_boxes.use and it is at most max_age_s old,
+    oriented along drink_deliver's tip to it. Dropped again as give_sip ends (feeding's rule: never carried into the
+    put-down or home, where the arm's own links may come near the boxes)."""
+    import json
+    from rammp_feeding import scene
+    from rammp_feeding.config import state_dir
+    U = D().get("user_boxes", {})
+    if scene.user_mouth() is not None or not bool(U.get("use", True)):
+        return False
+    p = state_dir() / "last_mouth.json"
+    try:
+        d = json.loads(p.read_text())
+        m, t = np.asarray(d["mouth"], float), float(d.get("t", 0.0))
+    except (OSError, ValueError, KeyError, TypeError):
+        log.info("    no last measured mouth (%s): the swing plans without the user's boxes", p)
+        return False
+    age = time.time() - t
+    if m.shape != (3,) or not np.all(np.isfinite(m)) or age > float(U.get("max_age_s", 14400.0)):
+        log.info("    the last measured mouth is %.0f s old (at most %.0f): the swing plans without the user's boxes",
+                 age, float(U.get("max_age_s", 14400.0)))
+        return False
+    Te, Re = arm.tool(captured("drink_deliver"))
+    ax = m - (Te + Re @ np.asarray(D().mug.tip_in_tool_m, float))
+    scene.measured_mouth(m, [float(ax[0]), float(ax[1]), 0.0])
+    log.info("    the user's boxes for the swing: the last mouth (%.3f %.3f %.3f), %.0f s old", *m, age)
+    return True
+
+
 def _sip(robot, arm: Arm) -> None:
     """The cup held at the mouth drinking.sip_s (no sip detector: a fixed time), with rammp_feeding's force switches:
     the driver's sensitive contact thresholds round it (delivery.sensitive_contact), and with delivery.hold the arm
     compliant (pushed past its limit: position control where it is, MoveError -- the caller takes the cup back)."""
-    hold = None
+    hold = guard = None
     try:
         with force.contact_profile(robot, "the sip"):
             if force.on("delivery.hold.use"):
                 hold = force.Hold.start(arm, "hold at the mouth")
+            elif sip_guarded():
+                guard = sip_guard(arm)
             t_end = time.time() + float(D().sip_s)
             while time.time() < t_end:                       # (a cancel ends it: the check every wait polls)
                 robot.check()
@@ -312,10 +356,34 @@ def _sip(robot, arm: Arm) -> None:
                 if why:
                     hold.end()
                     raise MoveError("the sip STOPPED: %s -- the hold ended there" % why)
+                why = guard(arm.q()) if guard is not None else None
+                if why:
+                    raise MoveError("the sip STOPPED: %s -- taking the cup back" % why)
                 time.sleep(0.05)
     finally:
         if hold is not None:
             hold.save()
+        if guard is not None:
+            guard.save()
+
+
+def sip_guarded() -> bool:
+    """drinking.sip_guard.use (on by default) with rammp_feeding's delivery.guard_approach: the approach's contact stop
+    kept running while the cup is held still at the mouth."""
+    return bool(D().get("sip_guard", {}).get("use", True)) and force.on("delivery.guard_approach")
+
+
+def sip_guard(arm: Arm) -> "force.ForceGuard":
+    """The approach's guard (rammp_feeding.deliver.approach_guard: back along the tool's z -- the straw's own way, the
+    way it went in -- at delivery.approach_along_n, across at approach_across_n; else the magnitude at approach_n),
+    zeroed with the cup held still at the mouth and judged against that zero, not a moving baseline: the arm does not
+    move, so the observer's pose drift is nil, and a slow push (someone leaning onto the straw) is a level, not a
+    change within force.moving's half second."""
+    from rammp_feeding.deliver import approach_guard
+    g = approach_guard(arm)
+    g.baseline_s, g.blank_s = None, 0.0
+    g.label = "the sip"
+    return g
 
 
 def _let_go(robot, s: dict) -> None:
