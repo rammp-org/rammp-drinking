@@ -63,6 +63,17 @@ Add to `/srv/rammp_feeding/config/local.yaml` (from [`config/machines/template.y
 
 `drinking.handle.prompts` are SAM3's words for the handle (a coloured handle: name its colour first). The fingers aim at
 the opening inside the handle's outline; `handle.inlier_m` must take in the whole handle (a C 17 cm tall: 0.12).
+On Snorlax the cup is a white tumbler with black straps and a blue handle, and the fork's stand on the same table is
+blue too. A mask whose points' centre is within `handle.reject_stand_m` (0.12 m, across the table) of the stand's
+opening in feeding's `utensil_state.json` is passed over as the stand, as is any mask whose face is level (the
+stand's top, a lid). `handle.min_size_m` (`[high, across]`, off by default) also passes over a mask smaller than
+the handle. Stand the cup further than that from the stand.
+
+Near the user (rammp-feeding's force switches, through the shared files): the approach stops on the force back
+along the straw (the tool's z) over `delivery.approach_along_n` or across it over `approach_across_n` (rammp-feeding
+0.8.10). `drinking.sip_guard` keeps that guard on for the 5 s at the mouth, against its zero there. The swing to
+`drink_deliver` plans with the user's boxes round the last measured mouth (`drinking.user_boxes`), dropped as the
+sip ends.
 
 ## 3. Capture
 `sheppy up <robot>`, without `drinking`; the gripper empty.

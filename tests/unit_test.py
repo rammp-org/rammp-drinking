@@ -295,6 +295,34 @@ class Session(unittest.TestCase):
         self.assertEqual(config.uncaptured(), [])
 
 
+class NotTheHandle(unittest.TestCase):
+    """Snorlax: the fork's stand is blue like the cup's handle, on the same table -- a mask on it is passed over."""
+
+    def test_a_mask_on_the_fork_stand_is_not_the_handle(self):
+        import json
+        from rammp_drinking import handle
+        p = config.state_dir() / "utensil_state.json"
+        kept = p.read_text() if p.exists() else None
+        p.write_text(json.dumps(dict(holding=False, stand=dict(centre=[0.61, 0.05, 0.27], long_axis=[0.17, 0.98, 0.0],
+                                                               size_m=[0.031, 0.058], depth_m=0.046))))
+        try:
+            pts = np.random.default_rng(3).normal([0.62, 0.06, 0.27], 0.01, (200, 3))
+            self.assertIn("the stand, not the handle", handle.not_the_handle(pts, "blue handle"))
+            self.assertEqual(handle.not_the_handle(pts + [0.0, 0.25, 0.0], "blue handle"), "")
+        finally:
+            p.write_text(kept) if kept is not None else p.unlink()
+        self.assertEqual(handle.not_the_handle(pts, "blue handle"), "" if kept is None else
+                         handle.not_the_handle(pts, "blue handle"))
+
+    def test_no_stand_known_no_check(self):
+        from rammp_drinking import handle
+        p = config.state_dir() / "utensil_state.json"
+        if p.exists():
+            self.skipTest("the test site has a fork state")
+        self.assertIsNone(handle.fork_stand_xy())
+        self.assertEqual(handle.not_the_handle(np.zeros((10, 3))), "")
+
+
 ENGINE_PY = Path(__file__).resolve().parents[1] / "rammp_drinking" / "engine.py"
 
 

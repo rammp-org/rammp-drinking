@@ -180,6 +180,34 @@ def opening(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray):
     return on_plane(*cent[i]), [float(span[0]), float(span[1])]
 
 
+def fork_stand_xy() -> np.ndarray | None:
+    """Where rammp_feeding's fork stand is on the table (utensil_state.json: the pick's opening, or the seat the fork
+    went back to), [x, y]; None where it is not known."""
+    try:
+        from rammp_feeding import fork
+        s = fork.state()
+        known = s.get("hole") or s.get("stand")
+        c = None if not known else np.asarray(known["centre"], float)
+    except Exception:  # noqa: BLE001  (no state, an older file: not known)
+        return None
+    return None if c is None or c.shape != (3,) or not np.all(np.isfinite(c)) else c[:2]
+
+
+def not_the_handle(pts: np.ndarray, label: str = "") -> str:
+    """Why a mask's points are not the cup's handle ("" where they may be): on Snorlax the fork's stand is blue like the
+    handle and stands on the same table -- a mask whose points' centre is within handle.reject_stand_m (across the
+    table) of the stand's opening (fork_stand_xy) is the stand, not the handle."""
+    r = D().handle.get("reject_stand_m", None)
+    st = fork_stand_xy() if r else None
+    if st is None:
+        return ""
+    d = float(np.linalg.norm(np.median(pts, 0)[:2] - st))
+    if d < float(r):
+        return ("SAM3 %r is %.0f mm from the fork's stand (handle.reject_stand_m %.0f mm): the stand, not the handle"
+                % (label, 1000 * d, 1000 * float(r)))
+    return ""
+
+
 def find(robot, arm, out: Path | None = None) -> Handle:
     """The handle as the wrist camera sees it from here (the arm still)."""
     from rammp_feeding import scene
@@ -203,7 +231,22 @@ def find(robot, arm, out: Path | None = None) -> Handle:
         if len(pts) < int(H.min_points):
             why = "the handle's mask has %d depth points (at least %d)" % (len(pts), int(H.min_points))
             continue
-        p, R, size = frame_from_points(pts, o)
+        not_it = not_the_handle(pts, d.label)
+        if not_it:
+            why = not_it
+            log.info("  not the handle: %s", not_it)
+            continue
+        try:
+            p, R, size = frame_from_points(pts, o)
+        except ValueError as e:                          # (a level face: the holder's top, a lid -- the next mask)
+            why = "%s (SAM3 %r)" % (e, d.label)
+            continue
+        small = [float(m) for m in (H.get("min_size_m", None) or [])]
+        if small and (size[0] < small[0] or (len(small) > 1 and size[1] < small[1])):
+            why = ("SAM3 %r is %.0f x %.0f mm (high x across), smaller than the handle's %s mm (handle.min_size_m): not "
+                   "the handle" % (d.label, 1000 * size[0], 1000 * size[1], " x ".join("%.0f" % (1000 * v) for v in small)))
+            log.info("  not the handle: %s", why)
+            continue
         if H.get("window_m", None) is not None:        # the window's measured size: its front face and its window
             try:
                 p, R = front_face(pts, o, R[:, 2])

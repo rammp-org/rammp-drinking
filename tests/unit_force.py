@@ -770,6 +770,80 @@ class Sip(unittest.TestCase):
             with self.assertRaisesRegex(MoveError, "back to drink_deliver STOPPED: the drink is held .* stays here"):
                 actions.give_sip(robot, arm, FakeFace(robot))
 
+    def test_a_push_at_the_mouth_stops_the_sip_and_the_cup_comes_back(self):
+        """drinking.sip_guard: the approach's guard kept on through the 5 s at the mouth, against its zero there -- a
+        3 N push back along the straw (the tool's z) stops the sip and the cup is taken back to drink_hold."""
+        sc, robot, arm, truth = picked()
+        mouth = np.asarray(sc.mouth, float)
+        tip = np.asarray(cfg.drinking.mug.tip_in_tool_m, float)
+        still = [0]
+
+        def felt(r):
+            T, R = r.kin.fk(r.joints())
+            return CUP_N + noise() + (np.r_[-3.0 * R[:, 2], 0, 0, 0] if still[0] > 5 else 0)
+        check = robot.check
+
+        def counted():                                         # the arm still at the mouth: the sip's own polling
+            T, R = arm.tool()
+            if robot.traj.done() and np.linalg.norm(T + R @ tip - mouth) < float(cfg.delivery.stop_m) + 0.01:
+                still[0] += 1
+            check()
+        robot.wrench_fn, robot.check = felt, counted
+        with setting({"delivery.guard_approach": True}):
+            with self.assertRaisesRegex(MoveError, "the sip STOPPED: .*taking the cup back"):
+                actions.give_sip(robot, arm, FakeFace(robot))
+        (T, R), (Tc, Rc) = arm.tool(), arm.tool(captured("drink_hold"))
+        self.assertLess(float(np.linalg.norm(T - Tc)), 0.003)                     # taken back to drink_hold
+
+    def test_the_sip_guard_on_a_quiet_sip(self):
+        sc, robot, arm, truth = picked()
+        robot.wrench_fn = lambda r: CUP_N + noise()
+        with setting({"delivery.guard_approach": True}):
+            self.assertEqual(actions.give_sip(robot, arm, FakeFace(robot)), 0)
+        self.assertGreater(robot.ee_reads, 0)
+        with setting({"delivery.guard_approach": True, "drinking.sip_guard.use": False}):
+            self.assertFalse(actions.sip_guarded())
+
+
+class UserBoxes(unittest.TestCase):
+    def _mouth(self, m, age_s):
+        import json
+        p = config.state_dir() / "last_mouth.json"
+        p.write_text(json.dumps(dict(mouth=[float(v) for v in m], t=__import__("time").time() - age_s)))
+        return p
+
+    def test_the_swing_plans_with_the_last_mouth_and_drops_it_after(self):
+        from rammp_drinking import mug
+        from rammp_feeding import scene
+        sc, robot, arm, truth = picked()
+        p = self._mouth(sc.mouth, 60.0)
+        seen = []
+        travel = arm.travel
+
+        def watched(goal, label, *a, **kw):
+            seen.append((label, [b["name"] for b in mug.user_boxes()]))
+            return travel(goal, label, *a, **kw)
+        arm.travel = watched
+        try:
+            self.assertEqual(actions.give_sip(robot, arm, FakeFace(robot)), 0)
+        finally:
+            p.unlink()
+        self.assertEqual(seen[0], ("to drink_deliver", ["user_head", "user_torso"]))
+        self.assertIsNone(scene.user_mouth())                                       # dropped as the sip ended
+        Te, Re = arm.tool(captured("drink_deliver"))
+        head = scene.user_obstacles(sc.mouth, np.asarray(sc.mouth) - (Te + Re @ np.asarray(cfg.drinking.mug.tip_in_tool_m)))[0]
+        self.assertTrue(np.linalg.norm(np.asarray(head["position"]) - np.asarray(sc.mouth)) < 0.15)
+
+    def test_an_old_mouth_is_not_used(self):
+        from rammp_feeding import scene
+        sc, robot, arm, truth = picked()
+        p = self._mouth(sc.mouth, 1e6)
+        try:
+            self.assertFalse(actions.user_boxes_from_last_mouth(arm))
+        finally:
+            p.unlink()
+        self.assertIsNone(scene.user_mouth())
+
 
 if __name__ == "__main__":
     unittest.main()
