@@ -232,10 +232,14 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
                                                              # drinking.grasp.held_check compares with)
         if push is not None:
             s["push_n"] = push
+        if before is not None:                               # (the closed fingers' reading, nothing on them: the still
+            s["closed_f"] = [float(v) for v in before[:3]]   # lift_check's reference)
         save_session(s)                                      # (held from here: a later stop puts it down from here on)
     if "lift" in run:
         arm.hold(Mug(h, tz))
-        if _on("touch_bar") or _on("lift_check"):
+        if _on("lift_check") and not _on("touch_bar") and bool(D().lift_check.get("still", True)):
+            _lift_still(robot, arm, P["lifted"][0] - arm.tool()[0], s)
+        elif _on("touch_bar") or _on("lift_check"):
             s["hang_m"] = _hang(arm, P["lifted"][0] - arm.tool()[0])
             save_session(s)
         arm.straight(*P["lifted"], float(G.lift_mps), "lift the cup", inside=("table",), carrying=True, torque_stop=False)
@@ -463,9 +467,9 @@ def _on(name: str) -> bool:
 
 
 def _grasp_on(name: str) -> bool:
-    """drinking.grasp.<name>.use (arm_shape, centre_check, seat)."""
-    S = D().grasp.get(name, None)
-    return S is not None and bool(S.get("use", False))
+    """drinking.grasp.<name>.use (arm_shape, centre_check, seat; absent: pick_checks.DEFAULTS, on)."""
+    from rammp_drinking import pick_checks
+    return bool(pick_checks.setting(D().grasp, name)["use"])
 
 
 def _arm_shape(arm: Arm, P) -> list[float]:
@@ -474,11 +478,11 @@ def _arm_shape(arm: Arm, P) -> list[float]:
     grasp.min_limit_margin_deg (logged); none of that either, out of reach (MoveError)."""
     from rammp_drinking import pick_checks
     G = D().grasp
-    A = G.arm_shape
+    A = pick_checks.setting(G, "arm_shape")
     t0 = time.time()
-    q, info = pick_checks.arm_shape(arm, P, float(G.rise_m), arm.q(), G.ik_seeds_deg, float(A.min_margin_deg),
-                                    float(G.min_limit_margin_deg), n_random=int(A.get("seeds", 80)),
-                                    spread_deg=float(A.get("spread_deg", 35.0)))
+    q, info = pick_checks.arm_shape(arm, P, float(G.rise_m), arm.q(), G.ik_seeds_deg, float(A["min_margin_deg"]),
+                                    float(G.min_limit_margin_deg), n_random=int(A["seeds"]),
+                                    spread_deg=float(A["spread_deg"]))
     record.event("arm_shape", seconds=round(time.time() - t0, 2), **info)
     if q is None:
         raise MoveError("in front of the handle is out of the arm's reach: no arm shape keeps %.0f deg from every joint "
@@ -487,7 +491,7 @@ def _arm_shape(arm: Arm, P) -> list[float]:
                                               "none" if info["margin"] is None else "%.1f deg" % info["margin"]))
     log.info("    the arm's shape above the handle: %.1f deg from every joint limit all the way in and up%s, %.0f deg "
              "from the arm's own (%d of %d shapes tried, %.1f s)", info["margin"],
-             "" if info["roomy"] else " (less than arm_shape.min_margin_deg %.0f: the roomiest)" % float(A.min_margin_deg),
+             "" if info["roomy"] else " (less than arm_shape.min_margin_deg %.0f: the roomiest)" % float(A["min_margin_deg"]),
              info["step_deg"], info["tried"], info["solutions"], time.time() - t0)
     return q
 
@@ -502,9 +506,9 @@ def _centre(robot, arm: Arm, h: Handle, s: dict, out: Path | None = None) -> Han
     from rammp_drinking import pick_checks
     from rammp_feeding import scene
     G = D().grasp
-    C = G.centre_check
-    off, tol, most = float(C.camera_offset_m), float(C.tol_m), int(C.max_corrections)
-    hmin, hmax = C.get("hsv_min", [95, 120, 60]), C.get("hsv_max", [125, 255, 255])
+    C = pick_checks.setting(G, "centre_check")
+    off, tol, most = float(C["camera_offset_m"]), float(C["tol_m"]), int(C["max_corrections"])
+    hmin, hmax = C["hsv_min"], C["hsv_max"]
     cam = robot.cameras["camera"]
     prev, h0 = None, h
 
@@ -549,10 +553,11 @@ def _insert(robot, arm: Arm, h: Handle, P) -> None:
     m/s: the estimate swings +-1 N, peaks 1.8 N in free air; 1.5 N false-trips; an empty cup tips near 1 N on a post,
     one with a can near 2.9 N) -- a hit stops there, backs straight out in front of the handle and up, MoveError.
     null: no guard (as before)."""
+    from rammp_drinking import pick_checks
     G = D().grasp
-    lim = G.get("insert_guard_n", None)
+    lim = pick_checks.insert_guard_n(G)
     T, R = P["inside_bottom"]
-    if lim is None or float(lim) <= 0:
+    if lim is None:
         arm.straight(T, R, float(G.approach_mps), "into the handle", inside=("cup",), torque_stop=False)
         return
     g = force.ForceGuard(robot, "into the handle", axis=np.asarray(T, float) - arm.tool()[0], along_n=float(lim),
@@ -578,7 +583,7 @@ def _seat(arm: Arm, h: Handle, grip, at, push) -> None:
     of the handle and up, MoveError naming the kind (never lifted on a bad seat)."""
     from rammp_drinking import pick_checks
     G = D().grasp
-    ok, kind, words = pick_checks.seat_verdict(at, push, G.seat)
+    ok, kind, words = pick_checks.seat_verdict(at, push, pick_checks.setting(G, "seat"))
     record.event("seat", ok=ok, verdict=kind, at=at, push_n=push)
     if ok:
         log.info("    seated: %s", words)
@@ -679,6 +684,41 @@ def _touch_bar(arm: Arm, h: Handle, s: dict) -> Handle:
     s["found_handle"] = h.to_json()
     s["bar"] = dict(tool_at=[float(v) for v in t.tool_at], moved_m=moved, t=time.time())
     return Handle(h.p + moved * x, h.R, h.points, h.score, h.size_m)
+
+
+def _lift_still(robot, arm: Arm, way, s: dict) -> float:
+    """drinking.lift_check (still, the default): up still_m (15 mm) at mps, stopped, and the force on the tool read still
+    (force.zero) against the closed fingers' reading before they opened in the handle (the session's closed_f: nothing
+    on them then; none kept -- a pick resumed at the lift with no hold this run -- a still reading here, before the
+    lift): at least weight_fraction x mug.weight_n (else min_n) more down is the cup carried. Two readings with the arm
+    still, not a change while it moves: on Snorlax 2026-12-07 (a can in the cup, seated at 0.53) the weight came onto the
+    fingers in the first 2-6 mm up, inside force.touch's blank_s (0.4 s) and the 0.2 s before its moving baseline has
+    history, so the change it judged after that peaked at 2.06 N against a 2.1 N threshold -- refused, though the cup
+    rose: the still readings 5.0 N apart. still_m short: the estimate's own drift with the pose grows with the travel
+    (Snorlax's vertical moves, free air: 0.005-0.014 N per mm, against the weight's sign; at 0.1 N per mm the other way
+    15 mm would read as 1.5 N). The opened fingers' push (push_n) is not added to the threshold: against the
+    closed reading it is not in the difference. Not carried: MoveError, stopped there, still held. -> the weight seen."""
+    L = D().lift_check
+    up = np.asarray(way, float) / np.linalg.norm(way)
+    probe, least = float(L.get("still_m", 0.015)), _weight_n(L, float(L.min_n))
+    ref = s.get("closed_f")
+    if ref is None:
+        ref = [float(v) for v in force.zero(robot, "before the lift")[:3]]
+        log.info("    no closed-finger reading from this pick's hold: the lift's check against a still reading here")
+    T0, R0 = arm.tool()
+    arm.straight(T0 + up * probe, R0, float(L.mps), "the cup up off the table", inside=("table",), carrying=True,
+                 torque_stop=False)
+    f = force.zero(robot, "the cup %.0f mm up" % (1000 * probe))[:3]
+    w = -float((np.asarray(f, float) - np.asarray(ref, float)) @ up)
+    record.event("lift_check", weight_n=w, least_n=least, probe_m=probe, reference="closed" if s.get("closed_f")
+                 else "here")
+    if w < least:
+        raise MoveError("the cup did not rise with the fingers: %.1f N more down on them %.0f mm up than closed before "
+                        "the hold, at least %.1f -- the fingers stopped on something else? Still held as far as we "
+                        "know: rammp-drink put-down" % (w, 1000 * probe, least))
+    log.info("    the cup on the fingers: %.1f N more down %.0f mm up than the closed fingers before the hold (at least "
+             "%.1f)", w, 1000 * probe, least)
+    return w
 
 
 def _hang(arm: Arm, way) -> float:

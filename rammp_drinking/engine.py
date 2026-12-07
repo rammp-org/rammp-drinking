@@ -332,8 +332,9 @@ class Drinking(CapabilityEngine):
 
     def _robot(self, check):
         from rammp_feeding.ros import Robot
-        return Robot(node=self, group=self._group, roles=("camera",), check=check, static_tf=lambda msg: None,
-                     reset=self._reset, token=self._assigned_token)
+        from rammp_drinking import planner_wait
+        return planner_wait.install(Robot(node=self, group=self._group, roles=("camera",), check=check,
+                                          static_tf=lambda msg: None, reset=self._reset, token=self._assigned_token))
 
 
 def main():

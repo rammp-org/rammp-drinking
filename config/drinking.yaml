@@ -194,6 +194,13 @@ drinking:
                                 # them: stopped there, reported (the twin: put_down true with the cup on the fingers)
   lift_check:                   # the lift starts by touch (rammp_feeding's force.touch, its moving baseline): up at
     use: false                  # mps until the cup's weight comes onto the fingers -- weight_fraction x mug.weight_n
+    still: true                 # (default) instead: up still_m at mps, stopped, the force read still against the closed
+                                # fingers' still reading before they opened -- at least weight_fraction x weight_n (else
+                                # min_n) more down: carried. No hang measured (touch_bar's way keeps it). Snorlax
+                                # 2026-12-07: the weight came on in the first 2-6 mm, inside the touch's blank_s and
+                                # baseline start, which then saw 2.06 N of a 5.0 N cup and refused. false: as before
+    still_m: 0.015              # (short: the estimate drifts with the pose, 0.005-0.014 N/mm on Snorlax's free-air
+                                # vertical moves)
     min_n: 1.5                  # (else min_n) more down on the tool, as a change over a few mm, not a level compared
     weight_fraction: 0.5        # across the lift (the estimate's bias moves with the pose: Snorlax, 0.008-0.1
     mps: 0.010                  # N per mm by the measure, several N over 150-185 mm). Not felt within probe_m: the fingers stopped by
@@ -206,6 +213,8 @@ drinking:
                                 # part of its weight as a change in 0.5 s -- a longer hi sees more of it, and hi x mps x
                                 # the pose's drift (up to 0.1 N/mm) more drift
   level_tol_deg: 10.0          # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
+  planner_busy_wait_s: 10.0     # the shared planner answering "busy" (another client's plan running): asked again for
+                                # up to this long before the move is refused (rammp_drinking/planner_wait.py); 0: at once
   min_tcp_above_table_m: 0.03   # an empty gripper's planned paths: the fingers at least this far above the table
   table:                        # the cup's table, where it is not the site's one table (workspace, shared with feeding)
     height_m: null              # its top, z (null: workspace.table_height_m)

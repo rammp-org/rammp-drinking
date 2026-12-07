@@ -194,7 +194,8 @@ def main(argv=None) -> int:
             record.latest_bite()                     # with feeding's "no bite yet -- rammp perceive first"
         except FileNotFoundError:
             record.bite()
-    robot = Robot(name="rammp_drinking", roles=("camera",))
+    from rammp_drinking import planner_wait
+    robot = planner_wait.install(Robot(name="rammp_drinking", roles=("camera",)))
     rc, end = 0, None
     try:
         c = cmd

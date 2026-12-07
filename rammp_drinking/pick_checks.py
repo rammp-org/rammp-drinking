@@ -21,6 +21,31 @@ from rammp_feeding.geometry import max_step
 
 log = logging.getLogger("rammp")
 
+# The checks' own defaults, the same as config/drinking.yaml's (a test holds them equal): a development overlay of this
+# package's code alone (<state_dir>/dev/rammp_drinking, no config/) loads the installed image's drinking.yaml, which may
+# not have these keys yet -- absent, the robot-proven values, never silently off. A site's value (local.yaml,
+# RAMMP_SET) goes over them; insert_guard_n: null and <name>.use: false turn them off.
+DEFAULTS = {
+    "arm_shape": dict(use=True, min_margin_deg=28.0, seeds=80, spread_deg=35.0),
+    "centre_check": dict(use=True, camera_offset_m=0.006, tol_m=0.002, max_corrections=2, hsv_min=[95, 120, 60],
+                         hsv_max=[125, 255, 255]),
+    "seat": dict(use=True, stop_min=0.49, stop_max=0.545, max_up_n=2.0, shallow_min=0.72, deep_min=0.79),
+}
+INSERT_GUARD_N = 2.5
+
+
+def setting(G, name: str) -> dict:
+    """drinking.grasp.<name> (arm_shape, centre_check, seat) over DEFAULTS[name]."""
+    d = dict(DEFAULTS[name])
+    d.update({k: v for k, v in dict(G.get(name, None) or {}).items()})
+    return d
+
+
+def insert_guard_n(G) -> float | None:
+    """drinking.grasp.insert_guard_n: absent, INSERT_GUARD_N; null or <= 0, None (no guard)."""
+    v = G.get("insert_guard_n", INSERT_GUARD_N)
+    return None if v is None or float(v) <= 0 else float(v)
+
 
 # ------------------------------------------------------------------ arm_shape
 def chain_margin(arm, q_above, P, rise_m: float, step_m: float = 0.005) -> float | None:

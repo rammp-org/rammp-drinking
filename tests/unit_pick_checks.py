@@ -5,6 +5,7 @@ and tests/cup_robot.py's posts), the guard on the way in (grasp.insert_guard_n) 
 
 from __future__ import annotations
 
+import types
 import unittest
 from contextlib import contextmanager
 
@@ -69,8 +70,27 @@ class Defaults(unittest.TestCase):
         self.assertEqual(own["camera_offset_m"], 0.006)              # (the test site sets 0: its camera is exact)
 
 
+    def test_the_codes_defaults_are_the_yamls(self):
+        import yaml
+        own = yaml.safe_load(config.DEFAULTS.read_text())["drinking"]["grasp"]
+        for name, d in pick_checks.DEFAULTS.items():
+            self.assertEqual(dict(own[name]), d, name)
+        self.assertEqual(own["insert_guard_n"], pick_checks.INSERT_GUARD_N)
+
+    def test_an_image_yaml_without_the_keys_runs_them_at_the_proven_values(self):
+        """(the development overlay: this code over an installed drinking.yaml that predates them)"""
+        old = {"seat": {"use": True, "stop_min": 0.2}}
+        G = {k: v for k, v in dict(cfg.drinking.grasp).items() if k not in pick_checks.DEFAULTS and k != "insert_guard_n"}
+        for name in pick_checks.DEFAULTS:
+            self.assertTrue(pick_checks.setting(G, name)["use"], name)
+        self.assertEqual(pick_checks.insert_guard_n(G), 2.5)
+        self.assertEqual(pick_checks.setting(dict(G, **old), "seat")["stop_min"], 0.2)
+        self.assertEqual(pick_checks.setting(dict(G, **old), "seat")["stop_max"], 0.545)
+        self.assertIsNone(pick_checks.insert_guard_n(dict(G, insert_guard_n=None)))
+
+
 class Seat(unittest.TestCase):
-    S = cfg.drinking.grasp.seat
+    S = pick_checks.setting(cfg.drinking.grasp, "seat")
 
     def kind(self, at, push=None):
         return pick_checks.seat_verdict(at, push, self.S)[:2]
@@ -329,6 +349,133 @@ class Stages(unittest.TestCase):
             out = actions.pick_up(robot, arm, gripper(0.53), start_at=a, stop_after=b)
             self.assertEqual(out["step_end"], b)
         self.assertTrue(config.session()["holding"])
+
+
+class LiftStill(unittest.TestCase):
+    """drinking.lift_check, still (the default): the cup's weight from two still readings, the closed fingers before
+    the hold and 15 mm up -- not a change while moving, which the robot's lift on 2026-12-07 05:36 missed."""
+
+    def lift(self, wrench, **extra):
+        sc, robot, arm = fresh()
+        grip = gripper(0.53)
+        opened = [float(cfg.drinking.grasp.gripper_open)]
+        state = dict(grip=grip, z0=None)
+
+        def w(r):
+            z = tool(r)[2]
+            if grip.calls[-1:] != opened:                    # (closed: in, or before the open)
+                return np.r_[wrench("closed", 0.0), 0, 0, 0]
+            state["z0"] = state["z0"] if state["z0"] is not None else z
+            return np.r_[wrench("open", z - state["z0"]), 0, 0, 0]
+        robot.wrench_fn = w
+        with setting({"drinking.lift_check.use": True, **extra}):
+            return robot, actions.pick_up(robot, arm, grip, stop_after="lift")
+
+    @staticmethod
+    def snorlax(state, up_m, carried=True):
+        """cycle_20261207_053632's /ee_state (N, base frame) at rest: closed (-0.55, 6.60, -4.32); opened, seated at
+        0.53 (-0.20, 7.10, -5.90: push_n -1.6); the cup with its can on the fingers over the first 2-6 mm up, at rest
+        40 mm up (1.25, 8.82, -9.32)."""
+        if state == "closed":
+            return np.array([-0.55, 6.60, -4.32])
+        a = np.array([-0.20, 7.10, -5.90])
+        if not carried:
+            return a + np.array([0, 0, 0.014 * 1000 * up_m])  # (the free-air drift up: against the weight's sign)
+        k = min(1.0, max(0.0, (up_m - 0.002) / 0.004))
+        return a + k * (np.array([1.25, 8.82, -9.32]) - a)
+
+    def test_snorlaxs_can_is_felt(self):
+        with self.assertLogs("rammp", "INFO") as logs:
+            robot, out = self.lift(self.snorlax)
+        self.assertTrue(out["holding"])
+        self.assertTrue(any("5.0 N more down 15 mm up" in m for m in logs.output), logs.output)
+
+    def test_an_empty_lift_is_refused_still_held(self):
+        with self.assertRaisesRegex(MoveError, "did not rise with the fingers: -?\\d.\\d N more down on them 15 mm up"):
+            self.lift(lambda st, up: self.snorlax(st, up, carried=False))
+        self.assertTrue(config.session()["holding"])
+        self.assertNotIn("lifted_joints", config.session())
+
+    def test_the_opened_fingers_push_does_not_raise_the_threshold(self):
+        with self.assertLogs("rammp", "INFO") as logs:      # (push -1.6 N: the old way wanted 2.1 N)
+            self.lift(lambda st, up: self.snorlax(st, up) * [1, 1, 0] + [0, 0, -4.32 - 1.7 * (up > 0.006)])
+        self.assertTrue(any("1.7 N more down" in m and "at least 1.5" in m for m in logs.output))
+
+    def test_resumed_at_the_lift_reads_its_reference_there(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.53), stop_after="hold")
+        s = config.session()
+        s.pop("closed_f")
+        config.save_session(s)
+        z0 = tool(robot)[2]
+        robot.wrench_fn = lambda r: np.r_[0, 0, -5.0 if tool(r)[2] > z0 + 0.005 else 0.0, 0, 0, 0]
+        with setting({"drinking.lift_check.use": True}):
+            self.assertTrue(actions.pick_up(robot, arm, gripper(0.53), start_at="lift", stop_after="lift")["holding"])
+
+
+class PlannerBusy(unittest.TestCase):
+    """The shared planner's "busy" (one plan at a time) asked again, not taken for a missing path."""
+
+    def fake(self, answers):
+        from rammp_drinking import planner_wait
+        t = [0.0]
+        calls = []
+
+        def plan(*a, **kw):
+            calls.append(a)
+            x = answers.pop(0) if answers else "ok"
+            if x != "ok":
+                raise RuntimeError(x)
+            return "path"
+        robot = types.SimpleNamespace(checks=0)
+        robot.check = lambda: setattr(robot, "checks", robot.checks + 1)
+
+        def sleep(s):
+            t[0] += s
+        return planner_wait.patient(plan, robot, 0.5, clock=lambda: t[0], sleep=sleep), calls, robot
+
+    BUSY = "cuRobo found no collision-free path: planner busy \u2014 one plan at a time"
+
+    def test_asked_again_until_it_answers(self):
+        plan, calls, robot = self.fake([self.BUSY, self.BUSY])
+        self.assertEqual(plan(1, 2), "path")
+        self.assertEqual((len(calls), robot.checks), (3, 2))
+
+    def test_busy_too_long_says_so_not_no_path(self):
+        plan, calls, robot = self.fake([self.BUSY] * 100)
+        with self.assertRaises(RuntimeError) as e:
+            plan()
+        self.assertIn("stayed busy", str(e.exception))
+        self.assertNotIn("no collision-free path", str(e.exception))
+        self.assertEqual(len(calls), 21)                     # (10 s at 0.5 s)
+
+    def test_a_real_refusal_at_once(self):
+        plan, calls, robot = self.fake(["cuRobo found no collision-free path: IK_FAIL"])
+        with self.assertRaisesRegex(RuntimeError, "IK_FAIL"):
+            plan()
+        self.assertEqual(len(calls), 1)
+
+    def test_zero_is_as_before(self):
+        plan, calls, robot = self.fake([self.BUSY])
+        with setting({"drinking.planner_busy_wait_s": 0.0}):
+            with self.assertRaisesRegex(RuntimeError, "planner busy"):
+                plan()
+
+    def test_the_carry_waits_out_a_busy_planner(self):
+        from rammp_drinking import planner_wait
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.53), stop_after="lift")
+        real, busy = robot.plan_pose, [2]
+
+        def crowded(*a, **kw):
+            if busy[0]:
+                busy[0] -= 1
+                raise RuntimeError(self.BUSY)
+            return real(*a, **kw)
+        robot.plan_pose = crowded
+        planner_wait.install(robot)
+        out = actions.pick_up(robot, arm, gripper(0.53), start_at="carry")
+        self.assertEqual((out["step_end"], busy[0]), ("carry", 0))
 
 
 if __name__ == "__main__":
