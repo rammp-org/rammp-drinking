@@ -15,6 +15,8 @@ from rammp_drinking.handle import Handle, grasp_poses  # noqa: E402
 from rammp_drinking.mug import Gripper  # noqa: E402
 from cup_robot import CupRobot, CupScene  # noqa: E402
 from fake_robot import FakeFace  # noqa: E402
+
+CLOSED = float(cfg.drinking.grasp.gripper_closed)        # the default close, not a literal (0.9)
 from rammp_feeding.arm import Arm, MoveError  # noqa: E402
 from rammp_feeding.geometry import max_step  # noqa: E402
 
@@ -45,7 +47,7 @@ def main() -> int:
     out = actions.pick_up(robot, arm, grip)
     s = config.session()
     h = Handle.from_json(s["handle"])
-    assert grips == [1.0, 0.0], grips                      # closed into the handle, opened to hold it
+    assert grips == [CLOSED, 0.0], grips                      # closed into the handle, opened to hold it
     assert s["holding"] and len(s["lifted_joints"]) == 7
     assert np.linalg.norm(h.p - truth.p) < 0.004, "the handle %.1f mm off" % (1000 * np.linalg.norm(h.p - truth.p))
     assert h.R[:, 0] @ truth.R[:, 0] > np.cos(np.radians(3)) and h.R[:, 2] @ truth.R[:, 2] > np.cos(np.radians(3))
@@ -64,7 +66,7 @@ def main() -> int:
 
     n = len(robot.tool_path)
     actions.put_down(robot, arm, grip)
-    assert grips == [1.0, 0.0, 1.0], grips                 # closed: it let go
+    assert grips == [CLOSED, 0.0, CLOSED], grips                 # closed: it let go
     assert config.session() == {}
     tail = robot.tool_path[n:]
     assert min(np.linalg.norm(np.asarray(p) - P["inside_top"][0]) for p in tail) < 0.006, "not set down where it stood"
@@ -81,7 +83,7 @@ def main() -> int:
         raise AssertionError("a missed handle was picked up")
     except MoveError as e:
         assert "missed the handle" in str(e), e
-    assert missed == [1.0, 0.0, 1.0] and not config.session().get("holding")   # (the handle kept: recover)
+    assert missed == [CLOSED, 0.0, CLOSED] and not config.session().get("holding")   # (the handle kept: recover)
     up = P["pre"][0] + np.array([0.0, 0.0, float(cfg.drinking.grasp.rise_m)])
     assert np.linalg.norm(arm.tool()[0] - up) < 0.006, "not backed out and up, empty"
     print("THE DRINK GOES THROUGH (%d moves; picked up, a sip %.0f mm short of the mouth, set down where it stood, home)"

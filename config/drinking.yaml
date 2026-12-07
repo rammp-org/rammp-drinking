@@ -89,7 +89,9 @@ drinking:
       - [0.0, 30.0, 0.0, 100.0, 0.0, 50.0, 90.0]
     min_limit_margin_deg: 8.0   # in front of the handle, every joint at least this far from its limit (the planner
                                 # refuses a goal within its joint_limit_margin_rad, 0.1 rad, of one)
-    gripper_closed: 1.0         # the fingers closed to go into the handle, and to let go of it
+    gripper_closed: 0.9         # the fingers closed to go into the handle, and to let go of it. 0.9: the foam grip pads
+                                # just meet without loading the gripper fingers; 1.0 squeezes the pads into the fingers
+                                # and a finger broke in testing (the arm panel's 90% slider is this)
     gripper_open: 0.0           # the fingers opened inside the handle: the hold
     open_speed: 0.2             # the fingers open in the handle slowly (a fraction of the 2F-85's fastest) ...
     open_force: 0.4             # ... at this fraction of its force: they settle on the handle without tipping the cup
