@@ -86,9 +86,10 @@ class Defaults(unittest.TestCase):
         self.assertEqual((cfg.drinking.set_down.yaw_back_deg, list(cfg.drinking.set_down.offset_m)), (0.0, [0.0, 0.0]))
         for k in ("mug.weight_n", "grasp.release_position", "grasp.release_speed"):
             self.assertIsNone(cfg.get("drinking." + k), k)
-        sc, robot, arm, truth = picked()
-        self.assertEqual(actions.give_sip(robot, arm, FakeFace(robot)), 0)
-        actions.put_down(robot, arm, grip)
+        with setting({"drinking.grasp.insert_guard_n": None, "drinking.grasp.seat.use": False}):   # (the pick's own
+            sc, robot, arm, truth = picked()                 # force checks, on by default: tests/unit_pick_checks.py)
+            self.assertEqual(actions.give_sip(robot, arm, FakeFace(robot)), 0)
+            actions.put_down(robot, arm, grip)
         self.assertEqual((robot.ee_reads, robot.contact_profiles), (0, []))
         self.assertNotIn("impedance", robot.moves)
 

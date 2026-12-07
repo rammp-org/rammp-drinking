@@ -89,6 +89,33 @@ drinking:
       - [0.0, 30.0, 0.0, 100.0, 0.0, 50.0, 90.0]
     min_limit_margin_deg: 8.0   # in front of the handle, every joint at least this far from its limit (the planner
                                 # refuses a goal within its joint_limit_margin_rad, 0.1 rad, of one)
+    arm_shape:                  # the arm's shape above the handle chosen for the whole way down, in and up
+      use: true                 # (rammp_drinking/pick_checks.py): every point of the straights from above to lifted at
+      min_margin_deg: 28.0      # least this far from every joint limit, the nearest such shape to the arm's own (else
+                                # the roomiest at least min_limit_margin_deg). Snorlax 2026-12-07: the old choice (above
+                                # only, nearest) came within 1.4 deg of a limit on the way; >= 28 ran clean. false: as before
+      seeds: 80                 # IK seeds scattered round the arm's joints (after its own and ik_seeds_deg) ...
+      spread_deg: 35.0          # ... this far (a fixed draw)
+    centre_check:               # at pre, the wrist camera: the closed fingers across the handle's window, between its two
+      use: true                 # posts seen by colour on the fingers' image row (hsv_min..hsv_max, OpenCV's 0-180 hue)
+      camera_offset_m: 0.006    # the projected fingers' line this far toward the handle's -y of the real one (Snorlax:
+                                # fingertips seen at px 333, projected 349): the error is the measured less this
+      tol_m: 0.002              # more off: the handle moved across by the error and back to pre (the room between the
+      max_corrections: 2        # frame's ribs at 90% closed: +-3.7 mm), at most this often, the error shrinking each
+                                # time; the posts unseen, growing, or still off: up out of the way, the pick refused
+      hsv_min: [95, 120, 60]
+      hsv_max: [125, 255, 255]
+    insert_guard_n: 2.5         # into the handle under the force estimate: at most this back along the way in or across
+                                # it, else stopped, backed out and up (Snorlax at approach_mps 0.010: +-1 N swings, 1.8 N
+                                # peaks in free air, 1.5 N false-trips; an empty cup tips near 1 N, one with a can near
+                                # 2.9 N). null: no guard
+    seat:                       # where the opened fingers stopped in the handle (and their push up on the tool):
+      use: true                 # stop_min..stop_max with at most max_up_n up is seated; deep_min and over too deep (the
+      stop_min: 0.49            # mount block on the ribs), shallow_min and over too shallow, between stop_max and
+      stop_max: 0.545           # shallow_min on a flank, under stop_min missed. Not seated: closed, backed out, refused,
+      max_up_n: 2.0             # never lifted. Snorlax 2026-12-07 (the blue-handled cup, gripper_closed 0.9): 0.81-0.83
+      shallow_min: 0.72         # too deep, 0.74-0.78 too shallow, 0.58-0.70 a flank, 0.49-0.545 seated, 0.00 missed
+      deep_min: 0.79
     gripper_closed: 1.0         # the fingers closed to go into the handle, and to let go of it
     gripper_open: 0.0           # the fingers opened inside the handle: the hold
     open_speed: 0.2             # the fingers open in the handle slowly (a fraction of the 2F-85's fastest) ...

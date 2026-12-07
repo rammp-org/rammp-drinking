@@ -1,0 +1,156 @@
+"""The pick's checks that the hand-run sequence on Snorlax proved (2026-12-07), each behind its own drinking.grasp key:
+
+  arm_shape     the arm's shape above the handle chosen for the whole way down, in and up (not only where the planner's
+                path ends): every point of the straights it then runs (Arm.line, the same IK path Arm.straight runs) at
+                least min_margin_deg from every joint limit -- the nearest such shape to the arm's own
+  centre_check  at pre, the wrist camera's colour frame: the handle's two blue posts on the image row of the closed
+                fingers' line where it meets the handle's face, the fingers' offset across from their middle
+  seat          where the fingers stopped as they opened in the handle, sorted: seated, too deep, too shallow, on a
+                flank, missed
+
+Pure numpy / OpenCV: no ROS (the offline tests load it). actions.pick_up calls them.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+
+from rammp_feeding.geometry import max_step
+
+log = logging.getLogger("rammp")
+
+
+# ------------------------------------------------------------------ arm_shape
+def chain_margin(arm, q_above, P, rise_m: float, step_m: float = 0.005) -> float | None:
+    """The least joint-limit margin (deg) along the pick's straights from q_above: down to pre, into the handle
+    (inside_bottom), up under its top (inside_top) and the lift (lifted) -- each Arm.line, the IK path Arm.straight
+    runs. None where one has no continuous IK path."""
+    q, m = list(q_above), arm.margin(q_above)
+    for k in ("pre", "inside_bottom", "inside_top", "lifted"):
+        path, _, _ = arm.line(q, *P[k], step_m)
+        if path is None:
+            return None
+        m = min(m, min(arm.margin(p) for p in path))
+        q = path[-1]
+    return float(m)
+
+
+def arm_shape(arm, P, rise_m: float, q0, seeds_deg, min_margin_deg: float, floor_deg: float, n_random: int = 80,
+              spread_deg: float = 35.0, rng_seed: int = 1, distinct_deg: float = 5.0) -> tuple[list[float] | None, dict]:
+    """The arm's shape grasp.rise_m above pre: IK from q0 (the arm's joints now), the configured seeds and n_random
+    seeds scattered spread_deg round q0 (a fixed draw: the same answer each time); the distinct ones at least
+    min_margin_deg from every limit tried nearest q0 first, the first whose whole chain (chain_margin) keeps
+    min_margin_deg taken. None keeps it: the roomiest chain at least floor_deg (grasp.min_limit_margin_deg), logged.
+    -> (joints or None, {margin, step_deg, tried, solutions, roomy})."""
+    above = (P["pre"][0] + np.array([0.0, 0.0, float(rise_m)]), P["pre"][1])
+    rng = np.random.default_rng(int(rng_seed))
+    q0 = [float(v) for v in q0]
+    seeds = [q0, *[list(map(float, s)) for s in seeds_deg]] + \
+        [list(np.asarray(q0) + rng.normal(0.0, float(spread_deg), 7)) for _ in range(int(n_random))]
+    sols: list[list[float]] = []
+    for sd in seeds:
+        q = arm.ik(*above, sd)
+        if q is None or arm.margin(q) < float(floor_deg) or any(max_step(q, s) < distinct_deg for s in sols):
+            continue
+        sols.append(q)
+    sols.sort(key=lambda q: max_step(q0, q))
+    info = dict(solutions=len(sols), tried=0, margin=None, step_deg=None, roomy=False)
+    fine: dict[int, float | None] = {}                       # (sols' index -> its 5 mm chain margin)
+    for i, q in enumerate(sols):                             # roomy above, nearest first
+        if arm.margin(q) < float(min_margin_deg):
+            continue
+        info["tried"] += 1
+        rough = chain_margin(arm, q, P, rise_m, step_m=0.02)  # a 2 cm screen: fewer points, so no less room than at
+        if rough is not None and rough < float(min_margin_deg):   # 5 mm -- short there, short at 5 mm
+            continue
+        fine[i] = m = chain_margin(arm, q, P, rise_m)
+        if m is not None and m >= float(min_margin_deg):
+            info.update(margin=m, step_deg=max_step(q0, q), roomy=True)
+            return q, info
+    for i, q in enumerate(sols):                             # none: the roomiest chain, at least floor_deg
+        if i not in fine:
+            fine[i] = chain_margin(arm, q, P, rise_m)
+    ok = [(m, i) for i, m in fine.items() if m is not None]
+    if not ok:
+        return None, info
+    m, i = max(ok)
+    info.update(margin=m, step_deg=max_step(q0, sols[i]))
+    return (sols[i] if m >= float(floor_deg) else None), info
+
+
+# ------------------------------------------------------------------ centre_check
+def _px(p, o, Rc, intr) -> tuple[float, float, float]:
+    v = Rc.T @ (np.asarray(p, float) - o)
+    return intr.fx * v[0] / v[2] + intr.cx, intr.fy * v[1] / v[2] + intr.cy, float(v[2])
+
+
+def centre_error(rgb: np.ndarray, o, Rc, intr, h, T, R, hsv_min=(95, 120, 60), hsv_max=(125, 255, 255),
+                 min_run_px: int = 4) -> tuple[float | None, dict]:
+    """The closed fingers' offset across the handle's window, measured in the wrist camera's colour frame rgb (camera
+    at o, R base <- optical Rc, colour intrinsics intr) with the tool at (T, R): the fingers' line (the tool's z) where
+    it meets the handle's face, projected; on that image row the blue runs (hsv_min..hsv_max, OpenCV's 0-180 hue) --
+    the outermost two are the posts, the window's middle between their inner edges. -> (metres the fingers are toward
+    the handle's -y of that middle, as projected -- grasp.centre_check.camera_offset_m is this projection's own
+    error; None where the posts are not both seen, {row, posts_px, middle_px, fingers_px, px_per_mm})."""
+    import cv2
+    o, Rc, T, R = (np.asarray(v, float) for v in (o, Rc, T, R))
+    d_face = float((h.p - T) @ R[:, 2])                      # the handle's face this far ahead along the tool's z
+    at_face = T + R[:, 2] * d_face
+    fu, fv, depth = _px(at_face, o, Rc, intr)
+    a = _px(at_face + 0.005 * h.R[:, 1], o, Rc, intr)[0]      # 10 mm across the face, the handle's +y to its -y
+    b = _px(at_face - 0.005 * h.R[:, 1], o, Rc, intr)[0]
+    pxmm = (b - a) / 10.0                                     # (signed: + where the handle's -y is image-right)
+    H, W = rgb.shape[:2]
+    row = int(round(fv))
+    info = dict(row=row, fingers_px=round(fu, 1), px_per_mm=round(pxmm, 3), face_m=round(d_face, 4))
+    if depth <= 0 or not 0 <= row < H or abs(pxmm) < 1e-6:
+        info["why"] = "the fingers' line is not in the frame (row %d of %d)" % (row, H)
+        return None, info
+    hsv = cv2.cvtColor(np.ascontiguousarray(np.clip(rgb[..., :3], 0, 255).astype(np.uint8)), cv2.COLOR_RGB2HSV)
+    lo, hi = np.asarray(hsv_min, np.uint8), np.asarray(hsv_max, np.uint8)
+    blue = np.all((hsv[row] >= lo) & (hsv[row] <= hi), axis=1)
+    c = np.where(blue)[0]
+    runs = [r for r in (np.split(c, np.where(np.diff(c) > 1)[0] + 1) if len(c) else []) if len(r) >= min_run_px]
+    info["runs_px"] = [(int(r[0]), int(r[-1])) for r in runs]
+    if len(runs) < 2:
+        info["why"] = "%d blue run(s) on row %d, not the handle's two posts" % (len(runs), row)
+        return None, info
+    left, right = int(runs[0][-1]), int(runs[-1][0])         # the posts' inner edges
+    mid = 0.5 * (left + right)
+    info.update(posts_px=[left, right], middle_px=mid, window_mm=round(abs(right - left) / abs(pxmm), 1))
+    return float((fu - mid) / pxmm) / 1000.0, info
+
+
+# ------------------------------------------------------------------ seat
+SEAT_WORDS = {
+    "too_deep": "too deep: the mount block on the handle's ribs",
+    "too_shallow": "too shallow: the fingertips short of the handle's posts",
+    "flank": "on a flank of the handle, off its middle",
+    "pushing": "pushing up on the handle",
+}
+
+
+def seat_verdict(at: float | None, push_n: float | None, S) -> tuple[bool, str, str]:
+    """Where the opened fingers stopped (at, 0 open .. 1 closed) and their push up on the tool (push_n, N; None: not
+    read), against drinking.grasp.seat: (seated?, kind, words). Kinds: seated (stop_min..stop_max and at most max_up_n
+    up), pushing (in that band, more up), too_deep (at least deep_min), too_shallow (at least shallow_min), flank
+    (between stop_max and shallow_min), missed (under stop_min: opened wider than the handle), unchecked (no position
+    served). Snorlax 2026-12-07: 0.81-0.83 too deep, 0.74-0.78 too shallow, 0.58-0.70 on a flank, 0.49-0.545 seated."""
+    if at is None:
+        return True, "unchecked", "no gripper position served: the seat not checked"
+    lo, hi = float(S.get("stop_min", 0.49)), float(S.get("stop_max", 0.545))
+    deep, shallow = float(S.get("deep_min", 0.79)), float(S.get("shallow_min", 0.72))
+    up = S.get("max_up_n", 2.0)
+    band = "seated is %.2f-%.3g" % (lo, hi)
+    if lo <= at <= hi:
+        if up is not None and push_n is not None and push_n > float(up):
+            return False, "pushing", "the fingers stopped at %.2f (%s) but push %.1f N up on the handle (at most " \
+                "%.1f): %s" % (at, band, push_n, float(up), SEAT_WORDS["pushing"])
+        return True, "seated", "the fingers stopped at %.2f (%s)%s" % (
+            at, band, "" if push_n is None else ", %+.1f N up" % push_n)
+    if at < lo:
+        return False, "missed", "the fingers opened to %.2f, wider than the handle (%s)" % (at, band)
+    kind = "too_deep" if at >= deep else "too_shallow" if at >= shallow else "flank"
+    return False, kind, "the fingers stopped at %.2f (%s): %s" % (at, band, SEAT_WORDS[kind])
