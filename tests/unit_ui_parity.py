@@ -186,10 +186,12 @@ class DrinkFlowTests(unittest.TestCase):
         # Prompt progress stays monotonic at high_pct (never drops to 0.5).
         self.assertTrue(all(p >= 0.62 for _, p in ctx.progress_items))
 
-    def test_pick_retryable_rejects_driver_abort_and_estop_during_find_or_gaze(self):
+    def test_pick_retryable_rejects_driver_abort_estop_and_insert_contact(self):
         for st in ("find", "gaze", "grasp"):
             self.assertFalse(self.node._pick_retryable(RuntimeError("e-stop active"), st))
             self.assertFalse(self.node._pick_retryable(RuntimeError("driver aborted trajectory"), st))
+        # Contact on insert guard means the cup may have moved -> never auto-offered as a blind retry
+        self.assertFalse(self.node._pick_retryable(RuntimeError("met the handle on the way in"), "grasp"))
         self.assertTrue(self.node._pick_retryable(RuntimeError("SAM3 found no cup handle"), "find"))
         self.assertTrue(self.node._pick_retryable(RuntimeError("missed the handle"), "grasp"))
 
@@ -222,23 +224,27 @@ class DrinkFlowTests(unittest.TestCase):
         self.assertAlmostEqual(seen_q[0][0], 10.0, places=5)
         self.assertAlmostEqual(seen_q[0][6], 70.0, places=5)
 
-        # Without a cached _joint sample -> falls back to stage.
+        # Without a cached _joint sample -> falls back to stage (including mid-swing toward user).
         arm_no_cache = types.SimpleNamespace(q=boom, robot=types.SimpleNamespace(joint_sample=boom, _joint=None))
+        self.assertTrue(self.node._near_user(arm_no_cache, stage="swing"))
         self.assertTrue(self.node._near_user(arm_no_cache, stage="approach"))
         self.assertFalse(self.node._near_user(arm_no_cache, stage="grasp"))
 
-    def test_cancel_sip_clears_measured_mouth_in_finally(self):
-        # Verify engine.py wraps CancelSip's actions.back() in try/finally: scene.measured_mouth(None)
+    def test_cancel_sip_wraps_user_boxes_and_clears_measured_mouth_in_finally(self):
+        # Verify engine.py puts user_boxes_from_last_mouth inside the CancelSip try/except MoveError/finally block
         tree = ast.parse(ENGINE_PY.read_text())
         found_finally = False
         for node in ast.walk(tree):
             if isinstance(node, ast.ExceptHandler) and getattr(node.type, "id", "") == "CancelSip":
                 for sub in node.body:
                     if isinstance(sub, ast.Try) and sub.finalbody:
-                        src = ast.unparse(sub)
-                        if "actions.back(" in src and "scene.measured_mouth(None)" in ast.unparse(sub.finalbody):
+                        body_src = ast.unparse(sub.body)
+                        fin_src = ast.unparse(sub.finalbody)
+                        if ("actions.user_boxes_from_last_mouth(" in body_src
+                                and "actions.back(" in body_src
+                                and "scene.measured_mouth(None)" in fin_src):
                             found_finally = True
-        self.assertTrue(found_finally, "CancelSip actions.back() must clear scene.measured_mouth(None) in finally")
+        self.assertTrue(found_finally, "CancelSip must check user_boxes inside try and clear measured_mouth in finally")
 
     def test_ask_sip_progress_monotonic_with_high_pct(self):
         self.node._holding = lambda: True

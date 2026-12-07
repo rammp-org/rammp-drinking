@@ -261,8 +261,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
 
     @staticmethod
     def _near_user(arm, stage: str = "") -> bool | None:
+        near_stages = ("swing", "present", "look", "wait", "approach", "sip", "back")
         if arm is None:
-            return stage in ("present", "look", "wait", "approach", "sip", "back") if stage else None
+            return stage in near_stages if stage else None
         try:
             from rammp_drinking.actions import at_user
             import numpy as np
@@ -270,11 +271,11 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             # after Stop sets ctx.cancelled().
             cached = getattr(getattr(arm, "robot", None), "_joint", None)
             if cached is None:
-                return stage in ("present", "look", "wait", "approach", "sip", "back") if stage else None
+                return stage in near_stages if stage else None
             q = [float(v) for v in np.degrees(cached[1])]
             return at_user(arm, q=q)
         except Exception:  # noqa: BLE001
-            return stage in ("present", "look", "wait", "approach", "sip", "back") if stage else None
+            return stage in near_stages if stage else None
 
     def _execute(self, action_id, params, ctx):
         if self.mock:                                        # (no hardware: the actions' results, nothing moves)
@@ -388,9 +389,15 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     press.close()
                 self._carry = None
                 step("back", 0.85 if action_id != "drink" else 0.74, "Taking the drink back")
-                actions.user_boxes_from_last_mouth(arm)
                 try:
-                    actions.back(robot, arm, config.session().get("to_deliver"),
+                    has_boxes = actions.user_boxes_from_last_mouth(arm) or scene.user_mouth() is not None
+                    want_boxes = bool(config.D().get("user_boxes", {}).get("use", True))
+                    way = config.session().get("to_deliver")
+                    if want_boxes and not has_boxes and actions.at_user(arm):
+                        if way and arm.retrace(way, "back to drink_hold"):
+                            return 8
+                        raise MoveError("no recent mouth position to build user collision boxes near the face")
+                    actions.back(robot, arm, way,
                                  say=lambda text: step("back", 0.85 if action_id != "drink" else 0.74, text))
                 except MoveError as e2:
                     raise MoveError("cancel sip; then taking it back: %s" % e2) from e2
@@ -482,7 +489,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             return False
         msg = str(error)
         return any(k in msg for k in (
-            "missed the handle", "not seated in the handle", "met the handle on the way in",
+            "missed the handle", "not seated in the handle",
             "not lined up with the handle's window", "handle's face is", "no opening like the handle",
             "SAM3 found no", "no handle", "no usable handle", "out of the arm's reach",
             "not enough depth", "too few depth points", "handle mask is filled",

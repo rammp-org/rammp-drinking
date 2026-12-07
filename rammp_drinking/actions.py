@@ -442,6 +442,12 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     if "swing" in run:
         step("swing", 0.1, "Bringing the drink over")
         check_held(fingers, "before the swing to the user", s, then="stopped at drink_hold, nothing taken to the user")
+        # Clear any previous sip's to_deliver before swinging so a CancelSip mid-swing plans fresh instead of
+        # retracing a prior sip's path.
+        way = None
+        if s.get("to_deliver") is not None:
+            s["to_deliver"] = None
+            save_session(s)
         user_boxes_from_last_mouth(arm)
         carry(arm, captured("drink_deliver"), "to drink_deliver", short_way=True)
         way = arm.last_run

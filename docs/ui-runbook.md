@@ -33,18 +33,18 @@ action shows its progress panel, then "Mock: ... No arm motion."
 
 ## What to tap
 
-Tap the cup (the scene segmenter's `drink cup`; `cup` and `mug` work too). The buttons:
+Tap the cup (the scene segmenter's `drink cup`; `cup` and `mug` work too). Note that the deployed orchestrator labels each button with its **action id** (`drink`, `pick_up_drink`, `give_sip`, `put_down_drink`) rather than the human label below. Buttons appear in the order listed (`drink` first):
 
-| Button | Action | Needs | Ends with |
+| Action id (shown on screen) | Label | Needs | Ends with |
 | --- | --- | --- | --- |
-| Give a drink | `drink` | the gripper empty | full drink session: pick up (with live wrist view & retry on clean miss) → sip immediately → **Another sip** / **Put the cup down** loop → cup back on table, arm home |
-| Pick up the drink | `pick_up_drink` | the gripper empty | the cup held upright at `drink_hold` |
-| Take a sip | `give_sip` | the cup in the gripper | interactive sip loop (**Give me a sip** / **Another sip** / **Put the cup down**); auto-puts down after `timeout_s` (120 s) |
-| Put the drink down | `put_down_drink` | the cup in the gripper | the cup where it was picked up, the arm home (no-op Done if already down) |
+| `drink` | Give a drink | the gripper empty | full drink session: pick up (with live wrist view & retry on clean miss) → sip immediately → **Another sip** / **Put the cup down** loop → cup back on table, arm home |
+| `pick_up_drink` | Pick up the drink | the gripper empty | the cup held upright at `drink_hold` |
+| `give_sip` | Take a sip | the cup in the gripper | interactive sip loop (**Give me a sip** / **Another sip** / **Put the cup down**); auto-puts down after `timeout_s` (120 s) |
+| `put_down_drink` | Put the drink down | the cup in the gripper | the cup where it was picked up, the arm home (no-op Done if already down) |
 
-Even when `world_state_checking_bypass` is true (orchestrator default), `drink` and `pick_up_drink` are disabled whenever the gripper already holds something (matching feeding's `start_meal`).
+Even when `world_state_checking_bypass` is true (orchestrator default), `drink` and `pick_up_drink` are hidden/disabled whenever the orchestrator has `gripper.holding` set (matching feeding's `start_meal`).
 
-A normal drink is a single tap on **Give a drink** (`drink`): the wrist camera streams live on the touchscreen (`drinking.wrist_view`, green handle tint + yellow 3D target window) while finding and grasping the cup, brings the first sip immediately, and offers **Another sip** / **Put the cup down** after each sip.
+A normal drink is a single tap on **`drink`** (Give a drink): the wrist camera streams live on the touchscreen (`drinking.wrist_view`, green handle tint + yellow 3D target window) while finding and grasping the cup, brings the first sip immediately, and offers **Another sip** / **Put the cup down** after each sip.
 
 ## While it runs
 
