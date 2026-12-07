@@ -95,9 +95,16 @@ it from the touchscreen: [Drinking from the UI](ui-runbook.md).
 | `put_down_drink` | Put the drink down | the gripper holds the cup | `put_down` |
 | `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down) |
 
-Whether the gripper holds the cup is `drink_state.json` in the state folder: written as the gripper takes the cup,
-removed as it lets go, so a restarted node still knows. An action refuses on it before anything moves
-(`already_holding`, `not_holding`). "Available" above is the gating `availability()` reports from the world state
+What the gripper holds -- the cup, feeding's fork, or nothing -- is the orchestrator's `gripper.holding`, checked
+against the fingers before every action (`rammp_feeding/held_state.py`, its `held_state.*` settings; also at activate
+and at every registration). The fingers closed or fully open: nothing held, whatever was said -- "holds nothing"
+written, the session's `holding` cleared, and the user told the cup (or the fork) is not in the gripper and where it
+goes. The fingers at the cup's stop (`held_state.cup_stop`) or the fork's, the orchestrator saying nothing (after its
+restart): re-reported. The fork in the fingers refuses a pick (`fork_held`); what cannot be told (both stops, neither,
+the orchestrator and the fingers disagreeing) refuses every action (`gripper_unclear`); the cup in the fingers with no
+session to put it down from, `cup_unplaced`. Feeding's `utensil_state.json` is never read for it.
+`drink_state.json` keeps where the cup was picked up, and its `holding` follows the check (written as the gripper takes
+the cup, cleared as it lets go). An action refuses on it before anything moves (`already_holding`, `not_holding`). "Available" above is the gating `availability()` reports from the world state
 (`gripper.holding`, the held object's `perception_class` one of ours) when the orchestrator's
 `world_state_checking_bypass` is false. With it true (its default), every action is offered.
 
