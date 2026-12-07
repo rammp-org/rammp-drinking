@@ -1,5 +1,5 @@
-"""What the gripper holds, for drinking's actions (engine.Drinking._held_gate on rammp_feeding.held_state), offline: a fake
-orchestrator (get_world_state's world, the engine's writes applied to it) against fake fingers (actions.fingers). The
+"""What the gripper holds, for drinking's actions (engine.Drinking._held_gate on rammp_feeding.held_state), offline: a
+fake orchestrator (get_world_state's world, the engine's writes applied to it) against fake fingers (actions.fingers). The
 case recorded on Snorlax 2026-12-07 (the fork taken out of the gripper by hand: the fingers at 1.00 against the hold's
 0.60, the orchestrator and feeding's utensil_state.json still saying the fork; pick_up_drink refused twice "the gripper
 holds the fork (utensil_state.json)"), and the orchestrator restarted under a held fork or cup. The engine's methods are

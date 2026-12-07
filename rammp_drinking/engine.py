@@ -13,9 +13,9 @@ orchestrator, it runs an action only when the orchestrator starts one -- nothing
 The gripper is commanded here (open holds the handle from inside, closed lets go: the old system's grasp), through the
 engine library's self.arm. What the gripper holds -- the cup, feeding's fork, nothing -- is the orchestrator's,
 checked against the fingers (rammp_feeding.held_state) at activate, at every registration and before every action;
-never feeding's utensil_state.json, and drink_state.json's holding only follows it. Each action builds its own ros.Robot on this node (rammp_feeding's): its subscriptions,
-clients and publishers live only while it runs. Our world goes into the shared planner while the action plans and the
-planner's own comes back as it ends. A cancel stops the move in flight and ends the action as cancelled; the next one
+never feeding's utensil_state.json, and drink_state.json's holding only follows it. Each action builds its own
+ros.Robot on this node (rammp_feeding's): its subscriptions, clients and publishers live only while it runs. Our
+world goes into the shared planner while the action plans and the planner's own comes back as it ends. A cancel stops the move in flight and ends the action as cancelled; the next one
 first backs away from the user or out of the handle (actions.recover).
 
     ros2 launch rammp_drinking drinking.launch.py                          # with the orchestrator
