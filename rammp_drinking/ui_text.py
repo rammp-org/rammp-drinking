@@ -121,12 +121,48 @@ def unexpected(error, held=False):
     return _join(reason, HELD if held else None, todo or "Check where the arm and the cup are before the next try.")
 
 
-def done(action_id, result):
-    """The Done notice for `action_id`'s `result` (engine.Drinking.execute's)."""
+ALREADY_DOWN = "The cup is already on the table. Nothing moved."
+
+
+def sip_failed(message):
+    """What went wrong with a sip that ended with the cup back at drink_hold, in plain words (drinking's own words for
+    the raw `message`, else the shared rules', else delivery_failed's)."""
+    raw = " ".join(str(message or "").split())
+    own = next((r for p, r, _ in OWN if re.search(p, raw)), None)
+    if own:
+        return _sentence(own)
+    if re.search(r"out of reach|IK fails", raw):
+        return "The arm couldn't reach your mouth from where the chair is."
+    shared = _shared(raw)
+    return _sentence(shared[0] if shared else WORDS["delivery_failed"][0])
+
+
+def sip_choice(last=None, failed=None):
+    """give_sip's question on its own panel (engine.Drinking._ask_sip): before the first sip (`last` None), after one
+    ("sip"), after one the user did not open their mouth for ("declined"), or after one that failed with the cup taken
+    back ("failed", its raw message `failed`)."""
+    if last == "failed":
+        return sip_failed(failed) + " The arm took the drink back. " + HELD + " Try the sip again, or put the cup down?"
+    if last == "declined":
+        return ("No open mouth was seen in time, so the drink was taken back. " + HELD +
+                " Try another sip, or put the cup down?")
+    if last == "sip":
+        return "Would you like another sip, or should the arm put the cup down?"
+    return "The cup is in the gripper. Would you like a sip, or should the arm put the cup down?"
+
+
+def done(action_id, result, choice=False):
+    """The Done notice for `action_id`'s `result` (engine.Drinking.execute's). `choice`: drinking.sip.choice.use (Take a
+    sip then asks for a sip or the cup put down)."""
     result = result or {}
     if action_id == "pick_up_drink":
+        if choice:
+            return "The cup is in the gripper. Tap Take a sip next: it asks whether you want a sip or the cup put down."
         return "The cup is in the gripper. Tap Take a sip when you are ready."
     if action_id == "give_sip":
+        if result.get("put_down"):
+            down = "The cup is back on the table and the arm is home."
+            return sip_failed(result["sip_failed"]) + " " + down if result.get("sip_failed") else down
         if result.get("declined"):
             return "No open mouth was seen in time, so the drink was taken back. " + HELD
         return "Done. The arm has taken the drink back and still holds the cup."
