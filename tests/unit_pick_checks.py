@@ -702,9 +702,22 @@ class CarryPastTheGrownStand(unittest.TestCase):
             centre=[0.30, -0.45, 0.20], long_axis=[0.0, 1.0, 0.0], size_m=[0.0311, 0.0578], depth_m=0.046))))
         from rammp_drinking.mug import stand_obstacles
         CarryPastTheGrownStand.plain = [o for o in stand_obstacles() if o["name"] == "fork_standing"][0]["dims"][0]
+        feeding_config._set(cfg, "drinking.stand.grow_carried", True)       # (the growth: off by default)
 
     def tearDown(self):
+        feeding_config._set(cfg, "drinking.stand.grow_carried", False)
         self.f.unlink(missing_ok=True)
+
+    def test_by_default_the_carry_plans_with_the_stand_as_it_stands(self):
+        """drinking.stand.grow_carried off (the default): the carry's world has the plain fork column, and no plan
+        is asked twice."""
+        feeding_config._set(cfg, "drinking.stand.grow_carried", False)
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.53), stop_after="carry")
+        self.assertFalse(arm.held.grow)
+        self.assertFalse(self.grown(robot.worlds[-1]))
+        col = [o for o in robot.worlds[-1]["obstacles"] if o["name"].endswith("fork_standing")]
+        self.assertTrue(col)                                           # (the stand still in the planner's world)
 
     @staticmethod
     def grown(world) -> bool:

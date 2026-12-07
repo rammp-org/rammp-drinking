@@ -214,6 +214,10 @@ drinking:
                                 # A carry the grown world refuses is planned once more with the stand not grown (our
                                 # check still on): the arm keeps out of the grown boxes too, and at 15:34 every arm
                                 # shape at drink_deliver's pose was 40 mm into the grown column (actions.carry)
+    grow_carried: false         # the growth above for the planner's copies while the cup is carried. Off: the
+                                # trajectory campaign (2026-12-07, 63 drink layouts on the robot's cuRobo): grown,
+                                # 61 of 108 carry plans refused and planned again ungrown; the 47 ungrown carries
+                                # never refused by our own check of the carried cup, which stays on every path
   user_boxes:                   # the user in the planner's world for the swing to drink_deliver, before the sip's own
     use: true                   # look measures the mouth: rammp_feeding's user boxes round the last measured mouth
     max_age_s: 14400.0          # (last_mouth.json) at most this old; dropped as the sip ends
