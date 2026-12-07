@@ -345,8 +345,9 @@ def let_go_in_place(arm: Arm, h: Handle, tz: float, grip, s: dict, e: Exception)
 
 
 def carry(arm: Arm, goal, label: str, **kw) -> list:
-    """arm.travel carrying the cup, level, in the planner's world with the fork's stand grown by the cup's reach
-    (Mug.push_world). A plan refused there is planned once more with the stand as it stands, not grown -- our own check
+    """arm.travel carrying the cup, level. With drinking.stand.grow_carried (default off) the planner's world has the
+    fork's stand grown by the cup's reach (Mug.push_world); off, the stand as it stands, our own check of the carried
+    cup (Mug.boxes) on every path either way. A plan refused in the grown world is planned once more with the stand as it stands, not grown -- our own check
     of the carried cup (Mug.boxes) still on every path -- so the growth never takes away a goal the plain world
     reaches. The planner picks the arm's shape at a level goal's pose, and the arm (not only the cup) keeps out of the
     grown boxes: Snorlax 2026-12-07 15:34, every arm shape at drink_deliver's pose 40 mm into the grown fork column,

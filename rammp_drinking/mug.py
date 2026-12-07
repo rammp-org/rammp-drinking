@@ -261,7 +261,7 @@ class Mug(Held):
         M = D().mug
         self.table = table
         self.h, self.kin = h, kin                                # (kin: the arm's model, for where a move starts)
-        self.grow = True                                         # (False: the planner's stand not grown: actions.carry)
+        self.grow = bool((D().get("stand", None) or {}).get("grow_carried", False))   # (drinking.stand.grow_carried)
         self.tip_in_tool = np.asarray(M.tip_in_tool_m, float)
         X = handle_in_tool(nominal() if h is None else h)        # tool <- handle at the grasp
         b, up = cup_axis(Handle(X[:3, 3], X[:3, :3]))            # the cup's bottom and axis, tool frame
