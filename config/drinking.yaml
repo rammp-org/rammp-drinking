@@ -173,6 +173,20 @@ drinking:
     hang_max_m: 0.040           # in hang_max_m: stopped there, an error (the fingers not under the bar)
     baseline_s: null            # the touches' moving baseline (null: force.touch.baseline_s; lift_check's, above)
   sip_s: 5.0                    # the cup held at the mouth this long (5 s to drink), then back: there is no sip detector
+  sip:
+    choice:                     # give_sip's own buttons (rammp_feeding's start_meal way, inside the action): before the
+      use: true                 # cup goes to the user, Give me a sip / Put the cup down; after each sip, Another sip /
+      poll_s: 30.0              # Put the cup down. Put the cup down sets it back where it stood and goes home, in this
+      timeout_s: 120.0          # action. Re-asked (with a progress heartbeat) every poll_s; nothing tapped for
+                                # timeout_s: the cup put down. A sip that failed with the cup taken back (the mouth out
+                                # of reach, the approach stopped) asks Try the sip again / Put the cup down instead of
+                                # failing with the cup in the gripper. Off: one sip, as before
+    max_from_last_m: 0.25       # a mouth measured further than this from the last one accepted (last_mouth.json, at
+    last_max_age_s: 14400.0     # most last_max_age_s old) is ignored and looked for again until the open-mouth wait
+                                # runs out (2026-12-07: one 1.2 m out, 0.6 m from the seated user's, approached and
+                                # failed "out of reach"). null: no check
+    mouth_box_m: null           # [[x, y, z] min, [x, y, z] max] in the arm's base frame: the chair's box the mouth
+                                # must be in (null: none)
   sip_guard:                    # the approach's contact stop kept on while the cup is held at the mouth (with
     use: true                   # rammp_feeding's delivery.guard_approach; its limits: approach_along_n back along the
                                 # straw, approach_across_n across it), against its zero there: a push stops the sip and

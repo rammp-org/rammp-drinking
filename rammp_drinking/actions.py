@@ -292,7 +292,8 @@ def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = No
 
 def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approach_wait_s, start_at, stop_after,
               fingers) -> int:
-    from rammp_feeding.deliver import _load_mouth, approach, observe_mouth, wait_before_approach
+    from rammp_drinking import mouth_check
+    from rammp_feeding.deliver import _load_mouth, approach, wait_before_approach
     run = _slice(SIP_STEPS, start_at, stop_after)
     s = dict(session())
     if not s.get("holding"):
@@ -315,7 +316,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     if "look" in run:
         step("look", 0.25, "Waiting for an open mouth" if use_wait_open else "Locating face & mouth")
         try:
-            rc, mouth = observe_mouth(robot, arm, face, out, use_wait_open, open_timeout_s)
+            rc, mouth = mouth_check.observe(robot, arm, face, out, use_wait_open, open_timeout_s)
         except MoveError as e:
             if "back" in run:
                 step("back", 0.85, "Taking the drink back")

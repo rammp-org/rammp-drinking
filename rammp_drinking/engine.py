@@ -3,8 +3,11 @@ orchestrator, it runs an action only when the orchestrator starts one -- nothing
 
   pick_up_drink   the wrist camera finds the cup's handle from drink_gaze; the gripper picks the cup up by it and holds it
                   at drink_hold
-  give_sip        the cup to the user's mouth (an open mouth, delivery.stop_m short of it), held there sip_s, and back
-  put_down_drink  the cup set back where it was picked up, the gripper lets go, and the arm goes home
+  give_sip        the cup to the user's mouth (an open mouth, delivery.stop_m short of it), held there sip_s, and back;
+                  with drinking.sip.choice.use, the engine's own buttons first (Give me a sip / Put the cup down) and
+                  after each sip (Another sip / Put the cup down): Put the cup down is put_down_drink's, in this action
+  put_down_drink  the cup set back where it was picked up, the gripper lets go, and the arm goes home (the gripper
+                  holding no cup: Done, nothing moved)
   drink           full drink cycle in one action: pick_up_drink -> give_sip -> put_down_drink (always puts cup down)
 
 The gripper is commanded here (open holds the handle from inside, closed lets go: the old system's grasp), through the
@@ -24,6 +27,7 @@ import time
 
 from rammp_drinking import config  # noqa: I001  (first: rammp_feeding loads with drinking's defaults)
 from rammp_drinking import ui_text
+from rammp_drinking.ui_goal import UiGoalRetry
 from rammp_drinking.config import PARAMS, apply_parameters
 
 from capability_engine import Action, Cancelled, CapabilityEngine, EngineError, run
@@ -41,8 +45,15 @@ CODES = {"gaze": ("pickup_failed", False), "find": ("cup_not_found", True), "gra
 # the run record's folder per action: the CLI command's name (rammp kit eval drink reads drink_<command>)
 RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_down", "drink": "drink"}
 
+# give_sip's own buttons (drinking.sip.choice): RunUI.ask adds Stop
+SIP_BUTTON = {"button_id": "sip", "label": "Give me a sip"}
+ANOTHER_BUTTON = {"button_id": "sip", "label": "Another sip"}
+RETRY_BUTTON = {"button_id": "sip", "label": "Try the sip again"}
+PUT_DOWN_BUTTON = {"button_id": "put_down", "label": "Put the cup down"}
+RESEND_S = 1.0      # a question's first wait: then sent again, once (an update just after its goal's accept is refused)
 
-class Drinking(CapabilityEngine):
+
+class Drinking(UiGoalRetry, CapabilityEngine):
     display_name = "Drinking"
     perception_classes = ["drink cup", "cup", "mug"]           # "drink cup": perception's label for a cup or mug
     required_resources = ["arm", "gripper"]                  # the gripper holds the cup: commanded here, through self.arm
@@ -111,6 +122,14 @@ class Drinking(CapabilityEngine):
         if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
             self._refuse(ctx, action_id, EngineError("unknown_action", "unknown action: %s" % action_id,
                                                      recoverable=False))
+        if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the cup down)
+            return self._already_down(ctx, action_id)
+        if action_id in ("pick_up_drink", "drink") and holding and self._choice()["use"]:
+            # the held cup is not seen on the table, so the orchestrator drops its selection; the user can only reach
+            # the drink actions through another cup track: a second pick is never tried, give_sip's choice instead
+            log.info("  [%s] the gripper already holds the cup: give_sip's choice (a sip or the cup put down) "
+                     "instead of a second pick", action_id)
+            action_id = "give_sip"
         needs_empty = action_id in ("pick_up_drink", "drink")
         if needs_empty and holding or not needs_empty and not holding:
             self._refuse(ctx, action_id, EngineError(
@@ -154,13 +173,19 @@ class Drinking(CapabilityEngine):
                 self._write_holding(ctx, picked)
                 return picked
             if action_id == "give_sip":
-                if self._face is None:
-                    from rammp_feeding.face import Face
-                    self._face = Face()
-                rc = actions.give_sip(robot, arm, self._face, step,
-                                      open_timeout_s=float(config.cfg.node.open_mouth_timeout_s),
-                                      fingers=grip.position)
-                return {"sip_given": True} if rc == 0 else {"sip_given": False, "declined": True}
+                def sip():
+                    if self._face is None:
+                        from rammp_feeding.face import Face
+                        self._face = Face()
+                    return actions.give_sip(robot, arm, self._face, step,
+                                            open_timeout_s=float(config.cfg.node.open_mouth_timeout_s),
+                                            fingers=grip.position)
+
+                def put_down():
+                    put = actions.put_down(robot, arm, grip, step)
+                    self._write_put_down(ctx, put)
+                    return put
+                return self._sips(ctx, ui, sip, put_down, stage=lambda: stage[0])
             if action_id == "drink":
                 picked = actions.pick_up(robot, arm, grip, step)
                 self._write_holding(ctx, picked)
@@ -214,8 +239,116 @@ class Drinking(CapabilityEngine):
                         log.error("  the planner's own world was not restored (%s): it still holds ours", e)
                 robot.close()
         self._notice_due(ctx, "done")
-        ui.done(ui_text.done(action_id, result))
+        ui.done(ui_text.done(action_id, result, choice=self._choice()["use"]))
         return result
+
+    # ------------------------------------------------------------------ give_sip's own buttons
+    @staticmethod
+    def _choice() -> dict:
+        """drinking.sip.choice (use, poll_s, timeout_s): defaults in code too (an overlay over an older image's
+        drinking.yaml)."""
+        C = (config.D().get("sip", None) or {}).get("choice", None) or {}
+        return dict(use=bool(C.get("use", True)), poll_s=float(C.get("poll_s", 30.0)),
+                    timeout_s=float(C.get("timeout_s", 120.0)))
+
+    def _sips(self, ctx, ui, sip, put_down, stage=lambda: "") -> dict:
+        """give_sip's sips: `sip()` (actions.give_sip: 0 given, else declined, the cup taken back) as often as asked,
+        `put_down()` (actions.put_down, the world written) when Put the cup down is tapped, or when nothing is tapped
+        for drinking.sip.choice.timeout_s. A sip that failed with the cup taken back to drink_hold (`stage()` "back",
+        the way back done, the cup still held: the mouth out of reach, the approach stopped) asks again (Try the sip
+        again / Put the cup down) instead of ending the action with the cup in the gripper, where nothing on the
+        screen may offer a put-down (the held cup out of the tracker's view: the orchestrator deselects it).
+        drinking.sip.choice.use off, or no UI to ask on (standalone): one sip, as before, failures raised as before.
+        Every sip and the put-down start from drink_hold, so a choice is only ever asked there."""
+        C = self._choice()
+        sips, last, failed = 0, None, None                   # last: None (no sip yet), "sip", "declined", "failed"
+        while True:
+            choice = self._ask_sip(ctx, ui, last, C, failed) if C["use"] else ("sip" if last is None else None)
+            if choice == "put_down":
+                put = put_down()
+                out = {"sip_given": sips > 0, "sips": sips, "put_down": bool(put.get("put_down"))}
+                if last == "declined":
+                    out["declined"] = True
+                if failed:
+                    out["sip_failed"] = failed
+                return out
+            if choice != "sip":
+                break
+            try:
+                rc = sip()
+            except Cancelled:
+                raise
+            except Exception as e:  # noqa: BLE001  (only a failure with the cup back at drink_hold is kept)
+                if not (C["use"] and ui.connected and self._back_at_hold(e, stage())):
+                    raise
+                log.warning("  [give_sip] the sip failed, the cup back at drink_hold: %s -- asking again", e)
+                try:
+                    from rammp_feeding import record
+                    record.event("sip_failed", stage=stage(), message=str(e)[:500])
+                except Exception:  # noqa: BLE001
+                    pass
+                last, failed = "failed", str(e)
+                continue
+            sips += rc == 0
+            last = "sip" if rc == 0 else "declined"
+        out = {"sip_given": sips > 0}
+        if last == "declined":
+            out["declined"] = True
+        if C["use"]:
+            out["sips"] = sips
+        return out
+
+    def _back_at_hold(self, error: Exception, stage: str) -> bool:
+        """A sip's failure after which the cup is held at drink_hold again: actions.give_sip took it back (its last
+        step "back", no "then taking it back" failure in the message), the cup was not lost (CupLost), the robot
+        answers (not RobotError), and the session still holds it."""
+        return (stage == "back" and "then taking it back" not in str(error)
+                and type(error).__name__ not in ("CupLost", "RobotError", "EngineError") and self._holding())
+
+    def _ask_sip(self, ctx, ui, last, C: dict, failed: str | None = None) -> str | None:
+        """"sip" or "put_down", as tapped on the engine's own panel (rammp_feeding's start_meal way: re-asked every
+        poll_s, each after a progress heartbeat, under the orchestrator's 120 s silence watchdog; the first wait
+        RESEND_S, then the question sent again, once: an update just after its goal's accept is refused). Nothing
+        tapped for timeout_s: "put_down" (the cup is not left in the gripper with nobody choosing). No UI
+        (ui.connected False): "sip" before the first sip (as before the choice), else None. Stop: Cancelled."""
+        buttons = [RETRY_BUTTON if last == "failed" else ANOTHER_BUTTON if last else SIP_BUTTON, PUT_DOWN_BUTTON]
+        text = ui_text.sip_choice(last, failed)
+        wait, start = RESEND_S, time.monotonic()
+        while True:
+            ctx.checkpoint()
+            ctx.progress("choice", 0.05 if last is None else 0.95, "Waiting for a choice: a sip or the cup put down",
+                         pausable=False)
+            t0 = time.monotonic()
+            left = C["timeout_s"] - (t0 - start)
+            tapped = ui.ask(text, buttons, timeout_s=max(0.0, min(wait, left)))
+            wait = C["poll_s"]
+            if tapped not in ("sip", "put_down") and ui.connected is not False and \
+                    time.monotonic() - start >= C["timeout_s"]:
+                log.warning("  [give_sip] nothing tapped in %.0f s: putting the cup down", C["timeout_s"])
+                tapped, button = "put_down", "timeout"
+            else:
+                button = tapped
+            if tapped in ("sip", "put_down"):
+                log.info("  [give_sip] %s %s (%s)", "pressed" if button == tapped else "chose", tapped,
+                         "before a sip" if last is None else "after: " + last)
+                try:
+                    from rammp_feeding import record
+                    record.event("sip_choice", button=button, after=last)
+                except Exception:  # noqa: BLE001  (never in the way of the choice)
+                    pass
+                return tapped
+            if ui.connected is False:                        # no UI session at all: nothing to wait on
+                return "sip" if last is None else None
+            if time.monotonic() - t0 < 0.5:                  # the question not sent (the bridge not ready): no busy loop
+                time.sleep(1.0)
+
+    def _already_down(self, ctx, action_id: str) -> dict:
+        """put_down_drink with no cup in the gripper (the session's): nothing to do, nothing moved, Done -- after
+        give_sip's own Put the cup down, the orchestrator's put_down_drink is a no-op, not a refusal."""
+        log.info("  [%s] the gripper holds no cup: nothing to put down, nothing moved", action_id)
+        self._notice_due(ctx, "done")
+        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(ui_text.ALREADY_DOWN)
+        return {"put_down": True, "already_down": True}
 
     def _label(self, action_id: str) -> str:
         return next((a.label for a in self.actions if a.action_id == action_id), action_id)
