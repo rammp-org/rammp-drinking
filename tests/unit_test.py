@@ -120,12 +120,39 @@ class Window(unittest.TestCase):
         top = c + rng.uniform(-0.044, 0.044, 900)[:, None] * a - rng.uniform(0, 0.014, 900)[:, None] * n + [0, 0, 0.1]
         back = c - 0.08 * n + rng.uniform(-0.03, 0.03, (300, 3))           # a fat mask's background
         pts = np.vstack([face, top, back]) + rng.normal(0, 0.002, (2700, 3))
-        first = Rotation.from_euler("z", 15, degrees=True).apply(n) + [0, 0, 0.3]   # a first normal 15 deg off, tilted
-        p, R = front_face(pts, c + 0.4 * n + [0, 0, 0.3], first)
+        p, R, layer = front_face(pts, c + 0.4 * n + [0, 0, 0.3])
         self.assertGreater(R[:, 2] @ n, math.cos(math.radians(1.0)))
         self.assertLess(abs(float((p - c) @ n)), 0.0015)
         self.assertTrue(np.allclose(R[:, 0], [0, 0, 1]))
         self.assertAlmostEqual(np.linalg.det(R), 1.0, places=6)
+        self.assertGreater(layer["points"], 1400)                           # the face's 1500, its layer's spread
+        self.assertLess(layer["std_mm"], 3.0)
+
+    def test_the_front_face_with_flying_pixels_past_its_post_wherever_the_cup_stands(self):
+        """Snorlax 2026-12-07: the face's depth moved ~1 cm with where the cup stood. From drink_gaze (the camera at
+        0.32 0.45 0.52), the handle's window frame (107 x 64 mm, 12 mm posts) facing the arm at x 0.55 and 0.65, and
+        flying pixels on the camera's rays just past its outer post, between the face and the table 0.15 m behind: the
+        plane through all the points turns 30-40 deg off the face (more, further away), and a sweep round it put the
+        face 8-9 mm off at 0.65. Within 2 mm at both."""
+        from rammp_drinking.handle import front_face
+        o = np.array([0.322, 0.451, 0.517])
+        yaw = math.radians(175.0)
+        n, a, up = np.array([math.cos(yaw), math.sin(yaw), 0.0]), np.array([-math.sin(yaw), math.cos(yaw), 0.0]), \
+            np.array([0.0, 0.0, 1.0])
+        for x in (0.55, 0.65):
+            rng = np.random.default_rng(3)
+            c = np.array([x, 0.44, 0.26])
+            u, v = rng.uniform(-0.044, 0.044, 6000), rng.uniform(-0.066, 0.066, 6000)
+            ring = (np.abs(u) > 0.032) | (np.abs(v) > 0.0535)
+            face = c + u[ring, None] * a + v[ring, None] * up
+            e = c + (0.044 + rng.uniform(0, 0.02, 3000))[:, None] * a + rng.uniform(-0.066, 0.066, 3000)[:, None] * up
+            ray = (e - o) / np.linalg.norm(e - o, axis=1)[:, None]
+            fly = e + ray * rng.uniform(0.0, 0.15, 3000)[:, None]
+            pts = np.vstack([face, fly]) + rng.normal(0, 0.0015, (len(face) + 3000, 3))
+            p, R, layer = front_face(pts, o)
+            self.assertGreater(R[:, 2] @ n, math.cos(math.radians(1.5)), x)
+            self.assertLess(abs(float((p - c) @ R[:, 2])), 0.002, x)
+            self.assertGreater(layer["points"], len(face) * 0.9, x)
 
     def _window(self, mask):
         import types
@@ -281,6 +308,84 @@ class Cup(unittest.TestCase):
                 self.assertNotIn("fork_stand", [o["name"] for o in world(0.168, h, 0.03)["obstacles"]])
             finally:
                 feeding_config._set(cfg, "drinking.stand.use", True)
+        finally:
+            f.unlink(missing_ok=True)
+
+    def test_a_path_the_planner_accepts_keeps_the_carried_cup_off_the_stand(self):
+        """Snorlax 2026-12-07 06:29: the planner (it keeps the arm, not the cup, out of its boxes) returned five paths in
+        a row taking the carried cup 8-74 mm into the fork's stand column, and our check refused each: the cup held at
+        drink_hold had no way down. Its cup, handle and stand: every upright tool position (any turn about the vertical)
+        the planner's world leaves free must keep the cup out of the boxes our check takes; drink_hold and the place
+        over where the cup stood stay free."""
+        import json
+        from planner_world import from_file, rotation
+        from rammp_feeding import config as feeding_config
+        from rammp_feeding.config import state_dir
+        from rammp_feeding.geometry import rodrigues, sphere_box_clearance
+        f = state_dir() / "utensil_state.json"
+        snorlax = {"drinking.mug.radius_m": 0.0445, "drinking.mug.height_m": 0.226,
+                   "drinking.mug.handle_centre_above_bottom_m": 0.15, "drinking.mug.handle_to_axis_m": [0.0, -0.0853, 0.0],
+                   "drinking.stand.fork_above_rim_m": 0.24, "drinking.stand.fork_radius_m": 0.03,
+                   "drinking.stand.padding_m": 0.0}
+        old = {k: cfg.get(k, None) for k in snorlax}
+        h = Handle(np.array([0.635, 0.421, 0.261]), np.array([[0.0, 0.115216, -0.99334], [0.0, 0.99334, 0.115216],
+                                                              [1.0, 0.0, 0.0]]))
+        hold = np.array([0.18, 0.35, 0.65])                               # (drink_hold's tool on Snorlax)
+        try:
+            for k, v in snorlax.items():
+                feeding_config._set(cfg, k, v)
+            f.write_text(json.dumps(dict(holding=False, stand=dict(
+                centre=[0.584, 0.0157, 0.2744], long_axis=[0.138, 0.990, 0.0], size_m=[0.0311, 0.0578], depth_m=0.046))))
+            m = Mug(h, 0.145)
+            planner = {k: v for k, v in from_file(world(0.145, None, m.hang_m(), m.reach(), [h.p, hold])).items()
+                       if k.startswith("fork")}
+            self.assertEqual(sorted(planner), ["fork_stand", "fork_standing"])
+            pc = np.array([v[1][:3] for v in planner.values()])
+            pr = np.array([rotation(v[1]) for v in planner.values()])
+            ph = np.array([np.asarray(v[0]) / 2 for v in planner.values()])
+            ours = m.boxes()
+            keep = [i for i, n in enumerate(ours[3]) if n.startswith("fork")]
+            ours = (ours[0][keep], ours[1][keep], ours[2][keep])
+            g = np.stack(np.meshgrid(np.arange(0.35, 0.80, 0.015), np.arange(-0.25, 0.30, 0.015),
+                                     np.arange(0.40, 0.80, 0.015), indexing="ij"), -1).reshape(-1, 3)
+            free = g[sphere_box_clearance(g[:, None], np.zeros(1), pc, pr, ph)[:, 0].min(axis=1) >= 0]
+            self.assertGreater(len(free), 1000)
+            up = m.tilt_axis_in_tool                                      # the tool turned so the cup stands upright
+            ax = np.cross(up, [0.0, 0.0, 1.0])
+            upright = rodrigues(ax / np.linalg.norm(ax) * math.acos(float(np.clip(up[2], -1, 1))))
+            sp = np.asarray(m.spheres(None, True))
+            for yaw in np.radians(np.arange(0, 360, 30)):
+                R = rodrigues(np.array([0.0, 0.0, yaw])) @ upright
+                cup = free[:, None] + (sp[:, :3] @ R.T)[None]
+                worst = float(sphere_box_clearance(cup, sp[:, 3], *ours).min())
+                self.assertGreaterEqual(worst, -1e-9, "the cup %.0f mm into the stand, turned %.0f deg" % (
+                    -1000 * worst, math.degrees(yaw)))
+            for p in (hold, h.p + [0.0, 0.0, 0.12]):                      # (a way down from the hold)
+                self.assertGreaterEqual(float(sphere_box_clearance(p[None, None], np.zeros(1), pc, pr, ph).min()), 0.0)
+        finally:
+            for k, v in old.items():
+                feeding_config._set(cfg, k, v)
+            f.unlink(missing_ok=True)
+
+    def test_the_grown_stand_leaves_the_tool_where_it_is_outside(self):
+        """A carried cup already near the stand (the move's start inside the grown box): the box grown only as far as
+        leaves the tool outside -- a planner refusing every start would leave the cup held with no way down."""
+        import json
+        from rammp_feeding.config import state_dir
+        from rammp_drinking.mug import stand_obstacles
+        f = state_dir() / "utensil_state.json"
+        try:
+            f.write_text(json.dumps(dict(holding=False, stand=dict(
+                centre=[0.6, 0.0, 0.27], long_axis=[0.0, 1.0, 0.0], size_m=[0.031, 0.058], depth_m=0.046))))
+            plain = {o["name"]: o for o in stand_obstacles()}
+            near = np.array([0.6, 0.12, 0.45])                            # 0.12 m from the column's centre
+            grown = {o["name"]: o for o in stand_obstacles((0.15, 0.2, 0.05), [near])}
+            col = grown["fork_standing"]
+            self.assertLess(col["dims"][1] / 2, 0.12)                     # the start left outside ...
+            self.assertGreater(col["dims"][1], plain["fork_standing"]["dims"][1])          # ... grown as far as it can
+            self.assertAlmostEqual(col["dims"][2], plain["fork_standing"]["dims"][2] + 0.25)
+            far = {o["name"]: o for o in stand_obstacles((0.15, 0.2, 0.05), [np.array([0.0, 0.5, 0.45])])}
+            self.assertAlmostEqual(far["fork_standing"]["dims"][0], plain["fork_standing"]["dims"][0] + 0.30)
         finally:
             f.unlink(missing_ok=True)
 

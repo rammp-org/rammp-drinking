@@ -85,7 +85,8 @@ def out_of_handle(arm: Arm, h: Handle, down: bool = True, at_pre: Callable[[], N
     G, P = D().grasp, grasp_poses(h)
     if down:
         arm.straight(*P["inside_bottom"], float(G.approach_mps), "down in the handle", inside=("cup",), torque_stop=False)
-    arm.straight(*P["pre"], float(G.get("approach_fast_mps", None) or G.approach_mps), "back out of the handle",
+    from rammp_drinking.pick_checks import fast
+    arm.straight(*P["pre"], fast(G, "approach_fast_mps") or float(G.approach_mps), "back out of the handle",
                  inside=("cup",), torque_stop=False)               # (the fingers closed: approach_fast_mps)
     if at_pre is not None:
         at_pre()
@@ -239,7 +240,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             s["closed_f"] = [float(v) for v in before[:3]]   # lift_check's reference)
         save_session(s)                                      # (held from here: a later stop puts it down from here on)
     if "lift" in run:
-        arm.hold(Mug(h, tz))
+        arm.hold(Mug(h, tz, kin=arm.kin))
         if _on("lift_check") and not _on("touch_bar") and bool(D().lift_check.get("still", True)):
             _lift_still(robot, arm, P["lifted"][0] - arm.tool()[0], s)
         elif _on("touch_bar") or _on("lift_check"):
@@ -250,7 +251,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         save_session(s)
         check_held(getattr(grip, "position", None), "at the end of the lift", s)
     if "carry" in run:
-        arm.hold(Mug(h, tz))
+        arm.hold(Mug(h, tz, kin=arm.kin))
         step("hold", 0.8, "Holding the cup")
         if "lift" not in run:                                # (resumed at the carry: the lift's check here)
             check_held(getattr(grip, "position", None), "before the carry", s)
@@ -297,7 +298,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     s = dict(session())
     if not s.get("holding"):
         raise MoveError("no cup in the gripper -- pick it up first")
-    arm.hold(Mug(*_held(s)))
+    arm.hold(Mug(*_held(s), kin=arm.kin))
     dl = D().delivery
     use_wait_open = bool(dl.get("wait_open", True)) if wait_open is None else bool(wait_open)
     wait_s = float(dl.get("pre_approach_wait_s", 0.0)) if pre_approach_wait_s is None else float(pre_approach_wait_s)
@@ -563,7 +564,7 @@ def _insert(robot, arm: Arm, h: Handle, P) -> None:
     T, R = P["inside_bottom"]
     F = _fast_until(h, P)
     if F is not None:                                        # the free air at approach_fast_mps, unguarded by force
-        arm.straight(F, R, float(G.get("approach_fast_mps", 0.04)), "toward the handle", inside=("cup",))
+        arm.straight(F, R, pick_checks.fast(G, "approach_fast_mps"), "toward the handle", inside=("cup",))
     if lim is None:
         arm.straight(T, R, float(G.approach_mps), "into the handle", inside=("cup",), torque_stop=False)
         return
@@ -623,13 +624,14 @@ def _fast_until(h: Handle, P):
     """drinking.grasp.approach_fast_mps / slow_within_m / fingertip_m: where the fast part of the way in ends -- the
     closed fingertips (fingertip_m past the tool frame) slow_within_m short of the handle's front face, on the line from
     pre to inside_bottom; None where that is not between them (or approach_fast_mps is null: all slow, as before)."""
+    from rammp_drinking.pick_checks import fast
     G = D().grasp
-    if G.get("approach_fast_mps", 0.04) is None:
+    if fast(G, "approach_fast_mps") is None:
         return None
     pre, ib = np.asarray(P["pre"][0], float), np.asarray(P["inside_bottom"][0], float)
     z = h.R[:, 2]
     zp, zi = float((pre - h.p) @ z), float((ib - h.p) @ z)    # the tool's height off the face, out of it
-    zf = float(G.get("fingertip_m", 0.048)) + float(G.get("slow_within_m", 0.030))
+    zf = fast(G, "fingertip_m") + fast(G, "slow_within_m")
     if not zi < zf < zp - 0.005:
         return None
     return pre + (ib - pre) * (zp - zf) / (zp - zi)
@@ -966,7 +968,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         raise MoveError("where the cup was picked up is not known -- put it down by hand (rammp-drink gripper close)")
     P = grasp_poses(h)
     if s.get("holding"):
-        arm.hold(Mug(h, tz))
+        arm.hold(Mug(h, tz, kin=arm.kin))
     else:
         arm.hold(Gripper(tz, h))
     if "place" in run:

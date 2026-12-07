@@ -119,9 +119,12 @@ drinking:
       use: true                 # stop_min..stop_max with at most max_up_n up is seated; deep_min and over too deep (the
       stop_min: 0.49            # mount block on the ribs), shallow_min and over too shallow, between stop_max and
       stop_max: 0.545           # shallow_min on a flank, under stop_min missed. Not seated: closed, backed out, refused,
-      max_up_n: 2.0             # never lifted. Snorlax 2026-12-07 (the blue-handled cup, gripper_closed 0.9): 0.81-0.83
+      max_up_n: null            # never lifted. Snorlax 2026-12-07 (the blue-handled cup, gripper_closed 0.9): 0.81-0.83
       shallow_min: 0.72         # too deep, 0.74-0.78 too shallow, 0.58-0.70 a flank, 0.49-0.545 seated, 0.00 missed
-      deep_min: 0.79
+      deep_min: 0.79            # max_up_n null: the push not judged. Snorlax 2026-12-07, every seated pick stopped at
+                                # 0.53 and read -1.6 to +4.1 N up, by depth (z 0.022: -1.6..+2.0; 0.012: +2.8..+4.1), a
+                                # +3.9 N one carried the can: the opened fingers bearing on the handle's frame or
+                                # carrying the cup, not a bad seat. The carry is lift_check's (still) to judge
       retry:                    # not seated by depth: first closed and opened again in place, jiggle_tries times (the
         use: true               # flanks draw the cup onto the fingers); then closed, step_m deeper (flank, too shallow;
         jiggle_tries: 3         # fine_step_m after a flank that follows a too-shallow) or shallower (too deep) under
@@ -193,7 +196,11 @@ drinking:
     fork_above_rim_m: 0.24      # how far the standing fork reaches over the opening's rim (Snorlax 2026-12-07: ~0.14
                                 # seen, up to ~0.24 with the long fork)
     fork_radius_m: 0.03         # the column's half width
-    padding_m: 0.02             # both grown by this
+    padding_m: 0.02             # both grown by this. Carrying the cup, the planner's copies of both also grow by the
+                                # cup's reach from the tool (across, its hang below, its top above: Mug.reach) -- the
+                                # planner keeps the arm, not the cup, out of its boxes -- but never over where the move
+                                # starts or where the cup stood (a way down kept), so a path it returns is one our check
+                                # of the carried cup takes (Snorlax 2026-12-07: five paths 8-74 mm into the column)
   user_boxes:                   # the user in the planner's world for the swing to drink_deliver, before the sip's own
     use: true                   # look measures the mouth: rammp_feeding's user boxes round the last measured mouth
     max_age_s: 14400.0          # (last_mouth.json) at most this old; dropped as the sip ends

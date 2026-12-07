@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from rammp_drinking.config import D, cfg
 from rammp_drinking.handle import Handle, handle_in_tool, nominal
 from rammp_feeding.arm import Held
 from rammp_feeding.geometry import rpy_matrix
+
+log = logging.getLogger("rammp")
 
 
 def cup_table() -> tuple[float | None, dict]:
@@ -86,11 +89,50 @@ def user_boxes() -> list[dict]:
     return [] if m is None else scene.user_obstacles(m, scene._MOUTH.get("axis"))
 
 
-def stand_obstacles() -> list[dict]:
+def stand_obstacles(grow: tuple[float, float, float] | None = None, clear_of=()) -> list[dict]:
     """rammp_feeding's fork stand where its utensil_state.json places it (the pick's opening, or the seat the fork went
     back to), as boxes: the stand (rammp_feeding.scene.stand_outline, its top at the rim) and, while the fork stands in
     it (not held), a column over the opening for the standing fork (drinking.stand.fork_above_rim_m); each grown by
-    drinking.stand.padding_m. [] where the stand is not known or drinking.stand.use is off."""
+    drinking.stand.padding_m. [] where the stand is not known or drinking.stand.use is off.
+
+    grow (across, up, down): for the planner's world while the cup is carried (Mug.reach) -- the planner keeps the arm,
+    not the cup, out of its boxes, so each box grows by how far the cup reaches from the tool: across on every side, its
+    top up, its bottom down; a path the planner returns then keeps the cup out of the boxes our own check (Mug.boxes)
+    takes. clear_of: tool positions (where the move starts, where the cup stood) a grown box must not take in -- its
+    across cut to leave them outside, so the cup is never left without a way down (logged)."""
+    out = _stand_boxes()
+    if grow is None:
+        return out
+    across, up, down = (max(0.0, float(v)) for v in grow)
+    for o in out:
+        a = across
+        for p in clear_of:                                  # (a box that would take in a start or the goal: grown less)
+            a = min(a, _footprint_gap(o, np.asarray(p, float)) - 0.005) if _between(o, p, up, down) else a
+        if a < across:
+            log.info("    the planner's %s grown %.0f mm, not %.0f (the carried cup's reach): the tool at %s already "
+                     "that near", o["name"], 1000 * max(a, 0.0), 1000 * across,
+                     ", ".join("(%.3f %.3f %.3f)" % tuple(p) for p in clear_of))
+        a = max(a, 0.0)
+        o["dims"] = [float(o["dims"][0]) + 2 * a, float(o["dims"][1]) + 2 * a, float(o["dims"][2]) + up + down]
+        o["position"] = [float(o["position"][0]), float(o["position"][1]), float(o["position"][2]) + (up - down) / 2]
+    return out
+
+
+def _footprint_gap(o: dict, p: np.ndarray) -> float:
+    """How far p is outside box o's footprint (in the box's own axes, about z), 0 inside it."""
+    yaw = math.radians(float((o.get("rpy_deg") or [0.0, 0.0, 0.0])[2]))
+    d = p[:2] - np.asarray(o["position"][:2], float)
+    local = np.array([math.cos(yaw) * d[0] + math.sin(yaw) * d[1], -math.sin(yaw) * d[0] + math.cos(yaw) * d[1]])
+    return float(np.linalg.norm(np.maximum(np.abs(local) - np.asarray(o["dims"][:2], float) / 2, 0.0)))
+
+
+def _between(o: dict, p, up: float, down: float) -> bool:
+    """p within box o's height, grown up and down."""
+    z, h = float(o["position"][2]), float(o["dims"][2]) / 2
+    return z - h - down <= float(p[2]) <= z + h + up
+
+
+def _stand_boxes() -> list[dict]:
     S = D().get("stand", None) or {}
     if not bool(S.get("use", True)):
         return []
@@ -116,11 +158,12 @@ def stand_obstacles() -> list[dict]:
     return out
 
 
-def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
+def world(table: float | None, cup: Handle | None, raise_m: float, stand_grow: tuple[float, float, float] | None = None,
+          clear_of=()) -> dict:
     """The planner's world: the cup's table, its top at `table` (None: not yet seen), raised by raise_m (the site's
     table, when the cup has its own, only in our checks: raised, its near edge would reach the arm's base); the cup
     standing at its handle `cup` (None: held, or not seen); the user once their mouth is measured; the fork's stand and
-    the fork standing in it (stand_obstacles)."""
+    the fork standing in it (stand_obstacles: grown by stand_grow, clear of clear_of, for a carried cup)."""
     obs = [dict(name="pedestal", position=[0.0, 0.0, -0.05], dims=[0.14, 0.14, 0.04])]   # (the planner's own: unpadded)
     obs += _table_boxes(table, raise_m, every=False, clear_base=True)
     if cup is not None:
@@ -129,7 +172,7 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
         r, h = float(M.radius_m), float(M.height_m)
         obs.append(dict(name="cup", position=[float(v) for v in b + up * h / 2], dims=[2 * r, 2 * r, h]))
     obs += user_boxes()
-    obs += stand_obstacles()
+    obs += stand_obstacles(stand_grow, clear_of)
     for o in obs:
         o["position"], o["dims"] = [float(v) for v in o["position"]], [float(v) for v in o["dims"]]
         o["rpy_deg"] = [float(v) for v in o.get("rpy_deg", [0.0, 0.0, 0.0])]
@@ -195,9 +238,10 @@ class Mug(Held):
     """The cup in the gripper, picked up by its handle h (None: as the grasp holds an upright cup)."""
     name = "the drink"
 
-    def __init__(self, h: Handle | None, table: float | None):
+    def __init__(self, h: Handle | None, table: float | None, kin=None):
         M = D().mug
         self.table = table
+        self.h, self.kin = h, kin                                # (kin: the arm's model, for where a move starts)
         self.tip_in_tool = np.asarray(M.tip_in_tool_m, float)
         X = handle_in_tool(nominal() if h is None else h)        # tool <- handle at the grasp
         b, up = cup_axis(Handle(X[:3, 3], X[:3, :3]))            # the cup's bottom and axis, tool frame
@@ -214,7 +258,21 @@ class Mug(Held):
         return _boxes(_table_boxes(self.table, 0.0) + user_boxes() + stand_obstacles())
 
     def push_world(self, robot) -> None:
-        push(robot, world(self.table, None, self.hang_m()))
+        """The world with the fork's stand grown by the cup's reach (stand_obstacles), clear of where the tool is (the
+        move's start: kin and the robot's joints) and of where the cup stood (its handle)."""
+        clear = [] if self.h is None else [np.asarray(self.h.p, float)]
+        if self.kin is not None and hasattr(robot, "joints"):
+            clear.append(np.asarray(self.kin.fk(robot.joints())[0], float))
+        push(robot, world(self.table, None, self.hang_m(), self.reach(), clear))
+
+    def reach(self) -> tuple[float, float, float]:
+        """How far the cup (padded) reaches from the tool frame's origin, upright: (across, below, above) -- across in
+        any direction (the tool may turn about the vertical on the way), below as hang_m."""
+        up = self.tilt_axis_in_tool
+        sp = np.asarray(self._spheres, float)
+        along = sp[:, :3] @ up
+        across = np.linalg.norm(sp[:, :3] - np.outer(along, up), axis=1) + sp[:, 3]
+        return float(across.max()), self.hang_m(), float(max(0.0, (along + sp[:, 3]).max()))
 
     def exempt(self, inside) -> tuple[list[tuple[float, float, float]], tuple[str, ...]]:
         """Contact-zone exemptions for Arm.check_world: 'table' during lift/set-down, 'user' during presentation."""

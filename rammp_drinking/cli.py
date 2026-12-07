@@ -204,7 +204,7 @@ def main(argv=None) -> int:
         arm = Arm(robot, held=Gripper(camera=c in ("find-handle", "pick", "sip", "drink")))
         s = config.session()
         if s.get("holding") and not config.unmeasured():
-            arm.hold(Mug(*actions._held(s)))
+            arm.hold(Mug(*actions._held(s), kin=arm.kin))
         if c in ("gripper", "pick", "sip", "put-down", "drink"):
             grip, end = gripper(robot)
         if c == "check":
