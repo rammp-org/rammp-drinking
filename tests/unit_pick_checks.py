@@ -686,5 +686,67 @@ class PlannerBusy(unittest.TestCase):
         self.assertEqual((out["step_end"], busy[0]), ("carry", 0))
 
 
+
+
+class CarryPastTheGrownStand(unittest.TestCase):
+    """Snorlax 2026-12-07 15:34: the swing to drink_deliver refused, MotionGenStatus.IK_FAIL at the goal -- the planner
+    keeps the arm out of the fork's stand grown by the carried cup's reach, and every arm shape at drink_deliver's pose
+    put the wrist 40 mm into the grown fork column (last night's, before the growth: to drink_deliver in 2.7-3.2 s). A
+    carry the grown world refuses is planned once more with the stand as it stands."""
+
+    def setUp(self):
+        import json
+        from rammp_feeding.config import state_dir
+        self.f = state_dir() / "utensil_state.json"
+        self.f.write_text(json.dumps(dict(holding=False, stand=dict(
+            centre=[0.30, -0.45, 0.20], long_axis=[0.0, 1.0, 0.0], size_m=[0.0311, 0.0578], depth_m=0.046))))
+        from rammp_drinking.mug import stand_obstacles
+        CarryPastTheGrownStand.plain = [o for o in stand_obstacles() if o["name"] == "fork_standing"][0]["dims"][0]
+
+    def tearDown(self):
+        self.f.unlink(missing_ok=True)
+
+    @staticmethod
+    def grown(world) -> bool:
+        col = [o for o in (world.get("obstacles") or []) if o["name"].endswith("fork_standing")] \
+            if isinstance(world, dict) else []
+        return bool(col) and col[0]["dims"][0] > CarryPastTheGrownStand.plain + 0.01
+
+    def refusing_grown(self, robot):
+        own = robot.plan_pose
+
+        def plan_pose(start_deg, T, R, timeout_s, hold=1):
+            if self.grown(robot.worlds[-1]):
+                raise RuntimeError("cuRobo found no collision-free path: MotionGenStatus.IK_FAIL: no collision-free "
+                                   "joint solution AT the goal")
+            return own(start_deg, T, R, timeout_s, hold)
+        robot.plan_pose = plan_pose
+
+    def test_the_swing_to_drink_deliver_past_the_grown_stand(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.53), stop_after="carry")
+        self.assertTrue(self.grown(robot.worlds[-1]))                 # (the carry to drink_hold: the stand grown)
+        self.refusing_grown(robot)
+        n = len(robot.worlds)
+        actions.give_sip(robot, arm, None, start_at="swing", stop_after="swing")
+        T, _ = arm.tool()
+        self.assertLess(float(np.linalg.norm(T - arm.tool(captured("drink_deliver"))[0])), 0.002)
+        pushed = [w for w in robot.worlds[n:] if isinstance(w, dict)]
+        self.assertTrue(self.grown(pushed[0]))                         # tried grown first ...
+        self.assertFalse(self.grown(pushed[-1]))                       # ... then the stand as it stands
+        self.assertTrue(arm.held.grow)                                 # (grown again for the next carry)
+
+    def test_a_refusal_without_the_growth_is_still_a_refusal(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.53), stop_after="carry")
+
+        def plan_pose(start_deg, T, R, timeout_s, hold=1):
+            raise RuntimeError("cuRobo found no collision-free path: MotionGenStatus.IK_FAIL")
+        robot.plan_pose = plan_pose
+        with self.assertRaisesRegex(MoveError, "IK_FAIL"):
+            actions.give_sip(robot, arm, None, start_at="swing", stop_after="swing")
+        self.assertTrue(arm.held.grow)
+
+
 if __name__ == "__main__":
     unittest.main()

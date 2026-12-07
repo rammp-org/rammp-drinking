@@ -201,6 +201,9 @@ drinking:
                                 # planner keeps the arm, not the cup, out of its boxes -- but never over where the move
                                 # starts or where the cup stood (a way down kept), so a path it returns is one our check
                                 # of the carried cup takes (Snorlax 2026-12-07: five paths 8-74 mm into the column)
+                                # A carry the grown world refuses is planned once more with the stand not grown (our
+                                # check still on): the arm keeps out of the grown boxes too, and at 15:34 every arm
+                                # shape at drink_deliver's pose was 40 mm into the grown column (actions.carry)
   user_boxes:                   # the user in the planner's world for the swing to drink_deliver, before the sip's own
     use: true                   # look measures the mouth: rammp_feeding's user boxes round the last measured mouth
     max_age_s: 14400.0          # (last_mouth.json) at most this old; dropped as the sip ends

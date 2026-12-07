@@ -43,7 +43,7 @@ from rammp_drinking.config import D, captured, cfg, save_session, session
 from rammp_drinking.handle import Handle, find, grasp_poses
 from rammp_drinking.mug import Gripper, Mug, table_z
 from rammp_feeding import force, record
-from rammp_feeding.arm import Arm, MoveError
+from rammp_feeding.arm import Arm, MoveError, PlanError
 from rammp_feeding.geometry import axis, max_step
 
 log = logging.getLogger("rammp")
@@ -255,11 +255,34 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         step("hold", 0.8, "Holding the cup")
         if "lift" not in run:                                # (resumed at the carry: the lift's check here)
             check_held(getattr(grip, "position", None), "before the carry", s)
-        arm.travel(captured("drink_hold"), "to drink_hold", carrying=True, level=True, short_way=True)
+        carry(arm, captured("drink_hold"), "to drink_hold", short_way=True)
         s["to_hold"] = arm.last_run
         save_session(s)
         record.event("picked_up", handle=h.to_json(), table_z=tz)
     return dict(holding=bool(s.get("holding")), step_end=run[-1], cup_xyz_m=[round(float(v), 3) for v in h.p])
+
+
+def carry(arm: Arm, goal, label: str, **kw) -> list:
+    """arm.travel carrying the cup, level, in the planner's world with the fork's stand grown by the cup's reach
+    (Mug.push_world). A plan refused there is planned once more with the stand as it stands, not grown -- our own check
+    of the carried cup (Mug.boxes) still on every path -- so the growth never takes away a goal the plain world
+    reaches. The planner picks the arm's shape at a level goal's pose, and the arm (not only the cup) keeps out of the
+    grown boxes: Snorlax 2026-12-07 15:34, every arm shape at drink_deliver's pose 40 mm into the grown fork column,
+    IK_FAIL at the goal and the cup left at drink_hold."""
+    H = arm.held
+    try:
+        return arm.travel(goal, label, carrying=True, level=True, **kw)
+    except PlanError as e:
+        if not isinstance(H, Mug) or not H.grow or not bool((D().get("stand", None) or {}).get("use", True)):
+            raise
+        log.info("    %-28s planned again, the fork's stand not grown by the cup's reach (refused with it: %s)",
+                 label, e)
+        record.event("carry_ungrown", label=label, why=str(e)[:300])
+        H.grow = False
+        try:
+            return arm.travel(goal, label, carrying=True, level=True, **kw)
+        finally:
+            H.grow = True
 
 
 def back(robot, arm: Arm, way=None) -> None:
@@ -271,7 +294,7 @@ def back(robot, arm: Arm, way=None) -> None:
     if float((T0 - Te) @ axis(Re)) > float(cfg.motion.arrived_m):
         back_off(arm, Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver")
     if not arm.retrace(way, "back to drink_hold"):
-        arm.travel(captured("drink_hold"), "to drink_hold", carrying=True, level=True, short_way=True)
+        carry(arm, captured("drink_hold"), "to drink_hold", short_way=True)
 
 
 def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = None, wait_open: bool | None = None,
@@ -309,7 +332,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
         step("swing", 0.1, "Bringing the drink over")
         check_held(fingers, "before the swing to the user", s, then="stopped at drink_hold, nothing taken to the user")
         user_boxes_from_last_mouth(arm)
-        arm.travel(captured("drink_deliver"), "to drink_deliver", carrying=True, level=True, short_way=True)
+        carry(arm, captured("drink_deliver"), "to drink_deliver", short_way=True)
         way = arm.last_run
         s["to_deliver"] = way
         save_session(s)
@@ -981,7 +1004,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         if q_lift is None:
             raise MoveError("over where the cup stood is out of the arm's reach")
         if not arm.retrace(s.get("to_hold"), "over where the cup stood"):
-            arm.travel(q_lift, "over where the cup stood", carrying=True, level=True)
+            carry(arm, q_lift, "over where the cup stood")
     if "lower" in run:
         hc = corrected(h)
         if hc is not h:

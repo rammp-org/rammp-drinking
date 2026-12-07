@@ -389,6 +389,48 @@ class Cup(unittest.TestCase):
         finally:
             f.unlink(missing_ok=True)
 
+    def test_the_grown_column_takes_in_the_arm_at_drink_deliver(self):
+        """Snorlax 2026-12-07 15:34 (its record, replayed): the swing to drink_deliver's pose IK_FAIL at the goal. The
+        arm's shape that reached that pose the night before (joints [60.3, -56.5, 162.2, -89.4, 60.7, -113.1, 28.1]):
+        its wrist's spheres (cuRobo's, buffered) clear the plain stand but sit inside the fork column grown by the cup's
+        reach, as the planner pads it (0.02) -- the arm, not only the cup, kept out of a grown box (actions.carry)."""
+        import json
+        from planner_world import from_file, rotation
+        from rammp_feeding import config as feeding_config
+        from rammp_feeding.config import state_dir
+        from rammp_feeding.geometry import sphere_box_clearance
+        f = state_dir() / "utensil_state.json"
+        snorlax = {"drinking.mug.radius_m": 0.0445, "drinking.mug.height_m": 0.226,
+                   "drinking.mug.handle_centre_above_bottom_m": 0.15, "drinking.mug.handle_to_axis_m": [0.0, -0.0853, 0.0],
+                   "drinking.stand.fork_above_rim_m": 0.2, "drinking.stand.fork_radius_m": 0.012,
+                   "drinking.stand.padding_m": 0.0}
+        old = {k: cfg.get(k, None) for k in snorlax}
+        h = Handle(np.array([0.5077, 0.4648, 0.2657]), np.array([[0.0, 0.024499, -0.9997], [0.0, 0.9997, 0.024499],
+                                                                 [1.0, 0.0, 0.0]]))
+        hold = np.array([0.18, 0.35, 0.65])                               # (drink_hold's tool on Snorlax)
+        wrist = np.array([[0.283, 0.2452, 0.6222, 0.065], [0.3553, 0.22, 0.659, 0.065],       # spherical_wrist_1
+                          [0.3732, 0.2137, 0.6679, 0.06], [0.3131, 0.1536, 0.6679, 0.06],     # spherical_wrist_2
+                          [0.2666, 0.1069, 0.6677, 0.05], [0.2948, 0.0716, 0.6677, 0.041]])   # bracelet
+
+        def clearance(w):
+            boxes = {k: v for k, v in from_file(w).items() if k.startswith("fork")}
+            c = np.array([v[1][:3] for v in boxes.values()])
+            r = np.array([rotation(v[1]) for v in boxes.values()])
+            half = np.array([np.asarray(v[0]) / 2 + 0.02 for v in boxes.values()])
+            return float(sphere_box_clearance(wrist[None, :, :3], wrist[:, 3], c, r, half).min())
+        try:
+            for k, v in snorlax.items():
+                feeding_config._set(cfg, k, v)
+            f.write_text(json.dumps(dict(holding=False, stand=dict(
+                centre=[0.572, 0.150, 0.2908], long_axis=[0.00064, 1.0, 0.0], size_m=[0.0311, 0.0578], depth_m=0.046))))
+            m = Mug(h, 0.168)
+            self.assertGreater(clearance(world(0.168, None, m.hang_m())), 0.1)                     # plain: far off
+            self.assertLess(clearance(world(0.168, None, m.hang_m(), m.reach(), [h.p, hold])), -0.03)   # grown: in
+        finally:
+            for k, v in old.items():
+                feeding_config._set(cfg, k, v)
+            f.unlink(missing_ok=True)
+
     def test_the_pushed_world_lists_the_planner_layers_it_names(self):
         h = Handle(np.array([0.4, 0.0, 0.06]), nominal().R)
         old = cfg.get("planner.base_layers", None)
