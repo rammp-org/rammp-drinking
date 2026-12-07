@@ -109,8 +109,16 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
 
 
 def push(robot, w: dict) -> None:
-    """Our world into the shared planner: a YAML file both containers see, then set_world (the planner's own back when
-    the command ends: rammp_feeding.scene.restore_world)."""
+    """Our world into the shared planner (rammp_feeding's planner.world_via; the planner's own back when the command
+    ends: rammp_feeding.scene.restore_world). file: a YAML file both containers see, then set_world. update_scene: its
+    boxes over the planner's UpdateScene (rammp_feeding.scene.planner_boxes, named planner.update_scene.prefix,
+    drinking_, but the pedestal), the whole pool each push, beside the planner's boot world (its floor: what
+    base_layers lists again in the file); world_pushed set before the call, so a refused one is still reset."""
+    from rammp_feeding.scene import planner_boxes, world_via
+    if world_via() == "update_scene":
+        robot.world_pushed = True
+        robot.set_obstacles(planner_boxes(w["obstacles"]))
+        return
     p = Path(str(cfg.planner.world_file)).expanduser()
     text = yaml.safe_dump(w)
     if not p.exists() or p.read_text() != text:                # (written only when it changes)

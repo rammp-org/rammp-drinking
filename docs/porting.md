@@ -41,7 +41,10 @@ docker pull ghcr.io/rammp-org/rammp-drinking:latest
   floor. Our world lists it again from `planner.base_layers` (rammp-feeding's setting, shared through `local.yaml`; from
   rammp-feeding #33 on, its default is `[/config/robot/curobo/layer_mebot_floor.yaml]`, the path as the planner's
   container sees it). On a robot whose planner has no such file, set it to `[]`: a layer the planner cannot find fails
-  every planned move.
+  every planned move. With `planner.world_via=update_scene` (from 0.2.7; a planner at RAMMP-CuRobo 2.1.0 or later)
+  the same boxes go over `/rammp_curobo/update_scene` instead: no `task_worlds` mount, no world paths in `RAMMP_SET`,
+  no `base_layers` (the planner's boot world and its floor stay beside our boxes). The default stays `file` until a
+  robot run has compared both (rammp-deployments #271).
 
 ## 2. The site file
 Add to `/srv/rammp_feeding/config/local.yaml` (from [`config/machines/template.yaml`](../config/machines/template.yaml)):

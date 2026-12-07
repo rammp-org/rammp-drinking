@@ -66,6 +66,9 @@ def main() -> int:
     actions.put_down(robot, arm, grip)
     assert grips == [1.0, 0.0, 1.0], grips                 # closed: it let go
     assert config.session() == {}
+    pushed = [w for w in robot.worlds if w != "reset"]
+    from rammp_feeding.scene import world_via
+    assert pushed and all(w.get("via", "file") == world_via() for w in pushed), "not pushed by planner.world_via"
     tail = robot.tool_path[n:]
     assert min(np.linalg.norm(np.asarray(p) - P["inside_top"][0]) for p in tail) < 0.006, "not set down where it stood"
     assert max_step(arm.q(), captured("home")) < 1.0

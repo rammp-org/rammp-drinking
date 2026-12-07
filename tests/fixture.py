@@ -42,4 +42,6 @@ os.environ.update(RAMMP_NO_LOCAL="1", RAMMP_STATE_DIR=str(STATE),
                   RAMMP_SET=SITE_SET + ",".join("drinking.mug.%s=%s" % kv for kv in MUG.items()) + ","
                             "drinking.sip_s=0.5,drinking.delivery.pre_approach_wait_s=0.05,"
                             "deployment.runs_dir=%s,record.enabled=true,"
-                            "planner.world_file=%s,planner.world_file_in_planner=" % (WORK / "runs", STATE / "drink_world.yaml"))
+                            "planner.world_file=%s,planner.world_file_in_planner=" % (WORK / "runs", STATE / "drink_world.yaml")
+                            + ("," + os.environ["RAMMP_TEST_SET"] if os.environ.get("RAMMP_TEST_SET") else ""))
+# (RAMMP_TEST_SET: keys for one run on top of the site's, e.g. planner.world_via=update_scene)

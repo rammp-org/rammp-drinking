@@ -269,6 +269,86 @@ class Cup(unittest.TestCase):
             config.feeding_config._set(cfg, "planner.base_layers", old)
 
 
+class WorldVia(unittest.TestCase):
+    """rammp_feeding's planner.world_via for drinking's worlds (rammp-deployments #271): the default writes the file as
+    before; by update_scene the reach's world (the table, the cup, the user) and the sip's carry (the table raised by
+    the cup's hang, the user) reach the planner as the same boxes, names drinking_ but the pedestal (RAMMP-CuRobo
+    2.1's conversions and padding: rammp_feeding's tests/planner_world.py); the user's boxes go with the next push once
+    the mouth is dropped; a refused push is still reset."""
+
+    def setUp(self):
+        from rammp_feeding.scene import measured_mouth
+        self.h = Handle(np.array([0.4, 0.0, 0.06]), nominal().R)
+        measured_mouth(np.array([-0.3, 0.3, 0.45]), np.array([0.3, -1.0, 0.0]))
+        self.old = cfg.get("planner.world_via", "file")
+
+    def tearDown(self):
+        from rammp_feeding.scene import measured_mouth
+        measured_mouth(None)
+        config.feeding_config._set(cfg, "planner.world_via", self.old)
+
+    def pushed(self, w, via):
+        """What the planner was given for w: (the file as written, or the boxes sent), and world_pushed."""
+        from rammp_drinking.mug import push
+        config.feeding_config._set(cfg, "planner.world_via", via)
+        got = []
+        robot = types.SimpleNamespace(world_pushed=False, set_world=lambda path: got.append(
+            Path(str(cfg.planner.world_file)).read_text()), set_obstacles=lambda boxes: got.append([dict(b) for b in boxes]))
+        push(robot, w)
+        return got[0], robot.world_pushed
+
+    def test_the_default_writes_the_file_as_before(self):
+        import yaml
+        self.assertEqual(cfg.planner.world_via, "file")
+        w = world(0.01, self.h, 0.03)
+        text, pushed = self.pushed(w, "file")
+        self.assertEqual((text, pushed), (yaml.safe_dump(w), True))
+
+    def test_the_reach_and_the_sip_reach_the_planner_the_same_either_way(self):
+        import yaml
+        from planner_world import from_file, from_update_scene, rotation
+        sip = Mug(self.h, 0.01)
+        for w in (world(0.01, self.h, float(cfg.drinking.min_tcp_above_table_m)),   # Gripper.push_world: the reach
+                  world(0.01, None, sip.hang_m())):                                  # Mug.push_world: the carry, the sip
+            names = [o["name"] for o in w["obstacles"]]
+            self.assertIn("user_head", names)
+            f = from_file(yaml.safe_load(self.pushed(w, "file")[0]))
+            boxes, pushed = self.pushed(w, "update_scene")
+            self.assertTrue(pushed)
+            u = from_update_scene(boxes)
+            self.assertEqual(sorted(u), sorted(n if n == "pedestal" else "drinking_" + n for n in f))
+            for n, (dims, pose) in f.items():
+                d2, p2 = u[n if n == "pedestal" else "drinking_" + n]
+                self.assertEqual(dims, d2, n)
+                self.assertEqual(pose[:3], p2[:3], n)
+                np.testing.assert_allclose(rotation(pose), rotation(p2), atol=1e-12, err_msg=n)
+        self.assertIn("drinking_cup", from_update_scene(self.pushed(world(0.01, self.h, 0.0), "update_scene")[0]))
+
+    def test_the_users_boxes_go_with_the_next_push(self):
+        from rammp_feeding.scene import measured_mouth
+        first = [b["name"] for b in self.pushed(world(0.01, None, 0.0), "update_scene")[0]]
+        measured_mouth(None)
+        after = [b["name"] for b in self.pushed(world(0.01, None, 0.0), "update_scene")[0]]
+        self.assertEqual((first, after), (["pedestal", "drinking_table", "drinking_user_head", "drinking_user_torso"],
+                                          ["pedestal", "drinking_table"]))
+
+    def test_a_refused_push_is_still_reset(self):
+        from rammp_drinking.mug import push
+        from rammp_feeding import scene
+        from rammp_feeding.ros import RobotError
+        config.feeding_config._set(cfg, "planner.world_via", "update_scene")
+        resets = []
+
+        def refuse(boxes):
+            raise RobotError("the planner refused the obstacles: stub")
+        robot = types.SimpleNamespace(world_pushed=False, set_obstacles=refuse, reset_world=lambda: resets.append(1))
+        with self.assertRaises(RobotError):
+            push(robot, world(0.01, self.h, 0.0))
+        self.assertTrue(robot.world_pushed)
+        scene.restore_world(robot)                      # (the engine's and the CLI's finally)
+        self.assertEqual((resets, robot.world_pushed), ([1], False))
+
+
 class Session(unittest.TestCase):
     def test_saved_and_cleared(self):
         config.save_session(dict(holding=True))
