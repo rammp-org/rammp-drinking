@@ -89,6 +89,31 @@ def out_of_handle(arm: Arm, h: Handle, down: bool = True, at_pre: Callable[[], N
                  inside=("cup",))
 
 
+def _to_gaze(robot, arm: Arm) -> dict:
+    """The arm to the look at the cup: computed from the tapped cup where drinking.gaze_from_selection is on and it can
+    be (gaze.plan), else -- and where the planner refuses the computed one -- the captured drink_gaze. -> the session's
+    record of which (source, and the tapped cup's instance and x/y when computed)."""
+    from rammp_drinking import gaze
+    from rammp_feeding.arm import PlanError
+    if gaze.on():
+        g = gaze.plan(robot, arm)
+        if "q" in g:
+            try:
+                arm.travel(g["q"], "to look at the tapped cup", pose=True)
+                return dict(source="selection", instance_id=g["cup"]["instance_id"], cup_xy=g["cup"]["xy"],
+                            aim=g["aim"])
+            except PlanError as e:                       # (refused before anything moved; a stop mid-way is raised)
+                log.info("  the look at the tapped cup refused (%s): the captured drink_gaze instead", e)
+                record.event("gaze_source", source="captured", why="the planner: %s" % e)
+                why = "the planner: %s" % e
+        else:
+            why = g["none"]
+    else:
+        why = "drinking.gaze_from_selection.use false"
+    arm.travel(captured("drink_gaze"), "to drink_gaze", pose=True)   # (its pose: the planner picks the arm's shape)
+    return dict(source="captured", why=why)
+
+
 def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step, out: Path | None = None,
             start_at: str = "", stop_after: str = "") -> dict:
     G = D().grasp
@@ -101,12 +126,25 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
     if "gaze" in run:
         step("gaze", 0.05, "Looking for the cup")
         grip(float(G.gripper_closed))
-        arm.travel(captured("drink_gaze"), "to drink_gaze", pose=True)   # (its pose: the planner picks the arm's shape)
+        s["gaze"] = _to_gaze(robot, arm)
         s["to_gaze"] = arm.last_run
         save_session(s)
     if "find" in run:
         step("find", 0.2, "Finding the cup's handle")
-        h = find(robot, arm, out)
+        try:
+            h = find(robot, arm, out)
+        except Exception as e:  # noqa: BLE001
+            if (s.get("gaze") or {}).get("source") != "selection":
+                raise
+            log.info("  no handle from the look at the tapped cup (%s): the captured drink_gaze instead", e)
+            record.event("gaze_source", source="captured", why="the handle finder from the computed look: %s" % e)
+            arm.travel(captured("drink_gaze"), "to drink_gaze", pose=True)
+            s["gaze"] = dict(s["gaze"], source="captured", fell_back="no handle from the computed look: %s" % e)
+            s["to_gaze"] = arm.last_run
+            save_session(s)
+            h = find(robot, arm, out)
+        from rammp_drinking import gaze
+        gaze.found(h, s.get("gaze") or {})
         tz = table_z(h)
         s.update(holding=False, handle=h.to_json(), table_z=tz)
         save_session(s)   # (recover: out of this handle after a stop; also enables step-by-step resume)

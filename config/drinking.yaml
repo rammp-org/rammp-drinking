@@ -24,6 +24,25 @@ drinking:
                                 # thresholds as fractions of it (weight_fraction) instead of their fixed newtons
     max_tilt_deg: 15.0          # the cup's axis at most this far off vertical on any move that holds it
     padding_m: 0.01             # the cup grown this much for our check of each planned path
+  gaze_from_selection:          # the look at the cup computed from the cup the user tapped (rammp_drinking/gaze.py): the
+                                # orchestrator's world state at the activate before the goal (the stack's tracker,
+                                # rammp-perception odom3d; rammp_feeding.selection), the tool at the cup's x/y (at the
+                                # handle's height over the table) + offset_m in the captured drink_gaze's orientation.
+                                # The handle finder stays the measurement. Every doubt -- no fresh tapped cup, too far
+                                # from where drink_gaze looks, no IK, the planner's refusal, no handle found from there --
+                                # is the captured drink_gaze, in the same action, said in the log
+    use: false                  # OFF until the tracker holds the real cup (2026-12-07: seven "drink cup" tracks, none on
+                                # it, ids re-born within two minutes)
+    classes: [drink cup, cup, mug]   # the tracker's perception_class(es) for the cup
+    max_age_s: 3.0              # the tapped track last seen (VISIBLE) within this of the activate, else ...
+    nearest_m: 0.10             # ... the nearest fresh cup track within this of where it was (ids re-born)
+    max_kept_s: 20.0            # the activate's snapshot itself no older than this at the gaze (a goal with no activate)
+    front_bias_frac: 0.5        # the tracker's box is fitted to the cup's front: its centre moved this x the radius away
+                                # from the scene camera, level
+    offset_m: [-0.24, -0.015, 0.24]   # the tool from the aim point (Snorlax 2026-12-07: from the handle, the handle found
+                                # at SAM3 0.89): about 0.27 m back toward the arm, 0.32 m above, looking down 45 deg
+    max_from_captured_m: 0.30   # the aim at most this far (level) from where the captured drink_gaze looks (its tool -
+                                # offset_m): a track farther off is not this site's cup
   handle:                       # finding the cup's handle: the wrist camera from drink_gaze, SAM3's mask, the depth under it
     prompts: [blue handle, blue cup handle, blue mug handle, cup handle, mug handle]   # SAM3's words for it (the demo
                                 # cup: a white tumbler with black straps and a blue handle -- the colour first): the

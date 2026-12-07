@@ -78,7 +78,10 @@ class Drinking(CapabilityEngine):
         put_down_drink only while the gripper holds a drink (`gripper.holding`'s object looked up for its
         `perception_class`, among this engine's own `perception_classes` -- not some other object).
         `world_state_checking_bypass` (rammp-orchestrator#15), true by default, skips this gating and
-        reports every action available unconditionally."""
+        reports every action available unconditionally. The tapped instance and the world state are kept for the goal
+        that follows (rammp_feeding.selection: drinking.gaze_from_selection's look at the tapped cup)."""
+        from rammp_feeding import selection
+        selection.keep(instance_id, world_state)
         if world_state.get("world_state_checking_bypass", True):
             return [ActionAvailability(action_id=a.action_id, available=True, reason="") for a in self.actions]
         holding = (world_state.get("gripper") or {}).get("holding")
