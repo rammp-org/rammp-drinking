@@ -88,9 +88,10 @@ class Defaults(unittest.TestCase):
         self.assertEqual((cfg.drinking.set_down.yaw_back_deg, list(cfg.drinking.set_down.offset_m)), (0.0, [0.0, 0.0]))
         for k in ("mug.weight_n", "grasp.release_position", "grasp.release_speed"):
             self.assertIsNone(cfg.get("drinking." + k), k)
-        sc, robot, arm, truth = picked()
-        self.assertEqual(actions.give_sip(robot, arm, FakeFace(robot)), 0)
-        actions.put_down(robot, arm, grip)
+        with setting({"drinking.grasp.insert_guard_n": None, "drinking.grasp.seat.use": False}):   # (the pick's own
+            sc, robot, arm, truth = picked()                 # force checks, on by default: tests/unit_pick_checks.py)
+            self.assertEqual(actions.give_sip(robot, arm, FakeFace(robot)), 0)
+            actions.put_down(robot, arm, grip)
         self.assertEqual((robot.ee_reads, robot.contact_profiles), (0, []))
         self.assertNotIn("impedance", robot.moves)
 
@@ -158,11 +159,11 @@ class LiftCheck(unittest.TestCase):
         self.assertGreater(robot.ee_reads, 10)
 
     def test_no_weight_stops_at_the_lift_still_held_and_put_down_recovers(self):
-        with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: its weight \\(1.5 N\\) not felt "
-                                               "in 40 mm up .* put-down"):
+        with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: -?0.\\d N more down on them 15 mm "
+                                               "up than closed before the hold, at least 1.5 .* put-down"):
             self._pick(False)
         self.assertTrue(config.session()["holding"])
-        self.assertNotIn("lifted_joints", config.session())             # (stopped 40 mm up, not lifted)
+        self.assertNotIn("lifted_joints", config.session())             # (stopped 15 mm up, not lifted)
         self.robot.wrench_fn = None
         self.assertTrue(actions.put_down(self.robot, self.arm, grip)["put_down"])
         self.assertEqual(config.session(), {})
@@ -400,7 +401,7 @@ class LiftWeight(unittest.TestCase):
 
     def test_the_threshold_from_the_cups_weight(self):
         heavy = lambda r, stood: noise() + (CUP_N if tool_z(r) > stood + 0.01 else 0)    # 7 N
-        with self.assertRaisesRegex(MoveError, "did not rise with the fingers: its weight \\(10.0 N\\)"):
+        with self.assertRaisesRegex(MoveError, "did not rise with the fingers: 7.\\d N more down .* at least 10.0"):
             self._lift(heavy, {"drinking.mug.weight_n": 20.0})
         self.assertTrue(self._lift(heavy, {"drinking.mug.weight_n": 8.0})["holding"])    # (4 N of 7)
 
@@ -423,8 +424,8 @@ class LiftWeight(unittest.TestCase):
             z[0] = z[0] or tool_z(r)
             return noise() + np.r_[0, 0, 1.8 if tool_z(r) < z[0] + 0.003 else 0.0, 0, 0, 0]
         robot.wrench_fn = felt
-        with setting({"drinking.lift_check.use": True}):
-            with self.assertLogs("rammp", "INFO") as logs:
+        with setting({"drinking.lift_check.use": True, "drinking.lift_check.still": False}):   # (the touch's way: the
+            with self.assertLogs("rammp", "INFO") as logs:                                    # still way, LiftStill)
                 with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: its weight \\(2.\\d N\\)"):
                     actions.pick_up(robot, arm, opening)
         self.assertAlmostEqual(config.session()["push_n"], 1.8, delta=0.2)
@@ -439,7 +440,7 @@ class LiftWeight(unittest.TestCase):
         z0 = tool_z(robot)
         robot.effort_fn = lambda t: np.zeros(7)
         robot.wrench_fn = lambda r: noise() + np.r_[0, 0, -100.0 * (tool_z(r) - z0), 0, 0, 0]
-        with setting({"drinking.lift_check.use": True}):
+        with setting({"drinking.lift_check.use": True, "drinking.lift_check.still": False}):   # (the touch's way)
             with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers"):
                 actions.pick_up(robot, arm, grip, start_at="lift")
 
@@ -509,7 +510,8 @@ class HeldCheck(unittest.TestCase):
     def _picked(self, reading):
         sc, robot, arm = fresh()
         g = self._grip(reading)
-        actions.pick_up(robot, arm, g, stop_after="hold")
+        with setting({"drinking.grasp.seat.use": False}):     # (the twin's 0.74 hold: not the demo cup's seat band)
+            actions.pick_up(robot, arm, g, stop_after="hold")
         self.assertAlmostEqual(config.session()["held_at"], 0.74)
         return robot, arm, g
 

@@ -56,6 +56,8 @@ Add to `/srv/rammp_feeding/config/local.yaml` (from [`config/machines/template.y
 | `drinking.mug.handle_to_axis_m` | Ruler: the handle's centre to the cup's axis behind its face; for a handle beside the cup (its opening toward the camera), `[x, y, z]` in the handle's frame (x up, y right to left, z out of its face) |
 | `drinking.grasp.inside_bottom_m`, `inside_top_m`, `lifted_m` | The fingers' depth in the handle (z: 0.008 puts their tips about 4 cm past its face) and how far up under its top bar they open (x) |
 | `drinking.handle.window_m` | Ruler: the window inside the handle, `[height, width]` (the demo cup: `[0.107, 0.064]`). Set, the handle's plane is fitted through its front face only and the window placed from its top edge and nearer side (from above, the sill's top face hides its bottom: unset, the aim sits 6-13 mm high on the demo cup), and a mask with no such window is refused. Then z is from the front face: z = (closed fingertips past the tool frame) - (how far past the face they should go) |
+| `drinking.grasp.seat.stop_min`, `stop_max` | Where the fingers stop when they open seated in this cup's handle (0.49-0.545 on Snorlax's blue-handled cup, `gripper_closed` 0.9): run `pick --stop-after hold` with the seat check off (`grasp.seat.use=false`), read "the fingers stopped at", and set the band round the seated readings. Another cup or gripper needs its own band |
+| `drinking.grasp.centre_check.camera_offset_m` | The wrist camera's projection error across the handle at pre: at pre with the fingers visibly centred, the logged "measured" across error (Snorlax: 6 mm). `centre_check.use=false` on a handle with no coloured posts |
 | `drinking.lift_check.use` | After the lift, the cup's weight on the arm's force estimate (/ee_state), else the pick stops there (fingers stopped by something other than the handle); `rammp-drink put-down` then sets it back |
 | `drinking.mug.weight_n` | Optional: the cup as it will be carried on a kitchen scale, x 9.81 (N). The lift's check, the bar's touch and the set-down's landing then take half of it as their threshold |
 | `drinking.touch_bar.use`, `set_down.touch` | Contact as the datum (docs/interface.md, "Force switches"): one at a time with rammp-feeding's kit presets `drink-touch-bar`, `drink-set-down-touch` |
@@ -73,7 +75,9 @@ Near the user (rammp-feeding's force switches, through the shared files): the ap
 along the straw (the tool's z) over `delivery.approach_along_n` or across it over `approach_across_n` (rammp-feeding
 0.8.10). `drinking.sip_guard` keeps that guard on for the 5 s at the mouth, against its zero there. The swing to
 `drink_deliver` plans with the user's boxes round the last measured mouth (`drinking.user_boxes`), dropped as the
-sip ends.
+sip ends. The fork's stand, and the fork standing in it, are in the planner's world and in the carried
+cup's checks wherever feeding's `utensil_state.json` places the stand (`drinking.stand`: `fork_above_rim_m` is how far
+the standing fork reaches over its rim).
 
 ## 3. Capture
 `sheppy up <robot>`, without `drinking`; the gripper empty.

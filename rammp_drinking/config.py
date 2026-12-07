@@ -110,3 +110,11 @@ def state_report() -> list[tuple[int, str]]:
         line += "; not yet captured (rammp-drink capture): " + ", ".join(uncaptured())
     return [(logging.INFO, line)] + [(logging.WARNING, "ignored, as if missing: %s; the actions answer not_set_up until "
                                       "it is fixed" % u) for u in feeding_config.UNREADABLE]
+
+
+def grip_args(speed: float | None, force: float | None) -> tuple[float, float]:
+    """A gripper command's speed and force: the caller's, else drinking.grasp.gripper_speed / gripper_force (0.2 each:
+    the lowest that does the job, not the library's 0.5 -- closing the fingers, letting go, `rammp-drink gripper`)."""
+    G = D().grasp
+    return (float(G.get("gripper_speed", 0.2) if speed is None else speed),
+            float(G.get("gripper_force", 0.2) if force is None else force))
