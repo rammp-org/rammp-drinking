@@ -29,7 +29,21 @@ log = logging.getLogger("rammp")
 UI_UPDATE_RETRY_S = (0.1, 0.2, 0.4, 0.8)
 
 
+def ui_rejected(ctx) -> int:
+    """How many of this run's panel goals the UI bridge has rejected (UiGoalRetry._ui_on_goal_response); 0 unknown."""
+    return int(getattr(getattr(ctx, "_run", None), "drinking_ui_rejected", 0) or 0)
+
+
 class UiGoalRetry:
+    def _ui_on_goal_response(self, run, token, future) -> None:
+        try:
+            handle = future.result()
+        except Exception:  # noqa: BLE001
+            handle = None
+        if handle is not None and not getattr(handle, "accepted", True):
+            run.drinking_ui_rejected = int(getattr(run, "drinking_ui_rejected", 0)) + 1
+        super()._ui_on_goal_response(run, token, future)
+
     def _ui_on_update_response(self, run, token, goal_handle, future) -> None:
         try:
             response = future.result()

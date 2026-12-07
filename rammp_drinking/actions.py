@@ -122,7 +122,7 @@ def _to_gaze(robot, arm: Arm) -> dict:
 
 
 def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step, out: Path | None = None,
-            start_at: str = "", stop_after: str = "") -> dict:
+            start_at: str = "", stop_after: str = "", on_handle: Callable | None = None) -> dict:
     G = D().grasp
     run = _slice(PICK_STEPS, start_at, stop_after)
     s = dict(session())
@@ -152,6 +152,8 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             h = find(robot, arm, out)
         from rammp_drinking import gaze
         gaze.found(h, s.get("gaze") or {})
+        if on_handle is not None:
+            on_handle(h)
         tz = table_z(h)
         s.update(holding=False, handle=h.to_json(), table_z=tz)
         save_session(s)   # (recover: out of this handle after a stop; also enables step-by-step resume)
@@ -159,13 +161,15 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         h, tz = _held(s)
         if h is None:
             raise MoveError("no found handle in session -- run `rammp-drink pick --stop-after find` first")
+        if on_handle is not None:
+            on_handle(h)
     P = grasp_poses(h)
     if "lift" in run and not s.get("holding") and ("in" in run or "find" in run):
         lift_clear(arm, h, tz)                               # (the lift checked here, before the fingers go in)
     if not s.get("holding"):
         arm.hold(Gripper(tz, h))
     if "above" in run:
-        step("grasp", 0.35, "Moving above handle pre-grasp")
+        step("grasp", 0.30, "Moving in front of the handle")
         if _grasp_on("arm_shape"):
             q_pre = _arm_shape(arm, P, h)
         else:
@@ -187,17 +191,21 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         s["to_pre"] = arm.last_run
         save_session(s)
     if "pre" in run:
+        step("grasp", 0.42, "Lining up with the handle")
         arm.straight(*P["pre"], float(G.lift_mps), "down in front of the handle", inside=("cup",))
         if _grasp_on("centre_check"):
             h2 = _centre(robot, arm, h, s, out)
             if h2 is not h:
                 h, P = h2, grasp_poses(h2)
+                if on_handle is not None:
+                    on_handle(h)
                 s.update(handle=h.to_json())
                 save_session(s)
         if _on("release_check"):                             # the empty fingers' force here: the put-down's reference
             s["empty_pre_f"] = [float(v) for v in force.zero(robot, "the empty fingers in front of the handle")[:3]]
             save_session(s)
     if "in" in run:
+        step("grasp", 0.52, "Reaching into the handle")
         _insert(robot, arm, h, P)
     if "top" in run:
         if _on("touch_bar"):
@@ -210,6 +218,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             arm.straight(*P["inside_top"], float(G.approach_mps), "up against the handle", inside=("cup",),
                          torque_stop=False)
     if "hold" in run:
+        step("grasp", 0.62, "Gripping the handle")
         felt = _on("touch_bar") or _on("lift_check") or _grasp_on("seat")
         h0, tries, depths, jiggles, last, shift = h, 0, 1, 0, None, 0.0
         RT = None
@@ -225,17 +234,21 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             RT = pick_checks.setting(G, "seat")["retry"]
             if RT["use"] and kind in pick_checks.DEPTH_KINDS and jiggles < int(RT["jiggle_tries"]):
                 jiggles += 1                                 # (on the frame: closed and opened again in place -- the
+                step("grasp", 0.66, "Adjusting grip on the handle")
                 log.info("    closed and opened again in place (%d of %d)", jiggles, int(RT["jiggle_tries"]))
                 grip(float(G.gripper_closed))                # flanks draw the cup onto the fingers)
                 continue
             d = _reseat_step(kind, last, depths, shift)
             if d is None:
                 _seat_fail(arm, h, grip, kind, at, push, tries)
+            step("grasp", 0.66, "Adjusting grip on the handle")
             grip(float(G.gripper_closed))
             h = _reseat(robot, arm, h, d)
             shift, last, depths, jiggles = shift + d, kind, depths + 1, 0
             tz = table_z(h)
             P = grasp_poses(h)
+            if on_handle is not None:
+                on_handle(h)
         if h is not h0:
             s["found_handle"] = s.get("found_handle") or h0.to_json()
             s["seat_shift_m"] = shift
@@ -249,6 +262,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             s["closed_f"] = [float(v) for v in before[:3]]   # lift_check's reference)
         save_session(s)                                      # (held from here: a later stop puts it down from here on)
     if "lift" in run:
+        step("grasp", 0.74, "Lifting the cup")
         arm.hold(Mug(h, tz, kin=arm.kin))
         if _on("lift_check") and not _on("touch_bar") and bool(D().lift_check.get("still", True)):
             _lift_still(robot, arm, P["lifted"][0] - arm.tool()[0], s)
@@ -267,7 +281,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         check_held(getattr(grip, "position", None), "at the end of the lift", s)
     if "carry" in run:
         arm.hold(Mug(h, tz, kin=arm.kin))
-        step("hold", 0.8, "Holding the cup")
+        step("hold", 0.85, "Bringing the cup to ready position")
         if "lift" not in run:                                # (resumed at the carry: the lift's check here)
             check_held(getattr(grip, "position", None), "before the carry", s)
         carry(arm, captured("drink_hold"), "to drink_hold", short_way=True)
@@ -368,36 +382,48 @@ def carry(arm: Arm, goal, label: str, **kw) -> list:
             H.grow = True
 
 
-def back(robot, arm: Arm, way=None) -> None:
+def at_user(arm: Arm) -> bool:
+    """Whether the tool sits near or in front of drink_deliver (on the user's side of a sip delivery)."""
+    try:
+        Te, Re = arm.tool(captured("drink_deliver"))
+    except FileNotFoundError:
+        return False
+    T0, _ = arm.tool()
+    return float(np.linalg.norm(T0 - Te)) < 0.50 and float((T0 - Te) @ axis(Re)) > -0.10
+
+
+def back(robot, arm: Arm, way=None, say: Callable[[str], None] | None = None) -> None:
     """From in front of drink_deliver (at the user) straight back to it, then to drink_hold: back along the way it came
     (way: the swing's timed path), else a planned path."""
     from rammp_feeding.deliver import back_off
     T0, _ = arm.tool()
     Te, Re = arm.tool(captured("drink_deliver"))
     if float((T0 - Te) @ axis(Re)) > float(cfg.motion.arrived_m):
-        back_off(arm, Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver")
+        back_off(arm, Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver", say=say)
     if not arm.retrace(way, "back to drink_hold"):
         carry(arm, captured("drink_hold"), "to drink_hold", short_way=True)
 
 
 def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = None, wait_open: bool | None = None,
              open_timeout_s: float | None = None, pre_approach_wait_s: float | None = None,
-             start_at: str = "", stop_after: str = "", fingers: Callable[[], float | None] | None = None) -> int:
-    """0: the sip given; 7: the user did not open their mouth (the cup taken back).
+             start_at: str = "", stop_after: str = "", fingers: Callable[[], float | None] | None = None,
+             pressed: Callable[[], str | None] | None = None) -> int:
+    """0: the sip given; 7: the user did not open their mouth; 8: user tapped Not now at mouth (the cup taken back).
     Steps (SIP_STEPS): swing -> look -> wait -> approach -> sip -> back.
     Drinking defaults to wait_open=True, pre_approach_wait_s=0.0, stop_m=0.10, sip_s=5.0.
     fingers: the gripper's position reader, for drinking.grasp.held_check before the swing and before the approach
-    (None: not checked, logged)."""
+    (None: not checked, logged).
+    pressed: polled during the sip hold at the mouth -> "done" / "not_now" / None."""
     from rammp_feeding import scene
     try:
         return _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approach_wait_s, start_at,
-                         stop_after, fingers)
+                         stop_after, fingers, pressed)
     finally:
         scene.measured_mouth(None)                           # (the user's boxes: for this trip to and from the user only)
 
 
 def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approach_wait_s, start_at, stop_after,
-              fingers) -> int:
+              fingers, pressed=None) -> int:
     from rammp_drinking import mouth_check
     from rammp_feeding.deliver import _load_mouth, approach, wait_before_approach
     run = _slice(SIP_STEPS, start_at, stop_after)
@@ -410,6 +436,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     wait_s = float(dl.get("pre_approach_wait_s", 0.0)) if pre_approach_wait_s is None else float(pre_approach_wait_s)
     way = s.get("to_deliver")
     mouth = None
+    say_back = lambda text: step("back", 0.85, text)
 
     if "swing" in run:
         step("swing", 0.1, "Bringing the drink over")
@@ -427,7 +454,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             if "back" in run:
                 step("back", 0.85, "Taking the drink back")
                 try:
-                    back(robot, arm, way)
+                    back(robot, arm, way, say=say_back)
                 except MoveError as e2:
                     raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
             raise
@@ -435,7 +462,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             log.info("    no open mouth -- not approaching; taking the drink back")
             if "back" in run:
                 step("back", 0.85, "Taking the drink back")
-                back(robot, arm, way)
+                back(robot, arm, way, say=say_back)
             return 7
     if "wait" in run:
         step("wait", 0.4, "Waiting %.1f s before moving near mouth" % wait_s)
@@ -453,27 +480,28 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             if "back" in run:
                 step("back", 0.85, "Taking the drink back")
                 try:
-                    back(robot, arm, way)
+                    back(robot, arm, way, say=say_back)
                 except MoveError as e2:
                     raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
             raise
+    sip_end = "timeout"
     if "sip" in run:
         step("sip", 0.6, "Holding the drink for a sip")
         try:
-            _sip(robot, arm)
+            sip_end = _sip(robot, arm, pressed=pressed)
         except MoveError as e:
             if "back" in run:
                 step("back", 0.85, "Taking the drink back")
                 try:
-                    back(robot, arm, way)
+                    back(robot, arm, way, say=say_back)
                 except MoveError as e2:
                     raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
             raise
     if "back" in run:
         step("back", 0.85, "Taking the drink back")
-        back(robot, arm, way)
-        record.event("sip", seconds=float(D().sip_s), wait_s=wait_s)
-    return 0
+        back(robot, arm, way, say=say_back)
+        record.event("sip", seconds=float(D().sip_s), wait_s=wait_s, ended=sip_end)
+    return 8 if sip_end == "not_now" else 0
 
 
 def user_boxes_from_last_mouth(arm: Arm) -> bool:
@@ -507,11 +535,13 @@ def user_boxes_from_last_mouth(arm: Arm) -> bool:
     return True
 
 
-def _sip(robot, arm: Arm) -> None:
-    """The cup held at the mouth drinking.sip_s (no sip detector: a fixed time), with rammp_feeding's force switches:
-    the driver's sensitive contact thresholds round it (delivery.sensitive_contact), and with delivery.hold the arm
-    compliant (pushed past its limit: position control where it is, MoveError -- the caller takes the cup back)."""
+def _sip(robot, arm: Arm, pressed: Callable[[], str | None] | None = None) -> str:
+    """The cup held at the mouth up to drinking.sip_s (or ended early by `pressed()` returning "done" / "not_now"),
+    with rammp_feeding's force switches: the driver's sensitive contact thresholds round it (delivery.sensitive_contact),
+    and with delivery.hold the arm compliant (pushed past its limit: position control where it is, MoveError -- the
+    caller takes the cup back)."""
     hold = guard = None
+    ended = "timeout"
     try:
         with force.contact_profile(robot, "the sip"):
             if force.on("delivery.hold.use"):
@@ -521,6 +551,14 @@ def _sip(robot, arm: Arm) -> None:
             t_end = time.time() + float(D().sip_s)
             while time.time() < t_end:                       # (a cancel ends it: the check every wait polls)
                 robot.check()
+                if pressed is not None:
+                    btn = pressed()
+                    if btn in ("done", "not_now"):
+                        ended = btn
+                        log.info("    sip ended early by user button: %s", btn)
+                        if hold is not None:
+                            hold.end()
+                        break
                 why = hold.check() if hold is not None else None
                 if why:
                     hold.end()
@@ -534,6 +572,7 @@ def _sip(robot, arm: Arm) -> None:
             hold.save()
         if guard is not None:
             guard.save()
+    return ended
 
 
 def sip_guarded() -> bool:
@@ -1121,7 +1160,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
     else:
         arm.hold(Gripper(tz, h))
     if "place" in run:
-        step("place", 0.1, "Taking the cup back to where it stood")
+        step("place", 0.15, "Taking the cup back to the table")
         if bool((G.get("held_check", None) or {}).get("put_down", True)):
             check_held(getattr(grip, "position", None), "before the set-down", s, put_down=True,
                        then="the put-down REFUSED, nothing moved toward the table (open or slipped fingers come down "
@@ -1132,6 +1171,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         if not arm.retrace(s.get("to_hold"), "over where the cup stood"):
             carry(arm, q_lift, "over where the cup stood")
     if "lower" in run:
+        step("place", 0.40, "Lowering the cup onto the table")
         hc = corrected(h)
         if hc is not h:
             h, P = hc, grasp_poses(hc)
@@ -1151,6 +1191,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
             s.update(handle=h.to_json(), table_z=tz)
             save_session(s)
     if "release" in run:
+        step("place", 0.55, "Letting go of the cup")
         if G.get("release_position", None) is None and G.get("release_speed", None) is None:
             grip(float(G.gripper_closed))                    # the fingers close: it lets go
         else:
@@ -1160,9 +1201,10 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         save_session(s)
         arm.hold(Gripper(tz, h))
     if "out" in run:
+        step("place", 0.65, "Backing away from the cup")
         out_of_handle(arm, h, at_pre=(lambda: _let_go(robot, s)) if _on("release_check") else None)
     if "home" in run:
-        step("home", 0.7, "Going home")
+        step("home", 0.80, "Going home")
         try:
             if arm.retrace(s.get("to_pre"), "back to drink_gaze"):
                 arm.retrace(s.get("to_gaze"), "back to where the pick started")
@@ -1184,7 +1226,7 @@ def home(robot, arm: Arm) -> None:
     arm.travel(captured("home"), "home")
 
 
-def recover(robot, arm: Arm) -> None:
+def recover(robot, arm: Arm, say: Callable[[str], None] | None = None) -> None:
     """Clear of the user and of the cup's handle before a planned move, after an action stopped mid-way (the planner
     refuses a start inside its world): at the user, back to drink_deliver; the empty fingers at the handle the session
     keeps (the cup still standing), straight back out in front of it and up."""
@@ -1197,11 +1239,15 @@ def recover(robot, arm: Arm) -> None:
             return
         if float((T0 - Te) @ axis(Re)) > float(cfg.motion.arrived_m) and np.linalg.norm(T0 - Te) < 0.5:
             from rammp_feeding.deliver import back_off
-            back_off(arm, Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver")
+            if say is not None:
+                say("Moving back from your face")
+            back_off(arm, Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver", say=say)
         return
     last, _ = _held(s)
     if last is not None:
         T0, _ = arm.tool()
         x = last.R.T @ (T0 - last.p)                     # the tool in the handle's frame
         if abs(x[1]) < 0.06 and -0.05 < x[0] < 0.30 and 0.0 < x[2] < 0.12:   # (in front of the handle, closer than pre)
+            if say is not None:
+                say("Backing away from the handle")
             out_of_handle(arm, last, down=False)

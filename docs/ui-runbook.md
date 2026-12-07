@@ -37,34 +37,24 @@ Tap the cup (the scene segmenter's `drink cup`; `cup` and `mug` work too). The b
 
 | Button | Action | Needs | Ends with |
 | --- | --- | --- | --- |
+| Give a drink | `drink` | the gripper empty | full drink session: pick up (with live wrist view & retry on clean miss) → sip immediately → **Another sip** / **Put the cup down** loop → cup back on table, arm home |
 | Pick up the drink | `pick_up_drink` | the gripper empty | the cup held upright at `drink_hold` |
-| Take a sip | `give_sip` | the cup in the gripper | the cup back at `drink_hold`, still held |
-| Put the drink down | `put_down_drink` | the cup in the gripper | the cup where it was picked up, the arm home |
-| Give a drink (full cycle) | `drink` | the gripper empty | all three in one action; the cup always goes back down |
+| Take a sip | `give_sip` | the cup in the gripper | interactive sip loop (**Give me a sip** / **Another sip** / **Put the cup down**); auto-puts down after `timeout_s` (120 s) |
+| Put the drink down | `put_down_drink` | the cup in the gripper | the cup where it was picked up, the arm home (no-op Done if already down) |
 
-The deployed orchestrator labels its buttons with the action id (`pick_up_drink`, ...), not these labels. The labels
-are in drinking's registration (`ActionSpec.label`), but the orchestrator's `_build_selected_panel` does not use them
-yet.
+Even when `world_state_checking_bypass` is true (orchestrator default), `drink` and `pick_up_drink` are disabled whenever the gripper already holds something (matching feeding's `start_meal`).
 
-The orchestrator runs with `world_state_checking_bypass` true (its default), so all four buttons show whatever the
-gripper holds. A button that does not fit refuses before anything moves, with "The gripper is already holding the
-cup" or "The gripper isn't holding the cup", and Nothing moved.
-
-After a pick, the orchestrator selects the held cup by itself (`gripper.holding`, which drinking writes as the cup is
-taken and let go, including when an action fails part way). Its buttons come back without a tap.
-
-A normal drink is **Pick up the drink**, then **Take a sip** (as often as wanted), then **Put the drink down**.
-**Give a drink** does one sip in one press.
+A normal drink is a single tap on **Give a drink** (`drink`): the wrist camera streams live on the touchscreen (`drinking.wrist_view`, green handle tint + yellow 3D target window) while finding and grasping the cup, brings the first sip immediately, and offers **Another sip** / **Put the cup down** after each sip.
 
 ## While it runs
 
-Each action shows a progress panel with **Stop**. The panel's lines are the action's steps:
+Each action shows a progress panel with **Stop**, plus live interactive buttons during delivery (`drinking.sip.panel`):
 
-| Action | Steps shown |
+| Action | Steps & interactive buttons |
 | --- | --- |
-| Pick up | Getting the arm ready; Looking for the cup; Finding the cup's handle; Moving above handle pre-grasp; Holding the cup |
-| Sip | Getting the arm ready; Bringing the drink over; Waiting for an open mouth; Moving drink near the mouth; Holding the drink for a sip; Taking the drink back |
-| Put down | Getting the arm ready; Taking the cup back to where it stood; Going home |
+| Pick up (`drink` / `pick_up_drink`) | Getting the arm ready; Looking for the cup *(live wrist view opens)*; Finding the cup's handle; Moving in front of the handle; Lining up with the handle; Reaching into the handle; Gripping the handle *(Adjusting grip on retries)*; Lifting the cup; Bringing the cup to ready position *(wrist view closes)*. Clean empty-gripper misses offer **Try again** / **Cancel** in-action. |
+| Carry & Sip (`drink` / `give_sip`) | Single in-place panel from swing through sip: **Cancel sip** + **Stop** during carry/approach; updates at the mouth to **Done sipping** (default, ends hold early) + **Not now** + **Stop**. Auto-retracts after `drinking.sip_s` (5 s) if nothing is tapped. |
+| Put down (`put_down_drink` / end of loop) | Taking the cup back to the table; Lowering the cup onto the table; Letting go of the cup; Backing away from the cup; Going home |
 
 "Waiting for an open mouth": the user opens their mouth to say yes. With no open mouth within
 `node.open_mouth_timeout_s` (25 s), the drink is taken back and nothing is wrong. The cup is held at the mouth for

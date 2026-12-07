@@ -18,11 +18,17 @@ except ImportError:                                          # (offline tests wi
 HELD = "The cup is still in the gripper."
 NOTHING_MOVED = "Nothing moved."
 CHECK_CUP = "Check where the cup is before the next try. If it still hangs from the fingers, take it out by hand."
+CUP_HELD_NEAR = "The arm is near your face. When you are ready, tap Put the drink down: it will back away from you first and return the cup to the table."
+CUP_HELD_AWAY = "When you are ready, tap Put the drink down to return the cup to the table."
+AT_MOUTH = "Holding the drink at your mouth. Tap Done sipping when you are ready."
+REPEAT_HINT = "That has failed %d times in a row: the cup may need to be moved closer or turned so its handle faces the arm."
 
 # error_code (engine.CODES and execute's own) -> (what happened, what to do). None: not said.
 WORDS = {
     "not_set_up": ("Drinking isn't set up on this robot yet.",
-                   "Someone needs to finish its setup (the measurements in docs/porting.md)."),
+                   "Ask an operator to finish setting up drinking on this robot."),
+    "no_session_token": ("The touchscreen session wasn't ready for this drink.",
+                         "Press Start again."),
     "unknown_action": ("The robot was asked for a drinking action it doesn't have.", None),
     "already_holding": ("The gripper is already holding the cup.", "Use Take a sip or Put the drink down."),
     "not_holding": ("The gripper isn't holding the cup.", "Use Pick up the drink first."),
@@ -102,10 +108,11 @@ def _shared(raw):
     return None if reason == W.clean(raw) else (reason, todo)
 
 
-def failure(error_code, message, held=False, moved=True):
+def failure(error_code, message, held=False, moved=True, near_user=None):
     """The failed notice for an EngineError (`error_code`, its raw `message`): drinking's own words for the message
     where it says what went wrong, else the shared rules' (an e-stop, a planner failure), else the code's own. `held`:
-    the session still holds the cup after the run. `moved`: False for a refusal before anything moved."""
+    the session still holds the cup after the run. `moved`: False for a refusal before anything moved. `near_user`:
+    True when the arm stopped near the user's face."""
     raw = " ".join(str(message or "").split())
     reason, todo = WORDS.get(error_code, (None, None))
     own = next(((r, t) for p, r, t in OWN if re.search(p, raw)), None)
@@ -121,17 +128,37 @@ def failure(error_code, message, held=False, moved=True):
     if reason is None:                                       # (a code with no words of its own: the message, cleaned)
         reason = W.clean(raw) if W is not None else (_sentence(raw) or "Something went wrong.")
     state = NOTHING_MOVED if not moved else HELD if held else None
+    if held and moved and near_user is not None and error_code != "already_holding" and todo != CHECK_CUP:
+        todo = CUP_HELD_NEAR if near_user else CUP_HELD_AWAY
     return _join(reason, state, todo)
 
 
-def unexpected(error, held=False):
+def unexpected(error, held=False, near_user=None):
     """The failed notice for an exception that is not an EngineError (a bug, a lost service)."""
     shared = _shared("%s: %s" % (type(error).__name__, error))
     reason, todo = shared if shared else ("Something went wrong in the drinking program.", None)
+    if held:
+        todo = CUP_HELD_NEAR if near_user else CUP_HELD_AWAY
     return _join(reason, HELD if held else None, todo or "Check where the arm and the cup are before the next try.")
 
 
+def stopped_note(held: bool, near_user: bool | None = None) -> str | None:
+    """Extra text on RunUI.motion's Stopped notice when the user taps Stop."""
+    if not held:
+        return None
+    return _join(HELD, None, CUP_HELD_NEAR if near_user else CUP_HELD_AWAY)
+
+
 ALREADY_DOWN = "The cup is already on the table. Nothing moved."
+
+
+def pick_retry(error_code, message, tries: int = 1) -> str:
+    """In-action retry question after a clean pick-up miss (gripper empty, arm backed clear)."""
+    raw = " ".join(str(message or "").split())
+    own = next((r for p, r, _ in OWN if re.search(p, raw)), None)
+    reason = _sentence(own) if own else _sentence(WORDS.get(error_code, ("The arm couldn't pick up the cup.", None))[0])
+    extra = (" " + (REPEAT_HINT % tries)) if tries >= 3 else ""
+    return reason + extra + " Try picking up the cup again, or cancel?"
 
 
 def sip_failed(message):
@@ -149,10 +176,12 @@ def sip_failed(message):
 
 def sip_choice(last=None, failed=None):
     """give_sip's question on its own panel (engine.Drinking._ask_sip): before the first sip (`last` None), after one
-    ("sip"), after one the user did not open their mouth for ("declined"), or after one that failed with the cup taken
-    back ("failed", its raw message `failed`)."""
+    ("sip"), after one the user cancelled ("cancelled"), after one the user did not open their mouth for ("declined"),
+    or after one that failed with the cup taken back ("failed", its raw message `failed`)."""
     if last == "failed":
         return sip_failed(failed) + " The arm took the drink back. " + HELD + " Try the sip again, or put the cup down?"
+    if last == "cancelled":
+        return "Sip cancelled; the arm took the drink back. " + HELD + " Would you like another sip, or should the arm put the cup down?"
     if last == "declined":
         return ("No open mouth was seen in time, so the drink was taken back. " + HELD +
                 " Try another sip, or put the cup down?")
@@ -182,7 +211,17 @@ def done(action_id, result, choice=False):
     if action_id == "put_down_drink":
         return "The cup is back on the table and the arm is home."
     if action_id == "drink":
+        if result.get("cancelled"):
+            return "Drink cancelled. Nothing is in the gripper."
+        sips = result.get("sips")
+        if result.get("put_down"):
+            down = "The cup is back on the table and the arm is home."
+            if sips is not None and sips > 0:
+                return f"Done ({sips} {'sip' if sips == 1 else 'sips'}). {down}"
+            if result.get("declined") or not result.get("sip_given", True):
+                return "No open mouth was seen in time, so no sip was given. " + down
+            return "Done. " + down
         sip = ("No open mouth was seen in time, so no sip was given." if result.get("declined") or
                not result.get("sip_given", True) else "Done.")
-        return sip + " The cup is back on the table and the arm is home." if result.get("put_down") else sip
+        return sip
     return "Done."
