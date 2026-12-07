@@ -77,6 +77,7 @@ the drink: off by default, and with it off every planned move is timed as before
 | Setting | Default | On |
 | --- | --- | --- |
 | `motion.free_space.retime.use` | `false` | Every planned path keeps its waypoints but is re-timed so each stretch runs as fast as 61 deg/s and 45 deg/s^2 allow there, instead of the planner's timing stretched evenly until its worst point fits; a numerical failure times it as before, logged. The moves carrying the cup (to `drink_hold`, to `drink_deliver`, back over where it stood) run under `carrying_dps` (45 deg/s) and `carrying_accel_dps2` (30 deg/s^2): a drink spills under acceleration, so set these lower here before trying it with a full cup |
+| `motion.spline.use` | `false` | Sends C4 quintic B-spline trajectories carrying `(positions, velocities, accelerations)` to `/execute_joint_trajectory` so `kinova-gen3-ros2` runs its quintic Hermite interpolator instead of piecewise linear (`rammp_feeding/spline.py`). Replaces `time_scale` on straight moves (handle insert, lift, approach, set-down) and bang-bang `optimal_timing` on planned carries with jerk-limited asymmetric S-curves (`carrying_dps: 45`, `carrying_accel_dps2: 30`, `carrying_decel_ratio: 0.70`, `carrying_jerk_dps3: 120`, or lower via `rammp-feeding`'s `spline-cup` preset: `32 deg/s`, `18 deg/s^2`, `80 deg/s^3` jerk for a full cup) |
 
 Feeding's other motion switch, `delivery.swing_to_joints`, is the fork's swing and does nothing here.
 
