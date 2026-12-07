@@ -242,6 +242,7 @@ class Mug(Held):
         M = D().mug
         self.table = table
         self.h, self.kin = h, kin                                # (kin: the arm's model, for where a move starts)
+        self.grow = True                                         # (False: the planner's stand not grown: actions.carry)
         self.tip_in_tool = np.asarray(M.tip_in_tool_m, float)
         X = handle_in_tool(nominal() if h is None else h)        # tool <- handle at the grasp
         b, up = cup_axis(Handle(X[:3, 3], X[:3, :3]))            # the cup's bottom and axis, tool frame
@@ -259,7 +260,11 @@ class Mug(Held):
 
     def push_world(self, robot) -> None:
         """The world with the fork's stand grown by the cup's reach (stand_obstacles), clear of where the tool is (the
-        move's start: kin and the robot's joints) and of where the cup stood (its handle)."""
+        move's start: kin and the robot's joints) and of where the cup stood (its handle); grow False: not grown (a goal
+        the grown stand left no arm shape at: actions.carry)."""
+        if not self.grow:
+            push(robot, world(self.table, None, self.hang_m()))
+            return
         clear = [] if self.h is None else [np.asarray(self.h.p, float)]
         if self.kin is not None and hasattr(robot, "joints"):
             clear.append(np.asarray(self.kin.fk(robot.joints())[0], float))
