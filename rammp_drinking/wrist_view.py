@@ -104,6 +104,14 @@ class WristView:
     def close(self) -> None:
         self._quit.set()
         self.hide()
+        if self._thread.is_alive() and threading.current_thread() is not self._thread:
+            self._thread.join(timeout=1.0)
+        if self._is_shown:
+            try:
+                self.ui.hide_overlay()
+            except Exception:  # noqa: BLE001
+                pass
+            self._is_shown = False
 
     # ---- worker thread
     def _fail(self, what: str, e: Exception) -> None:

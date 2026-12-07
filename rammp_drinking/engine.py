@@ -314,11 +314,14 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             if carry is not None:
                 carry.raise_if_cancelled()
         stage = ["starting"]
+        high_pct = [0.0]
         label = self._label(action_id)
         ui = RunUI(ctx, label, cancel=lambda: cancel_own_run(self), logger=log)
 
         def step(name, pct, message):
             stage[0] = name
+            pct = max(high_pct[0], min(1.0, float(pct)))
+            high_pct[0] = pct
             self._sync_held(ctx)                             # the cup taken or let go since the last step: said now
             ctx.checkpoint()                                 # pause and cancel between steps
             ctx.progress(name, pct, message, pausable=False)
@@ -346,7 +349,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             def pick_step(name, pct, message):
                 if view is not None and name == "hold":
                     view.close()
-                step(name, pct, message)
+                scaled = 0.40 * float(pct) if action_id == "drink" else float(pct)
+                step(name, scaled, message)
 
             try:
                 return actions.pick_up(robot, arm, grip, pick_step,
@@ -364,8 +368,12 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             if press is not None:
                 self._carry = press
                 press.open("Bringing the drink over")
+            def sip_step(name, pct, message):
+                scaled = 0.40 + 0.40 * float(pct) if action_id == "drink" else float(pct)
+                step(name, scaled, message)
+
             try:
-                return actions.give_sip(robot, arm, self._face, step,
+                return actions.give_sip(robot, arm, self._face, sip_step,
                                         open_timeout_s=float(config.cfg.node.open_mouth_timeout_s),
                                         fingers=grip.position, pressed=press)
             except CancelSip:
@@ -382,7 +390,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 self._carry = None
 
         def do_put_down() -> dict:
-            put = actions.put_down(robot, arm, grip, step)
+            def put_step(name, pct, message):
+                scaled = 0.80 + 0.18 * float(pct) if action_id == "drink" else float(pct)
+                step(name, scaled, message)
+            put = actions.put_down(robot, arm, grip, put_step)
             self._write_put_down(ctx, put)
             return put
 
@@ -672,14 +683,16 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         gripper to holding this instance (skipped without a tapped instance_id, e.g. a direct goal)."""
         instance_id = getattr(self, "instance_id", "")
         if picked.get("holding") and instance_id:
-            ctx.write_world_state(gripper={"holding": instance_id})
+            if ctx.write_world_state(gripper={"holding": instance_id}) is False:
+                log.warning("  world state: write_world_state(holding=%s) was rejected", instance_id)
             self._said_holding = True
 
     def _write_put_down(self, ctx, put: dict) -> None:
         """rammp-drinking#6: a successful put_down_drink (standalone, or the put-down phase of drink) writes
         the gripper back to empty."""
         if put.get("put_down"):
-            ctx.write_world_state(gripper={"holding": None})
+            if ctx.write_world_state(gripper={"holding": None}) is False:
+                log.warning("  world state: write_world_state(holding=None) was rejected")
             self._said_holding = False
 
     def _sync_held(self, ctx) -> None:
@@ -699,8 +712,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             instance_id = getattr(self, "instance_id", "")
             if now and not instance_id:                      # (a direct goal, no tapped cup to name)
                 return
-            ctx.write_world_state(gripper={"holding": instance_id if now else None})
-            log.info("  world state: the gripper %s", "holds %s" % instance_id if now else "is empty")
+            if ctx.write_world_state(gripper={"holding": instance_id if now else None}) is False:
+                log.warning("  world state: write_world_state(holding=%s) was rejected", instance_id if now else None)
+            else:
+                log.info("  world state: the gripper %s", "holds %s" % instance_id if now else "is empty")
         except Cancelled:
             log.warning("  world state: gripper.holding sent as the action was cancelled; its answer not awaited")
         except Exception as e:  # noqa: BLE001  (the action's outcome is decided elsewhere)
@@ -711,46 +726,50 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         so the touchscreen UI can be tested end-to-end without the arm."""
         label = self._label(action_id)
         ui = RunUI(ctx, label, cancel=lambda: cancel_own_run(self), logger=log)
+        high_pct = [0.0]
 
-        def _fake_move(text: str):
-            for pct in (0.4, 0.9):
+        def _fake_move(text: str, lo: float = 0.4, hi: float = 0.9):
+            for pct in (lo, hi):
                 ctx.checkpoint()
-                ui.moving(f"{text} (mock)", pct, action_id)
+                p = max(high_pct[0], min(1.0, float(pct)))
+                high_pct[0] = p
+                ctx.progress(action_id, p, f"{text} (mock)", pausable=False)
+                ui.moving(f"{text} (mock)", p, action_id)
                 time.sleep(0.3)
 
         def do_work():
             if action_id == "pick_up_drink":
-                _fake_move("Picking up the cup")
+                _fake_move("Picking up the cup", 0.4, 0.9)
                 self._mock_holding = True
                 self._write_holding(ctx, {"holding": True})
                 return {"holding": True}
             if action_id == "put_down_drink":
-                _fake_move("Putting the cup down")
+                _fake_move("Putting the cup down", 0.4, 0.9)
                 self._mock_holding = False
                 self._write_put_down(ctx, {"put_down": True})
                 return {"put_down": True}
             if action_id == "give_sip":
                 def mock_sip():
-                    _fake_move("Bringing the drink over")
+                    _fake_move("Bringing the drink over", 0.4, 0.7)
                     return 0
 
                 def mock_put():
-                    _fake_move("Putting the cup down")
+                    _fake_move("Putting the cup down", 0.85, 0.95)
                     self._mock_holding = False
                     self._write_put_down(ctx, {"put_down": True})
                     return {"put_down": True}
                 return self._sips(ctx, ui, mock_sip, mock_put)
             # drink: full continuous mock flow
-            _fake_move("Picking up the cup")
+            _fake_move("Picking up the cup", 0.15, 0.35)
             self._mock_holding = True
             self._write_holding(ctx, {"holding": True})
 
             def mock_sip():
-                _fake_move("Bringing the drink over")
+                _fake_move("Bringing the drink over", 0.50, 0.75)
                 return 0
 
             def mock_put():
-                _fake_move("Putting the cup down")
+                _fake_move("Putting the cup down", 0.85, 0.95)
                 self._mock_holding = False
                 self._write_put_down(ctx, {"put_down": True})
                 return {"put_down": True}
