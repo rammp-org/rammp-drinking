@@ -94,6 +94,8 @@ drinking:
     open_speed: 0.2             # the fingers open in the handle slowly (a fraction of the 2F-85's fastest) ...
     open_force: 0.4             # ... at this fraction of its force: they settle on the handle without tipping the cup
     lock_margin: 0.05           # opened to within this of gripper_open: nothing between them, the handle missed
+    gripper_speed: 0.2          # every other gripper command (closing, letting go, `rammp-drink gripper`): this speed
+    gripper_force: 0.2          # ... and force (fractions; the engine library's own are 0.5): the lowest that does the job
     gripper_timeout_s: 8.0      # a gripper command waits until the fingers stop, at most this long (a slow full stroke)
     hold_settle:                # the hold judged where the fingers came to rest, not where the gripper's loop ended (it
       window_s: 0.5             # ends on 0.3 s without a 0.002 step: the twin's cup crept them open 1.0 -> 0.59 over 9 s
