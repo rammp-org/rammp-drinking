@@ -284,6 +284,84 @@ class Cup(unittest.TestCase):
         finally:
             f.unlink(missing_ok=True)
 
+    def test_a_path_the_planner_accepts_keeps_the_carried_cup_off_the_stand(self):
+        """Snorlax 2026-12-07 06:29: the planner (it keeps the arm, not the cup, out of its boxes) returned five paths in
+        a row taking the carried cup 8-74 mm into the fork's stand column, and our check refused each: the cup held at
+        drink_hold had no way down. Its cup, handle and stand: every upright tool position (any turn about the vertical)
+        the planner's world leaves free must keep the cup out of the boxes our check takes; drink_hold and the place
+        over where the cup stood stay free."""
+        import json
+        from planner_world import from_file, rotation
+        from rammp_feeding import config as feeding_config
+        from rammp_feeding.config import state_dir
+        from rammp_feeding.geometry import rodrigues, sphere_box_clearance
+        f = state_dir() / "utensil_state.json"
+        snorlax = {"drinking.mug.radius_m": 0.0445, "drinking.mug.height_m": 0.226,
+                   "drinking.mug.handle_centre_above_bottom_m": 0.15, "drinking.mug.handle_to_axis_m": [0.0, -0.0853, 0.0],
+                   "drinking.stand.fork_above_rim_m": 0.24, "drinking.stand.fork_radius_m": 0.03,
+                   "drinking.stand.padding_m": 0.0}
+        old = {k: cfg.get(k, None) for k in snorlax}
+        h = Handle(np.array([0.635, 0.421, 0.261]), np.array([[0.0, 0.115216, -0.99334], [0.0, 0.99334, 0.115216],
+                                                              [1.0, 0.0, 0.0]]))
+        hold = np.array([0.18, 0.35, 0.65])                               # (drink_hold's tool on Snorlax)
+        try:
+            for k, v in snorlax.items():
+                feeding_config._set(cfg, k, v)
+            f.write_text(json.dumps(dict(holding=False, stand=dict(
+                centre=[0.584, 0.0157, 0.2744], long_axis=[0.138, 0.990, 0.0], size_m=[0.0311, 0.0578], depth_m=0.046))))
+            m = Mug(h, 0.145)
+            planner = {k: v for k, v in from_file(world(0.145, None, m.hang_m(), m.reach(), [h.p, hold])).items()
+                       if k.startswith("fork")}
+            self.assertEqual(sorted(planner), ["fork_stand", "fork_standing"])
+            pc = np.array([v[1][:3] for v in planner.values()])
+            pr = np.array([rotation(v[1]) for v in planner.values()])
+            ph = np.array([np.asarray(v[0]) / 2 for v in planner.values()])
+            ours = m.boxes()
+            keep = [i for i, n in enumerate(ours[3]) if n.startswith("fork")]
+            ours = (ours[0][keep], ours[1][keep], ours[2][keep])
+            g = np.stack(np.meshgrid(np.arange(0.35, 0.80, 0.015), np.arange(-0.25, 0.30, 0.015),
+                                     np.arange(0.40, 0.80, 0.015), indexing="ij"), -1).reshape(-1, 3)
+            free = g[sphere_box_clearance(g[:, None], np.zeros(1), pc, pr, ph)[:, 0].min(axis=1) >= 0]
+            self.assertGreater(len(free), 1000)
+            up = m.tilt_axis_in_tool                                      # the tool turned so the cup stands upright
+            ax = np.cross(up, [0.0, 0.0, 1.0])
+            upright = rodrigues(ax / np.linalg.norm(ax) * math.acos(float(np.clip(up[2], -1, 1))))
+            sp = np.asarray(m.spheres(None, True))
+            for yaw in np.radians(np.arange(0, 360, 30)):
+                R = rodrigues(np.array([0.0, 0.0, yaw])) @ upright
+                cup = free[:, None] + (sp[:, :3] @ R.T)[None]
+                worst = float(sphere_box_clearance(cup, sp[:, 3], *ours).min())
+                self.assertGreaterEqual(worst, -1e-9, "the cup %.0f mm into the stand, turned %.0f deg" % (
+                    -1000 * worst, math.degrees(yaw)))
+            for p in (hold, h.p + [0.0, 0.0, 0.12]):                      # (a way down from the hold)
+                self.assertGreaterEqual(float(sphere_box_clearance(p[None, None], np.zeros(1), pc, pr, ph).min()), 0.0)
+        finally:
+            for k, v in old.items():
+                feeding_config._set(cfg, k, v)
+            f.unlink(missing_ok=True)
+
+    def test_the_grown_stand_leaves_the_tool_where_it_is_outside(self):
+        """A carried cup already near the stand (the move's start inside the grown box): the box grown only as far as
+        leaves the tool outside -- a planner refusing every start would leave the cup held with no way down."""
+        import json
+        from rammp_feeding.config import state_dir
+        from rammp_drinking.mug import stand_obstacles
+        f = state_dir() / "utensil_state.json"
+        try:
+            f.write_text(json.dumps(dict(holding=False, stand=dict(
+                centre=[0.6, 0.0, 0.27], long_axis=[0.0, 1.0, 0.0], size_m=[0.031, 0.058], depth_m=0.046))))
+            plain = {o["name"]: o for o in stand_obstacles()}
+            near = np.array([0.6, 0.12, 0.45])                            # 0.12 m from the column's centre
+            grown = {o["name"]: o for o in stand_obstacles((0.15, 0.2, 0.05), [near])}
+            col = grown["fork_standing"]
+            self.assertLess(col["dims"][1] / 2, 0.12)                     # the start left outside ...
+            self.assertGreater(col["dims"][1], plain["fork_standing"]["dims"][1])          # ... grown as far as it can
+            self.assertAlmostEqual(col["dims"][2], plain["fork_standing"]["dims"][2] + 0.25)
+            far = {o["name"]: o for o in stand_obstacles((0.15, 0.2, 0.05), [np.array([0.0, 0.5, 0.45])])}
+            self.assertAlmostEqual(far["fork_standing"]["dims"][0], plain["fork_standing"]["dims"][0] + 0.30)
+        finally:
+            f.unlink(missing_ok=True)
+
     def test_the_pushed_world_lists_the_planner_layers_it_names(self):
         h = Handle(np.array([0.4, 0.0, 0.06]), nominal().R)
         old = cfg.get("planner.base_layers", None)

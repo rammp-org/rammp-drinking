@@ -179,7 +179,11 @@ drinking:
     fork_above_rim_m: 0.24      # how far the standing fork reaches over the opening's rim (Snorlax 2026-12-07: ~0.14
                                 # seen, up to ~0.24 with the long fork)
     fork_radius_m: 0.03         # the column's half width
-    padding_m: 0.02             # both grown by this
+    padding_m: 0.02             # both grown by this. Carrying the cup, the planner's copies of both also grow by the
+                                # cup's reach from the tool (across, its hang below, its top above: Mug.reach) -- the
+                                # planner keeps the arm, not the cup, out of its boxes -- but never over where the move
+                                # starts or where the cup stood (a way down kept), so a path it returns is one our check
+                                # of the carried cup takes (Snorlax 2026-12-07: five paths 8-74 mm into the column)
   user_boxes:                   # the user in the planner's world for the swing to drink_deliver, before the sip's own
     use: true                   # look measures the mouth: rammp_feeding's user boxes round the last measured mouth
     max_age_s: 14400.0          # (last_mouth.json) at most this old; dropped as the sip ends

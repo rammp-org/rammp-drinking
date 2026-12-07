@@ -239,7 +239,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             s["closed_f"] = [float(v) for v in before[:3]]   # lift_check's reference)
         save_session(s)                                      # (held from here: a later stop puts it down from here on)
     if "lift" in run:
-        arm.hold(Mug(h, tz))
+        arm.hold(Mug(h, tz, kin=arm.kin))
         if _on("lift_check") and not _on("touch_bar") and bool(D().lift_check.get("still", True)):
             _lift_still(robot, arm, P["lifted"][0] - arm.tool()[0], s)
         elif _on("touch_bar") or _on("lift_check"):
@@ -250,7 +250,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         save_session(s)
         check_held(getattr(grip, "position", None), "at the end of the lift", s)
     if "carry" in run:
-        arm.hold(Mug(h, tz))
+        arm.hold(Mug(h, tz, kin=arm.kin))
         step("hold", 0.8, "Holding the cup")
         if "lift" not in run:                                # (resumed at the carry: the lift's check here)
             check_held(getattr(grip, "position", None), "before the carry", s)
@@ -296,7 +296,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     s = dict(session())
     if not s.get("holding"):
         raise MoveError("no cup in the gripper -- pick it up first")
-    arm.hold(Mug(*_held(s)))
+    arm.hold(Mug(*_held(s), kin=arm.kin))
     dl = D().delivery
     use_wait_open = bool(dl.get("wait_open", True)) if wait_open is None else bool(wait_open)
     wait_s = float(dl.get("pre_approach_wait_s", 0.0)) if pre_approach_wait_s is None else float(pre_approach_wait_s)
@@ -965,7 +965,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         raise MoveError("where the cup was picked up is not known -- put it down by hand (rammp-drink gripper close)")
     P = grasp_poses(h)
     if s.get("holding"):
-        arm.hold(Mug(h, tz))
+        arm.hold(Mug(h, tz, kin=arm.kin))
     else:
         arm.hold(Gripper(tz, h))
     if "place" in run:
