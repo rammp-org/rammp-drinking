@@ -130,7 +130,7 @@ def main() -> int:
     assert json.loads(r.payload_json)["holding"] and config.session()["holding"]
     assert engine.sim.ros.token == token, "the action's arm goals do not carry the orchestrator's token"
     assert n_reset == 1
-    assert grips and grips[0] == 1.0 and grips[-1] == 0.0, grips[:3] + grips[-3:]   # closed in, opened to hold
+    assert grips and grips[0] == float(__import__("rammp_drinking.config", fromlist=["cfg"]).cfg.drinking.grasp.gripper_closed) and grips[-1] == 0.0, grips[:3] + grips[-3:]   # closed in, opened to hold
     sim = engine.sim
     print("    (the cup picked up, the gripper %s; %d trajectories to the driver)" % (sorted(set(grips)), sim.accepted))
 
@@ -158,7 +158,7 @@ def main() -> int:
 
     r, n_reset, _ = run("put_down_drink")
     assert r.status == S.STATUS_SUCCESS and json.loads(r.payload_json) == {"put_down": True}, r
-    assert config.session() == {} and grips[-1] == 1.0
+    assert config.session() == {} and grips[-1] == float(__import__("rammp_drinking.config", fromlist=["cfg"]).cfg.drinking.grasp.gripper_closed)
     (T, R), (Th, Rh) = sim.kin.fk(sim.joints()), sim.kin.fk(captured("home"))
     assert np.linalg.norm(T - Th) < 0.01, "not home"
     assert {s["state"] for s in status} >= {"idle", "executing"} and status[-1]["state"] == "idle", status[-3:]
