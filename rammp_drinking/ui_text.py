@@ -57,8 +57,12 @@ OWN = (
     (r"not lined up with the handle's window", "The arm couldn't line the fingers up with the cup's handle, so it "
      "didn't reach in.", "Check the cup's blue handle faces the arm, then try again."),
     (r"the cup is not held", "The cup slipped in the gripper or fell out of it.", CHECK_CUP),
+    (r"the cup let go where it stands", "The cup was too close to something to lift it, so the arm let go of it and "
+     "backed away. The cup is still on the table.", "Move the cup, then try again."),
+    (r"the cup cannot be lifted where it stands", "The cup is too close to something to lift it safely.",
+     "Move the cup, then try again."),
     (r"out of the arm's reach", "The cup is out of the arm's reach.",
-     "Move the cup nearer the front of the arm, then try again."),
+     "Move the cup nearer the front of the arm, then try again."),     # (failure(): the raw message's own Turn/Move)
     (r"the sip STOPPED", "The arm felt a push at your mouth and stopped the sip.", None),
     (r"STOPPED: .* the way down", "The arm felt something under the cup on its way down and stopped.",
      "Check that nothing is under or beside the cup's place, then try again."),
@@ -108,6 +112,10 @@ def failure(error_code, message, held=False, moved=True):
         reason, todo = own
     elif shared:
         reason, todo = shared[0], shared[1] or todo
+    told = re.search(r"((?:Move|Turn) the cup about [^.]*\.)", raw)   # (which way and how far, as the engine worked it
+                                                                       # out)
+    if told:
+        todo = told.group(1)[:-1] + ", then try again."
     if reason is None:                                       # (a code with no words of its own: the message, cleaned)
         reason = W.clean(raw) if W is not None else (_sentence(raw) or "Something went wrong.")
     state = NOTHING_MOVED if not moved else HELD if held else None
@@ -155,6 +163,9 @@ def done(action_id, result, choice=False):
     """The Done notice for `action_id`'s `result` (engine.Drinking.execute's). `choice`: drinking.sip.choice.use (Take a
     sip then asks for a sip or the cup put down)."""
     result = result or {}
+    if result.get("home") is False and result.get("put_down"):   # (actions.put_down: the way home refused, cup down)
+        return ("The cup is back on the table and the arm has let go of it. The arm could not go home from there: "
+                "it is stopped beside the cup.")
     if action_id == "pick_up_drink":
         if choice:
             return "The cup is in the gripper. Tap Take a sip next: it asks whether you want a sip or the cup put down."

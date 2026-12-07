@@ -748,5 +748,101 @@ class CarryPastTheGrownStand(unittest.TestCase):
         self.assertTrue(arm.held.grow)
 
 
+class LiftNearTheHolder(unittest.TestCase):
+    """2026-12-07 trajectory campaign, layout d0010: the cup 18 cm from the fork's holder, the lift refused by our own
+    carried-cup check with the fingers open in the handle -- the session left "held", the cup on the table, no planned
+    way out. The lift is now checked from the found handle before the fingers go in, and a lift refused before it moved
+    lets the cup go where it stands."""
+
+    def setUp(self):
+        from rammp_feeding.config import state_dir
+        self.f = state_dir() / "utensil_state.json"
+        self.f.unlink(missing_ok=True)
+
+    def tearDown(self):
+        self.f.unlink(missing_ok=True)
+
+    def stand_beside_the_cup(self, gap_m: float):
+        import json
+        from rammp_drinking.mug import cup_axis
+        h = Handle.from_json(config.session()["handle"])
+        a = cup_axis(h)[0]
+        self.f.write_text(json.dumps(dict(holding=False, stand=dict(
+            centre=[float(a[0]) - gap_m, float(a[1]), float(a[2]) + 0.12], long_axis=[0.0, 1.0, 0.0],
+            size_m=[0.0311, 0.0578], depth_m=0.046))))
+
+    def test_refused_before_the_fingers_go_in_with_which_way_to_move(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.53), stop_after="find")
+        self.stand_beside_the_cup(0.07)
+        grip = gripper(0.53)
+        with self.assertRaisesRegex(MoveError, "cannot be lifted where it stands .*nothing near the cup moved. Move the "
+                                               "cup about \\d+ cm .*away from the fork's holder"):
+            actions.pick_up(robot, arm, grip, start_at="above", stop_after="lift")
+        self.assertNotIn(float(cfg.drinking.grasp.gripper_open), grip.calls)     # (the fingers never opened)
+        self.assertFalse(config.session().get("holding"))
+
+    def test_a_lift_refused_before_it_moved_lets_the_cup_go_where_it_stands(self):
+        sc, robot, arm = fresh()
+        own = arm.straight
+
+        def straight(T, R, speed, label, *a, **k):
+            if label == "lift the cup":
+                raise MoveError("lift the cup: not moving -- the carried cup within -5 mm of fork_standing")
+            return own(T, R, speed, label, *a, **k)
+        arm.straight = straight
+        grip = gripper(0.53)
+        with self.assertRaisesRegex(MoveError, "the cup let go where it stands and the fingers backed out of its handle"):
+            actions.pick_up(robot, arm, grip, stop_after="lift")
+        self.assertEqual(grip.calls[-1], float(cfg.drinking.grasp.gripper_closed))   # closed back: let go
+        self.assertFalse(config.session().get("holding"))
+        self.assertIsInstance(arm.held, Gripper)
+        h = Handle.from_json(config.session()["handle"])
+        self.assertGreater(tool(robot)[2], grasp_poses(h)["inside_top"][0][2] + 0.05)  # out of the handle and up
+
+
+class StrawInTheModel(unittest.TestCase):
+    """A bent straw's tip outside the cup's cylinder (the 2026-12-07 site: 0.123 m from the axis) is carried in every
+    check, as spheres from the axis out to the tip."""
+
+    def test_the_straw_reaches_the_tip(self):
+        from rammp_drinking.mug import Mug
+        M = cfg.drinking.mug
+        h = nominal()
+        with setting({"drinking.mug.straw_radius_m": 0.006}):
+            base = Mug(None, 0.0)
+            ax = base._spheres[0][:3]
+            tip = np.asarray(M.tip_in_tool_m, float)
+            far = tip + 0.12 * (tip - np.asarray(ax)) / max(np.linalg.norm(tip - np.asarray(ax)), 1e-9)
+            with setting({"drinking.mug.tip_in_tool_m": [float(v) for v in far]}):
+                m = Mug(h, 0.0)
+                sp = np.asarray(m._spheres)
+                self.assertLess(float(np.min(np.linalg.norm(sp[:, :3] - far, axis=1))), 1e-6)
+                self.assertGreater(m.reach()[0], Mug(h, 0.0).reach()[0] - 1e-9)
+                with setting({"drinking.mug.straw_radius_m": None}):
+                    self.assertLess(len(Mug(h, 0.0)._spheres), len(sp))
+
+
+class PutDownHomeRefused(unittest.TestCase):
+    """2026-12-07 campaign (d0015, d0028, d0036): the way home refused after the cup was set down and let go -- the
+    action failed move_failed with the cup on the table. The put-down stands; the arm stays where it is."""
+
+    def test_the_cup_down_the_way_home_refused_is_a_put_down(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.53), stop_after="carry")
+        own = arm.travel
+
+        def travel(goal, label, *a, **k):
+            if label == "home":
+                raise RuntimeError("cuRobo found no collision-free path: LIBRARY_VALIDATION_FAILED")
+            return own(goal, label, *a, **k)
+        arm.travel = travel
+        arm.retrace = lambda *a, **k: False
+        put = actions.put_down(robot, arm, gripper(0.53))
+        self.assertEqual((put["put_down"], put["home"]), (True, False))
+        self.assertEqual(config.session(), {})
+        self.assertIn("let go of it", ui_text.done("put_down_drink", put))
+
+
 if __name__ == "__main__":
     unittest.main()

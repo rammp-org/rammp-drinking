@@ -203,6 +203,25 @@ def push(robot, w: dict) -> None:
     robot.world_pushed = True
 
 
+def straw_spheres(b: np.ndarray, up: np.ndarray, tip: np.ndarray, r: float, pad: float) -> list[list[float]]:
+    """The straw's part outside the cup's cylinder, as spheres (tool frame): from the cup's axis at the tip's height
+    (the straw rises inside the cylinder: height_m covers it) out to the tip (drinking.mug.tip_in_tool_m), every
+    straw_radius_m or less, each straw_radius_m + pad. None where the tip is inside the cylinder, or
+    drinking.mug.straw_radius_m is null. (2026-12-07: the site's tip is 0.123 m from the cup's axis, a bent straw
+    toward the user, 0.07 m outside the cylinder the planner and our checks saw.)"""
+    sr = D().mug.get("straw_radius_m", None)
+    if sr is None:
+        return []
+    sr = float(sr)
+    foot = b + up * float((tip - b) @ up)
+    out = tip - foot
+    L = float(np.linalg.norm(out))
+    if L <= r:
+        return []
+    n = max(1, int(math.ceil((L - r) / max(sr, 1e-3))))
+    return [[*(foot + out * (r + k * (L - r) / n) / L), sr + pad] for k in range(n + 1)]
+
+
 class Gripper(Held):
     """The gripper with nothing in it."""
     name = "the gripper"
@@ -251,6 +270,7 @@ class Mug(Held):
         r, ht, pad = float(M.radius_m), float(M.height_m), float(M.padding_m)
         n = max(2, int(math.ceil(ht / max(r, 1e-3))))
         self._spheres = [[*(b + up * (r + k * max(ht - 2 * r, 0.0) / (n - 1))), r + pad] for k in range(n)]
+        self._spheres += straw_spheres(b, up, self.tip_in_tool, r, pad)
 
     def spheres(self, arm, carrying: bool) -> list[list[float]]:
         return [[float(v) for v in s] for s in self._spheres]

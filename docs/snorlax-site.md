@@ -31,7 +31,7 @@ rammp-feeding's `config/machines/snorlax.yaml` holds the rest of the site file.
 | `drinking.handle.prompts` | `[blue handle, blue cup handle, blue mug handle, cup handle, mug handle]` | |
 | `drinking.handle.inlier_m` | 0.12 | |
 | `drinking.handle.window_m` | `[0.107, 0.064]` | |
-| `drinking.mug` | radius 0.0445, height 0.226, handle centre 0.15 above the bottom, `handle_to_axis_m [0, -0.0853, 0]`, `tip_in_tool_m [-0.0853, 0.0713, 0.135]` | |
+| `drinking.mug` | radius 0.0445, height 0.226, handle centre 0.15 above the bottom, `handle_to_axis_m [0, -0.0853, 0]`, `tip_in_tool_m [-0.0853, 0.0713, 0.135]` | **Wrong for the cup in use; change to height 0.170 and handle centre 0.058** (below). The 0.226 / 0.15 came from the CAD of another cup (the black tumbler, `Cup_Assembly_(1).stp`). |
 | `drinking.delivery` | `wait_open true`, `pre_approach_wait_s 0`, `stop_m 0.10`, `aim_dz_m 0`, `approach_mps 0.05`; `sip_s` 5.0 | |
 
 ## What a later operator needs to know
@@ -60,3 +60,36 @@ rammp-feeding's `config/machines/snorlax.yaml` holds the rest of the site file.
   [`tools/drink-op/`](../tools/drink-op/README.md). The engine's pick replaces it since #30.
 - **The handle fit.** [`handle_fit/cup_frame_fingers.html`](handle_fit/cup_frame_fingers.html) is an interactive 3D
   page of the cup's handle frame and the fingertips, built from CAD only.
+
+## The cup's height and handle, measured (2026-12-07)
+
+The blue-handled cup in use is not the CAD cup the `drinking.mug` values came from. Its wrist depth frame at the
+pick's look (`carry1/meal_pick/depth.npy`, 640 x 400, the OAK-D Pro's K fx 398.4, cx 338.0, fy 398.3, cy 203.2), the
+table fitted as a plane through 68 % of the points, heights above it:
+
+| What | Height above the table | Relative to the handle point the finder reports |
+| --- | --- | --- |
+| The cup's rim / lid top (99th percentile, max) | 0.142 / 0.144 m | +0.086 m |
+| The handle frame's top bar, upper face / lower face (the window's top) | 0.128 / 0.111 m | |
+| The window's sill (its bottom, seen past the frame) | 0.008-0.012 m | |
+| The window's centre (`handle.window`: the top edge less half of `window_m` 0.107) | 0.058 m | 0 (the handle point) |
+| The bent straw's end (`tip_in_tool_m`, through the grasp) | (0.164 m) | +0.106 m, 0.123 m out from the cup's axis |
+
+No straw shows above 0.145 m in that frame (a 6 mm straw often drops out of stereo depth), so the straw is taken from
+`tip_in_tool_m`. The engine's model was the cup from 0.150 m under the handle point to 0.076 m over it: 92 mm too
+low at the bottom, and the planner's table under the carried cup raised by its hang (0.194 m, not 0.102 m). The bent
+straw, 0.07 m outside the cylinder, was in no check.
+
+Set: `drinking.mug.handle_centre_above_bottom_m 0.058`, `drinking.mug.height_m 0.170` (the rim 0.144 measured, plus
+the straw's rise to its bend at the tip's height, 0.164, plus 6 mm), and the straw beyond the cylinder carried as
+spheres (`drinking.mug.straw_radius_m` 0.006, the default) to the tip. Margin kept over the real cup: `padding_m`
+0.01 all round in our checks, the planner's own 0.02; the cylinder 26 mm over the rim. Nothing in the model is smaller
+than the cup plus straw.
+
+    ~/rammp-drink.sh site set --set drinking.mug.handle_centre_above_bottom_m=0.058 --set drinking.mug.height_m=0.170
+
+One thing this does not settle: the handle point is 0.093-0.103 m over `workspace.table_height_m` (0.168) in the base
+frame on every 12-07 find, against 0.058 m over the table in the camera's own depth. Either the table under the cup
+is about 0.035 m higher than 0.168 or the wrist camera's z is off by that much. A touch on the table beside the cup
+settles it.
+
