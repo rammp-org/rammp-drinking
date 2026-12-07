@@ -31,8 +31,8 @@ RUN pip3 install --no-cache-dir "mediapipe==0.10.15" "numpy<2" "opencv-contrib-p
 # rammp-feeding/Dockerfile's own pins. The rammp_ui_bridge_interfaces capability_ui's RunUI needs and the
 # ExecuteAction token capability_engine reads come with the base (interfaces v2.1.0 and later).
 # (OpenCV and MediaPipe need libGL and GLib, below; the rest comes from rosdep.)
-ARG FEEDING_REF=66fdbbb88c69b5ac07aa950ea8d8bb904a8a5f73
-ARG CUROBO_REF=v2.0.1
+ARG FEEDING_REF=e31b1c2d63b77caa3424ce9c3d4d20f385a254ea
+ARG CUROBO_REF=v2.1.0
 ARG ENGINES_SHA=6bf729f4f2db281a85d793208079aee9386b6c9b
 ADD https://github.com/rammp-org/rammp-feeding/archive/${FEEDING_REF}.tar.gz /tmp/feeding.tar.gz
 ADD https://github.com/rammp-org/RAMMP-CuRobo/archive/refs/tags/${CUROBO_REF}.tar.gz /tmp/curobo.tar.gz
