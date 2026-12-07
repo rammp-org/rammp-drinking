@@ -544,7 +544,7 @@ def user_boxes_from_last_mouth(arm: Arm) -> bool:
             if worst < 0.0:
                 bi = int(np.unravel_index(int(np.argmin(gaps)), gaps.shape)[-1])
                 raise MoveError("cannot swing to drink_deliver: the user's %s (from last_mouth.json, %.0f s old) "
-                                "overlaps drink_deliver by %.0f mm -- move clear or re-capture drink_deliver"
+                                "overlaps drink_deliver by %.0f mm -- delete last_mouth.json, or re-capture drink_deliver"
                                 % (names[bi], age, -1000.0 * worst))
     return True
 

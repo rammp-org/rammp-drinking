@@ -300,3 +300,7 @@ planner:
   update_scene:
     prefix: drinking_                           # our boxes' names in the planner (rammp_feeding's own_names, the
                                                 # pedestal, keep theirs: the planner leaves that one unpadded)
+
+motion:
+  free_space:
+    max_joint_travel_level_deg: 240.0           # headroom for HOLD_LEVEL cup carries whose wrist turns further to stay upright
