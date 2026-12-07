@@ -211,17 +211,19 @@ def done(action_id, result, choice=False):
     if action_id == "put_down_drink":
         return "The cup is back on the table and the arm is home."
     if action_id == "drink":
-        if result.get("cancelled"):
-            return "Drink cancelled. Nothing is in the gripper."
         sips = result.get("sips")
         if result.get("put_down"):
             down = "The cup is back on the table and the arm is home."
             if sips is not None and sips > 0:
                 return f"Done ({sips} {'sip' if sips == 1 else 'sips'}). {down}"
-            if result.get("declined") or not result.get("sip_given", True):
+            if result.get("declined"):
                 return "No open mouth was seen in time, so no sip was given. " + down
+            if not result.get("sip_given", True):
+                return "No sip was given. " + down
             return "Done. " + down
-        sip = ("No open mouth was seen in time, so no sip was given." if result.get("declined") or
-               not result.get("sip_given", True) else "Done.")
-        return sip
+        if result.get("declined"):
+            return "No open mouth was seen in time, so no sip was given."
+        if not result.get("sip_given", True):
+            return "No sip was given."
+        return "Done."
     return "Done."

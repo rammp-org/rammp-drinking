@@ -382,13 +382,14 @@ def carry(arm: Arm, goal, label: str, **kw) -> list:
             H.grow = True
 
 
-def at_user(arm: Arm) -> bool:
-    """Whether the tool sits near or in front of drink_deliver (on the user's side of a sip delivery)."""
+def at_user(arm: Arm, q=None) -> bool:
+    """Whether the tool sits near or in front of drink_deliver (on the user's side of a sip delivery).
+    Accepts an optional joints vector q so callers after Stop/Cancel can query without triggering check()."""
     try:
         Te, Re = arm.tool(captured("drink_deliver"))
     except FileNotFoundError:
         return False
-    T0, _ = arm.tool()
+    T0, _ = arm.tool(q) if q is not None else arm.tool()
     return float(np.linalg.norm(T0 - Te)) < 0.50 and float((T0 - Te) @ axis(Re)) > -0.10
 
 
@@ -462,7 +463,10 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             log.info("    no open mouth -- not approaching; taking the drink back")
             if "back" in run:
                 step("back", 0.85, "Taking the drink back")
-                back(robot, arm, way, say=say_back)
+                try:
+                    back(robot, arm, way, say=say_back)
+                except MoveError as e2:
+                    raise MoveError("no open mouth; then taking it back: %s" % e2) from e2
             return 7
     if "wait" in run:
         step("wait", 0.4, "Waiting %.1f s before moving near mouth" % wait_s)
@@ -499,7 +503,10 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             raise
     if "back" in run:
         step("back", 0.85, "Taking the drink back")
-        back(robot, arm, way, say=say_back)
+        try:
+            back(robot, arm, way, say=say_back)
+        except MoveError as e2:
+            raise MoveError("sip ended; then taking it back: %s" % e2) from e2
         record.event("sip", seconds=float(D().sip_s), wait_s=wait_s, ended=sip_end)
     return 8 if sip_end == "not_now" else 0
 

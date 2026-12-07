@@ -35,14 +35,14 @@ def ui_rejected(ctx) -> int:
 
 
 class UiGoalRetry:
-    def _ui_on_goal_response(self, run, token, future) -> None:
+    def _ui_on_goal_response(self, run, send_future) -> None:
+        super()._ui_on_goal_response(run, send_future)
         try:
-            handle = future.result()
-        except Exception:  # noqa: BLE001
-            handle = None
-        if handle is not None and not getattr(handle, "accepted", True):
+            handle = send_future.result()
+        except Exception:  # noqa: BLE001  (a send that failed: not a rejection)
+            return
+        if handle is None or not getattr(handle, "accepted", True):
             run.drinking_ui_rejected = int(getattr(run, "drinking_ui_rejected", 0)) + 1
-        super()._ui_on_goal_response(run, token, future)
 
     def _ui_on_update_response(self, run, token, goal_handle, future) -> None:
         try:

@@ -39,7 +39,7 @@ def _load_engine():
     keep_classes = {"CancelSip", "_SipPress"}
     keep_methods = {
         "_sips", "_ask_sip", "_ask_choice", "_choice", "_back_at_hold",
-        "_pick_retryable", "_pick_loop", "_require_session", "_label",
+        "_pick_retryable", "_pick_loop", "_require_session", "_label", "_near_user",
     }
     body = []
     for n in tree.body:
@@ -99,7 +99,7 @@ class FakeCtx:
             raise Cancelled()
 
     def progress(self, phase, pct, message="", pausable=True):
-        self.progress_items.append(phase)
+        self.progress_items.append((phase, pct))
 
 
 class SipPressTests(unittest.TestCase):
@@ -170,16 +170,58 @@ class DrinkFlowTests(unittest.TestCase):
         ui = FakePanelUI(answers=["retry", "retry", "retry", "cancel"])
         ctx = FakeCtx()
         calls = [0]
+        high_pct = [0.62]
 
         def fail_pick():
             calls[0] += 1
             raise RuntimeError("missed the handle")
 
-        out = self.node._pick_loop(ctx, ui, fail_pick, stage=lambda: "grasp")
-        self.assertIsNone(out)
+        with self.assertRaises(EngineError) as cm:
+            self.node._pick_loop(ctx, ui, fail_pick, stage=lambda: "grasp", high_pct=high_pct)
+        self.assertTrue(cm.exception.recoverable)
+        self.assertEqual(cm.exception.error_code, "pickup_failed")
         self.assertEqual(calls[0], 4)
         self.assertNotIn("3 times", ui.asked[0][0])
         self.assertIn("3 times", ui.asked[2][0])
+        # Prompt progress stays monotonic at high_pct (never drops to 0.5).
+        self.assertTrue(all(p >= 0.62 for _, p in ctx.progress_items))
+
+    def test_pick_retryable_rejects_driver_abort_and_estop_during_find_or_gaze(self):
+        for st in ("find", "gaze", "grasp"):
+            self.assertFalse(self.node._pick_retryable(RuntimeError("e-stop active"), st))
+            self.assertFalse(self.node._pick_retryable(RuntimeError("driver aborted trajectory"), st))
+        self.assertTrue(self.node._pick_retryable(RuntimeError("SAM3 found no cup handle"), "find"))
+        self.assertTrue(self.node._pick_retryable(RuntimeError("missed the handle"), "grasp"))
+
+    def test_back_at_hold_rejects_failed_take_back_at_mouth(self):
+        self.node._holding = lambda: True
+        self.assertFalse(self.node._back_at_hold(RuntimeError("cancel sip; then taking it back: blocked"), "back"))
+        self.assertFalse(self.node._back_at_hold(RuntimeError("no open mouth; then taking it back: blocked"), "back"))
+        self.assertTrue(self.node._back_at_hold(RuntimeError("mouth closed during approach"), "back"))
+
+    def test_near_user_skips_check_after_cancel_and_falls_back_to_stage(self):
+        # Raw joint_sample works even when arm.q() / check() would raise Cancelled.
+        def boom():
+            raise Cancelled()
+
+        arm = types.SimpleNamespace(
+            q=boom,
+            robot=types.SimpleNamespace(joint_sample=lambda: (0.0, [0.0] * 7)),
+        )
+        # No drink_deliver pose in config -> falls back to stage.
+        self.assertTrue(self.node._near_user(arm, stage="approach"))
+        self.assertFalse(self.node._near_user(arm, stage="grasp"))
+
+    def test_ask_sip_progress_monotonic_with_high_pct(self):
+        self.node._holding = lambda: True
+        ui = FakePanelUI(answers=["sip", "put_down"])
+        ctx = FakeCtx()
+        high_pct = [0.75]
+        out = self.node._sips(ctx, ui, lambda: 0, lambda: {"put_down": True},
+                              first_immediate=True, finish_put_down=True, high_pct=high_pct)
+        self.assertEqual(out["sips"], 2)
+        self.assertEqual(len(ctx.progress_items), 2)
+        self.assertTrue(all(p >= 0.75 for _, p in ctx.progress_items))
 
     def test_pick_loop_does_not_swallow_robot_error(self):
         ui = FakePanelUI(answers=["retry"])
@@ -245,11 +287,22 @@ class TextAndGoalTests(unittest.TestCase):
         self.assertIsNone(ui_text.stopped_note(False))
         self.assertIn("near your face", ui_text.stopped_note(True, near_user=True))
         self.assertIn("Put the drink down", ui_text.stopped_note(True, near_user=False))
+        # drink Done wording distinguishes timeout (declined) from Not now / Cancel sip / failed sip
+        self.assertIn("No open mouth was seen in time",
+                      ui_text.done("drink", {"sip_given": False, "sips": 0, "declined": True, "put_down": True}))
+        self.assertNotIn("No open mouth",
+                         ui_text.done("drink", {"sip_given": False, "sips": 0, "put_down": True}))
+        self.assertIn("No sip was given",
+                      ui_text.done("drink", {"sip_given": False, "sips": 0, "put_down": True}))
+        self.assertNotIn("No open mouth",
+                         ui_text.done("drink", {"sip_given": False, "sips": 0}))
 
     def test_ui_rejected_counts_rejected_goals(self):
+        seen = []
+
         class Base:
-            def _ui_on_goal_response(self, run, token, future):
-                pass
+            def _ui_on_goal_response(self, run, send_future):
+                seen.append((run, send_future))
 
         class Eng(ui_goal.UiGoalRetry, Base):
             pass
@@ -258,10 +311,13 @@ class TextAndGoalTests(unittest.TestCase):
         ctx = types.SimpleNamespace(_run=run)
         eng = Eng()
         self.assertEqual(ui_goal.ui_rejected(ctx), 0)
-        eng._ui_on_goal_response(run, b"t", types.SimpleNamespace(result=lambda: types.SimpleNamespace(accepted=False)))
+        f1 = types.SimpleNamespace(result=lambda: types.SimpleNamespace(accepted=False))
+        f2 = types.SimpleNamespace(result=lambda: types.SimpleNamespace(accepted=True))
+        eng._ui_on_goal_response(run, f1)
         self.assertEqual(ui_goal.ui_rejected(ctx), 1)
-        eng._ui_on_goal_response(run, b"t", types.SimpleNamespace(result=lambda: types.SimpleNamespace(accepted=True)))
+        eng._ui_on_goal_response(run, f2)
         self.assertEqual(ui_goal.ui_rejected(ctx), 1)
+        self.assertEqual(len(seen), 2)
 
 
 if __name__ == "__main__":

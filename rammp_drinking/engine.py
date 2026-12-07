@@ -260,14 +260,21 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             pass
 
     @staticmethod
-    def _near_user(arm) -> bool | None:
+    def _near_user(arm, stage: str = "") -> bool | None:
         if arm is None:
-            return None
+            return stage in ("present", "look", "wait", "approach", "sip", "back") if stage else None
         try:
             from rammp_drinking.actions import at_user
-            return at_user(arm)
+            import numpy as np
+            # Read raw joints without calling robot.check() so this still works after Stop sets ctx.cancelled()
+            q = None
+            sample = getattr(getattr(arm, "robot", None), "joint_sample", None)
+            if callable(sample):
+                _, raw, _ = sample()
+                q = [float(v) for v in np.degrees(raw)]
+            return at_user(arm, q=q)
         except Exception:  # noqa: BLE001
-            return None
+            return stage in ("present", "look", "wait", "approach", "sip", "back") if stage else None
 
     def _execute(self, action_id, params, ctx):
         if self.mock:                                        # (no hardware: the actions' results, nothing moves)
@@ -380,9 +387,14 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 if press is not None:
                     press.close()
                 self._carry = None
-                step("back", 0.85, "Taking the drink back")
-                actions.back(robot, arm, config.session().get("to_deliver"),
-                             say=lambda text: step("back", 0.85, text))
+                step("back", 0.85 if action_id != "drink" else 0.74, "Taking the drink back")
+                actions.user_boxes_from_last_mouth(arm)
+                try:
+                    actions.back(robot, arm, config.session().get("to_deliver"),
+                                 say=lambda text: step("back", 0.85 if action_id != "drink" else 0.74, text))
+                except MoveError as e2:
+                    raise MoveError("cancel sip; then taking it back: %s" % e2) from e2
+                scene.measured_mouth(None)
                 return 8
             finally:
                 if press is not None:
@@ -405,27 +417,24 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             arm = Arm(robot, held=Gripper())
             actions.recover(robot, arm, say=lambda text: step("setup", 0.05, text))
             if action_id == "pick_up_drink":
-                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0])
-                if picked is None:
-                    return {"holding": False, "cancelled": True}
+                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct)
                 self._write_holding(ctx, picked)
                 return picked
             if action_id == "give_sip":
-                return self._sips(ctx, ui, do_sip, do_put_down, stage=lambda: stage[0])
+                return self._sips(ctx, ui, do_sip, do_put_down, stage=lambda: stage[0], high_pct=high_pct)
             if action_id == "drink":
-                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0])
-                if picked is None:
-                    return {"sip_given": False, "put_down": False, "cancelled": True}
+                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct)
                 self._write_holding(ctx, picked)
                 out = self._sips(ctx, ui, do_sip, do_put_down, stage=lambda: stage[0],
-                                 first_immediate=True, finish_put_down=True)
+                                 first_immediate=True, finish_put_down=True, high_pct=high_pct)
                 out["cup_xyz_m"] = picked.get("cup_xyz_m")
                 return out
             return do_put_down()
 
         try:
             result = ui.motion(f"{label}: the arm is moving.", do_work,
-                               stopped_note=lambda: ui_text.stopped_note(self._holding(), self._near_user(arm)))
+                               stopped_note=lambda: ui_text.stopped_note(self._holding(),
+                                                                         self._near_user(arm, stage[0])))
         except Cancelled:
             raise
         except EngineError as error:
@@ -466,20 +475,22 @@ class Drinking(UiGoalRetry, CapabilityEngine):
     @staticmethod
     def _pick_retryable(error: Exception, stage: str) -> bool:
         """A pick-up failure that left the gripper empty and clear of the cup (handle not found, missed, seat/insert
-        guard backed out): safe to offer Try again / Cancel instead of terminating the action."""
+        guard backed out): safe to offer Try again / Cancel instead of terminating the action. Never matches e-stops,
+        driver aborts, or planner/robot errors (even during gaze/find)."""
         if type(error).__name__ in ("CupLost", "RobotError", "EngineError", "FileNotFoundError"):
             return False
-        if stage in ("find", "gaze"):
-            return True
         msg = str(error)
         return any(k in msg for k in (
             "missed the handle", "not seated in the handle", "met the handle on the way in",
             "not lined up with the handle's window", "handle's face is", "no opening like the handle",
-            "SAM3 found no handle", "out of the arm's reach",
+            "SAM3 found no", "no handle", "no usable handle", "out of the arm's reach",
+            "not enough depth", "too few depth points", "handle mask is filled",
         ))
 
-    def _pick_loop(self, ctx, ui, pick_fn, stage=lambda: "") -> dict | None:
-        """Run pick_fn(); on a clean empty-gripper failure with a connected UI, offer Try again / Cancel."""
+    def _pick_loop(self, ctx, ui, pick_fn, stage=lambda: "", high_pct: list | None = None) -> dict:
+        """Run pick_fn(); on a clean empty-gripper failure with a connected UI, offer Try again / Cancel.
+        If the user cancels or the prompt times out, raises EngineError(..., recoverable=True) instead of
+        returning success."""
         C = self._choice()
         tries = 0
         while True:
@@ -499,17 +510,20 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 except Exception:  # noqa: BLE001
                     pass
                 text = ui_text.pick_retry(code, str(e), tries=tries)
-                tapped = self._ask_choice(ctx, ui, text, [TRY_PICK_BUTTON, CANCEL_PICK_BUTTON], C, phase="pick_retry")
+                tapped = self._ask_choice(ctx, ui, text, [TRY_PICK_BUTTON, CANCEL_PICK_BUTTON], C,
+                                          phase="pick_retry", high_pct=high_pct)
                 if tapped != "retry":
-                    return None
+                    raise EngineError(code, str(e), recoverable=True) from e
 
-    def _ask_choice(self, ctx, ui, text: str, buttons: list, C: dict, phase: str = "choice") -> str | None:
+    def _ask_choice(self, ctx, ui, text: str, buttons: list, C: dict, phase: str = "choice",
+                    high_pct: list | None = None) -> str | None:
         """Poll RunUI.ask() with orchestrator heartbeats and timeout."""
         valid = {b["button_id"] for b in buttons}
         wait, start = RESEND_S, time.monotonic()
+        pct = high_pct[0] if high_pct is not None else 0.5
         while True:
             ctx.checkpoint()
-            ctx.progress(phase, 0.5, "Waiting for user choice", pausable=False)
+            ctx.progress(phase, pct, "Waiting for user choice", pausable=False)
             t0 = time.monotonic()
             left = C["timeout_s"] - (t0 - start)
             tapped = ui.ask(text, buttons, timeout_s=max(0.0, min(wait, left)))
@@ -530,7 +544,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     timeout_s=float(C.get("timeout_s", 120.0)))
 
     def _sips(self, ctx, ui, sip, put_down, stage=lambda: "", first_immediate: bool = False,
-              finish_put_down: bool = False) -> dict:
+              finish_put_down: bool = False, high_pct: list | None = None) -> dict:
         """Run sip() as often as requested, then put_down() when Put the cup down is tapped or timeout_s elapses.
         first_immediate=True (used by `drink`): goes straight into the first sip without a redundant pre-sip prompt.
         finish_put_down=True (used by `drink`): always ends with put_down() even when choice is off or no UI."""
@@ -540,7 +554,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             if last is None and first_immediate:
                 choice = "sip"
             elif C["use"]:
-                choice = self._ask_sip(ctx, ui, last, C, failed)
+                choice = self._ask_sip(ctx, ui, last, C, failed, high_pct=high_pct)
             else:
                 choice = "sip" if last is None else ("put_down" if finish_put_down else None)
             if choice is None and finish_put_down:
@@ -593,7 +607,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         return (stage == "back" and "then taking it back" not in str(error)
                 and type(error).__name__ not in ("CupLost", "RobotError", "EngineError") and self._holding())
 
-    def _ask_sip(self, ctx, ui, last, C: dict, failed: str | None = None) -> str | None:
+    def _ask_sip(self, ctx, ui, last, C: dict, failed: str | None = None, high_pct: list | None = None) -> str | None:
         """"sip" or "put_down", as tapped on the engine's own panel (rammp_feeding's start_meal way: re-asked every
         poll_s, each after a progress heartbeat, under the orchestrator's 120 s silence watchdog; the first wait
         RESEND_S, then the question sent again, once: an update just after its goal's accept is refused). Nothing
@@ -602,9 +616,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         buttons = [RETRY_BUTTON if last == "failed" else ANOTHER_BUTTON if last else SIP_BUTTON, PUT_DOWN_BUTTON]
         text = ui_text.sip_choice(last, failed)
         wait, start = RESEND_S, time.monotonic()
+        pct = high_pct[0] if high_pct is not None else (0.05 if last is None else 0.95)
         while True:
             ctx.checkpoint()
-            ctx.progress("choice", 0.05 if last is None else 0.95, "Waiting for a choice: a sip or the cup put down",
+            ctx.progress("choice", pct, "Waiting for a choice: a sip or the cup put down",
                          pausable=False)
             t0 = time.monotonic()
             left = C["timeout_s"] - (t0 - start)
@@ -664,7 +679,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if ui.user_stopped:
             return
         held = self._holding()
-        near = self._near_user(arm) if held else None
+        near = self._near_user(arm, stage) if held else None
         self._notice_due(ctx, "failed")
         ui.error(ui_text.failure(code, str(error), held=held, near_user=near) if isinstance(error, EngineError)
                  else ui_text.unexpected(error, held=held, near_user=near))
@@ -758,7 +773,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     self._mock_holding = False
                     self._write_put_down(ctx, {"put_down": True})
                     return {"put_down": True}
-                return self._sips(ctx, ui, mock_sip, mock_put)
+                return self._sips(ctx, ui, mock_sip, mock_put, high_pct=high_pct)
             # drink: full continuous mock flow
             _fake_move("Picking up the cup", 0.15, 0.35)
             self._mock_holding = True
@@ -773,7 +788,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 self._mock_holding = False
                 self._write_put_down(ctx, {"put_down": True})
                 return {"put_down": True}
-            return self._sips(ctx, ui, mock_sip, mock_put, first_immediate=True, finish_put_down=True)
+            return self._sips(ctx, ui, mock_sip, mock_put, first_immediate=True, finish_put_down=True,
+                              high_pct=high_pct)
 
         result = ui.motion(f"{label} (mock).", do_work)
         ctx.progress(action_id, 1.0, "Done (mock)", pausable=False)
