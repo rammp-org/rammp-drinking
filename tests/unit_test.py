@@ -120,12 +120,39 @@ class Window(unittest.TestCase):
         top = c + rng.uniform(-0.044, 0.044, 900)[:, None] * a - rng.uniform(0, 0.014, 900)[:, None] * n + [0, 0, 0.1]
         back = c - 0.08 * n + rng.uniform(-0.03, 0.03, (300, 3))           # a fat mask's background
         pts = np.vstack([face, top, back]) + rng.normal(0, 0.002, (2700, 3))
-        first = Rotation.from_euler("z", 15, degrees=True).apply(n) + [0, 0, 0.3]   # a first normal 15 deg off, tilted
-        p, R = front_face(pts, c + 0.4 * n + [0, 0, 0.3], first)
+        p, R, layer = front_face(pts, c + 0.4 * n + [0, 0, 0.3])
         self.assertGreater(R[:, 2] @ n, math.cos(math.radians(1.0)))
         self.assertLess(abs(float((p - c) @ n)), 0.0015)
         self.assertTrue(np.allclose(R[:, 0], [0, 0, 1]))
         self.assertAlmostEqual(np.linalg.det(R), 1.0, places=6)
+        self.assertGreater(layer["points"], 1400)                           # the face's 1500, its layer's spread
+        self.assertLess(layer["std_mm"], 3.0)
+
+    def test_the_front_face_with_flying_pixels_past_its_post_wherever_the_cup_stands(self):
+        """Snorlax 2026-12-07: the face's depth moved ~1 cm with where the cup stood. From drink_gaze (the camera at
+        0.32 0.45 0.52), the handle's window frame (107 x 64 mm, 12 mm posts) facing the arm at x 0.55 and 0.65, and
+        flying pixels on the camera's rays just past its outer post, between the face and the table 0.15 m behind: the
+        plane through all the points turns 30-40 deg off the face (more, further away), and a sweep round it put the
+        face 8-9 mm off at 0.65. Within 2 mm at both."""
+        from rammp_drinking.handle import front_face
+        o = np.array([0.322, 0.451, 0.517])
+        yaw = math.radians(175.0)
+        n, a, up = np.array([math.cos(yaw), math.sin(yaw), 0.0]), np.array([-math.sin(yaw), math.cos(yaw), 0.0]), \
+            np.array([0.0, 0.0, 1.0])
+        for x in (0.55, 0.65):
+            rng = np.random.default_rng(3)
+            c = np.array([x, 0.44, 0.26])
+            u, v = rng.uniform(-0.044, 0.044, 6000), rng.uniform(-0.066, 0.066, 6000)
+            ring = (np.abs(u) > 0.032) | (np.abs(v) > 0.0535)
+            face = c + u[ring, None] * a + v[ring, None] * up
+            e = c + (0.044 + rng.uniform(0, 0.02, 3000))[:, None] * a + rng.uniform(-0.066, 0.066, 3000)[:, None] * up
+            ray = (e - o) / np.linalg.norm(e - o, axis=1)[:, None]
+            fly = e + ray * rng.uniform(0.0, 0.15, 3000)[:, None]
+            pts = np.vstack([face, fly]) + rng.normal(0, 0.0015, (len(face) + 3000, 3))
+            p, R, layer = front_face(pts, o)
+            self.assertGreater(R[:, 2] @ n, math.cos(math.radians(1.5)), x)
+            self.assertLess(abs(float((p - c) @ R[:, 2])), 0.002, x)
+            self.assertGreater(layer["points"], len(face) * 0.9, x)
 
     def _window(self, mask):
         import types

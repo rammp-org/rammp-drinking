@@ -86,17 +86,24 @@ def _holes(mask: np.ndarray):
     return cv2.connectedComponentsWithStats(((hull > 0) & (m == 0)).astype(np.uint8), connectivity=4)
 
 
-def front_face(pts: np.ndarray, camera_at: np.ndarray, n: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(a point on it, base <- handle R) of the handle's front face, the cup standing: the plane upright (x straight up)
-    whose densest 6 mm layer of the points is densest, turned up to 25 deg either way from n (a first normal) -- the top
-    faces seen from above, the posts' sides and a fat mask's background are other layers -- then refit through that
-    layer (its line seen from above), twice."""
-    n = np.array([n[0], n[1], 0.0])
-    if np.linalg.norm(n) < 1e-3:
-        raise ValueError("the handle's face is level -- not a cup standing on the table")
-    yaw0 = np.arctan2(n[1], n[0])
+FACE_SWEEP_DEG = 60.0     # front_face: the face's normal this far either way (seen from above) from the camera's direction
+
+
+def front_face(pts: np.ndarray, camera_at: np.ndarray) -> tuple[np.ndarray, np.ndarray, dict]:
+    """(a point on it, base <- handle R, its layer) of the handle's front face, the cup standing: the plane upright (x
+    straight up) whose densest 6 mm layer of the points is densest, turned up to FACE_SWEEP_DEG either way from the
+    camera's direction (seen from above, from the points' median) -- the top faces seen from above, the posts' sides
+    and a fat mask's background are other layers -- then refit through that layer (its line seen from above), twice.
+    The sweep is centred on the camera, not on the plane through all the points: flying pixels past a post's edge (on
+    the camera's rays, between the face and the table behind) turn that plane 30-40 deg off the face from drink_gaze,
+    more the further the cup stands, out of a narrower sweep round it (a face 8-9 mm off at x 0.65). The layer: its
+    points, and their spread along the normal (std, 5-95% width, mm)."""
+    look = np.asarray(camera_at, float) - np.median(pts, 0)
+    if np.linalg.norm(look[:2]) < 1e-3:
+        raise ValueError("the camera straight above the handle -- its face not seen")
+    yaw0 = np.arctan2(look[1], look[0])
     best = None
-    for yaw in yaw0 + np.radians(np.arange(-25.0, 25.25, 0.5)):
+    for yaw in yaw0 + np.radians(np.arange(-FACE_SWEEP_DEG, FACE_SWEEP_DEG + 0.25, 0.5)):
         m = np.array([np.cos(yaw), np.sin(yaw), 0.0])
         s = pts @ m
         hist, edges = np.histogram(s, bins=np.arange(s.min(), s.max() + 0.004, 0.002))
@@ -113,8 +120,11 @@ def front_face(pts: np.ndarray, camera_at: np.ndarray, n: np.ndarray) -> tuple[n
         s0 = float(c @ n)
     if n @ (camera_at - c) < 0:
         n = -n
+    d = 1000.0 * (pts[np.abs(pts @ n - c @ n) < 0.005] - c) @ n
+    lo, hi = np.percentile(d, [5, 95])
     x = np.array([0.0, 0.0, 1.0])
-    return c, np.stack([x, np.cross(n, x), n], 1)
+    return c, np.stack([x, np.cross(n, x), n], 1), dict(points=int(len(d)), of=int(len(pts)),
+                                                       std_mm=round(float(d.std()), 2), width_mm=round(float(hi - lo), 2))
 
 
 def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m) -> np.ndarray:
@@ -223,7 +233,7 @@ def find(robot, arm, out: Path | None = None) -> Handle:
     dets = robot.detect("camera", [str(p) for p in H.prompts], float(H.score_threshold))
     W, uv, _ = world_points(arm.cam, arm, Dm, q)
     o, _ = scene.camera_pose(arm, q)
-    best, why = None, "SAM3 found no handle (%s)" % ", ".join(H.prompts)
+    best, why, face = None, "SAM3 found no handle (%s)" % ", ".join(H.prompts), None
     for d in sorted(dets, key=lambda d: -d.score):
         pts = W[_in(d.mask, uv)]
         if len(pts):
@@ -249,7 +259,11 @@ def find(robot, arm, out: Path | None = None) -> Handle:
             continue
         if H.get("window_m", None) is not None:        # the window's measured size: its front face and its window
             try:
-                p, R = front_face(pts, o, R[:, 2])
+                p, R, face = front_face(pts, o)
+                log.info("  the handle's front face: %d of its %d points in its 10 mm layer, spread %.1f mm std, %.1f mm "
+                         "5-95%%, its normal %.0f deg round from the camera's", face["points"], face["of"],
+                         face["std_mm"], face["width_mm"], np.degrees(np.arccos(np.clip(
+                             R[:2, 2] @ (o - p)[:2] / max(1e-9, np.linalg.norm((o - p)[:2])), -1.0, 1.0))))
                 p = window(d.mask, arm, q, p, R, H.window_m)
             except ValueError as e:
                 why = str(e)
@@ -263,6 +277,7 @@ def find(robot, arm, out: Path | None = None) -> Handle:
         best = Handle(p, R, len(pts), float(d.score), size)
         break
     record.save_json(out, "handle.json", dict(handle=None if best is None else best.to_json(), why=None if best else why,
+                                              front_face=face if best is not None else None,
                                               detections=[dict(label=d.label, score=d.score, box=d.box) for d in dets]))
     if best is None:
         raise RuntimeError(why)
