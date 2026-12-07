@@ -24,7 +24,7 @@ rammp-feeding's `config/machines/snorlax.yaml` holds the rest of the site file.
 | `drinking.grasp.gripper_force`, `gripper_speed`, `release_speed` | 0.2, 0.2, 0.2 | |
 | `drinking.grasp.approach_mps` | 0.010 | |
 | `drinking.grasp.rise_m` | 0.20 | |
-| `drinking.grasp.seat.max_up_n` | 10.0 | The upward-push reading rejected good grasps at the earlier 3.0 (the default is 2.0). The stop band, not the push, decides the seat here. |
+| `drinking.grasp.seat.max_up_n` | 10.0 | The upward-push reading rejected good grasps at the earlier 3.0. The default is now null (not judged): seated picks read −1.6 to +4.1 N by insert depth. The stop band decides the seat, `lift_check` (still) the carry. |
 | `drinking.lift_check.use` | false | Off until the `still` variant (#30) has been validated on the robot. |
 | `drinking.set_down.use` | true | |
 | `drinking.stand` | `{use: true, fork_above_rim_m: 0.20, fork_radius_m: 0.012, padding_m: 0.0}` | A padded keep-out refused a put-down once the holder stood nearer. |

@@ -29,7 +29,7 @@ DEFAULTS = {
     "arm_shape": dict(use=True, min_margin_deg=28.0, seeds=80, spread_deg=35.0),
     "centre_check": dict(use=False, camera_offset_m=0.006, tol_m=0.002, max_corrections=2, hsv_min=[95, 120, 60],
                          hsv_max=[125, 255, 255]),
-    "seat": dict(use=True, stop_min=0.49, stop_max=0.545, max_up_n=2.0, shallow_min=0.72, deep_min=0.79,
+    "seat": dict(use=True, stop_min=0.49, stop_max=0.545, max_up_n=None, shallow_min=0.72, deep_min=0.79,
                  retry=dict(use=True, jiggle_tries=3, step_m=0.004, fine_step_m=0.002, max_tries=3, max_shift_m=0.008)),
 }
 INSERT_GUARD_N = 2.5
@@ -179,7 +179,7 @@ def seat_verdict(at: float | None, push_n: float | None, S) -> tuple[bool, str, 
         return True, "unchecked", "no gripper position served: the seat not checked"
     lo, hi = float(S.get("stop_min", 0.49)), float(S.get("stop_max", 0.545))
     deep, shallow = float(S.get("deep_min", 0.79)), float(S.get("shallow_min", 0.72))
-    up = S.get("max_up_n", 2.0)
+    up = S.get("max_up_n", None)
     band = "seated is %.2f-%.3g" % (lo, hi)
     if lo <= at <= hi:
         if up is not None and push_n is not None and push_n > float(up):

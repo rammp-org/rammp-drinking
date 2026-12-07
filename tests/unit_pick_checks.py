@@ -78,7 +78,7 @@ class Defaults(unittest.TestCase):
         self.assertEqual((G.arm_shape.use, G.arm_shape.min_margin_deg), (True, 28.0))
         self.assertEqual((G.centre_check.use, G.centre_check.tol_m, G.centre_check.max_corrections), (False, 0.002, 2))
         self.assertEqual(G.insert_guard_n, 2.5)
-        self.assertEqual((G.seat.use, G.seat.stop_min, G.seat.stop_max, G.seat.max_up_n), (True, 0.49, 0.545, 2.0))
+        self.assertEqual((G.seat.use, G.seat.stop_min, G.seat.stop_max, G.seat.max_up_n), (True, 0.49, 0.545, None))
         import yaml
         own = yaml.safe_load(config.DEFAULTS.read_text())["drinking"]["grasp"]["centre_check"]
         self.assertEqual(own["camera_offset_m"], 0.006)              # (the test site sets 0: its camera is exact)
@@ -155,9 +155,16 @@ class Seat(unittest.TestCase):
             self.assertEqual(self.kind(at), (False, "missed"), at)
 
     def test_pushing_up_on_the_handle_is_not_seated(self):
-        self.assertEqual(self.kind(0.53, 2.4), (False, "pushing"))
-        self.assertEqual(self.kind(0.53, 1.9), (True, "seated"))
-        self.assertEqual(self.kind(0.53, None), (True, "seated"))      # (no force read: the stop alone)
+        S = dict(self.S, max_up_n=2.0)                                  # (a site that judges the push)
+        self.assertEqual(pick_checks.seat_verdict(0.53, 2.4, S)[:2], (False, "pushing"))
+        self.assertEqual(pick_checks.seat_verdict(0.53, 1.9, S)[:2], (True, "seated"))
+        self.assertEqual(pick_checks.seat_verdict(0.53, None, S)[:2], (True, "seated"))   # (no force read: the stop)
+
+    def test_snorlaxs_seated_picks_whatever_they_push(self):
+        # Snorlax 2026-12-07: every seated pick stopped at 0.53; the opened fingers' push up on the tool by insert
+        # depth (z 0.022 at x 0.58, then x 0.62-0.63; 0.017; 0.012). The +3.9 N pick carried the can.
+        for push in (-0.3, -1.5, -1.6, -0.8, 0.9, -0.3, 2.0, 2.0, 4.1, 2.8, 3.9):
+            self.assertEqual(self.kind(0.53, push), (True, "seated"), push)
 
     def test_no_position_served_is_not_judged(self):
         self.assertEqual(self.kind(None), (True, "unchecked"))
@@ -345,13 +352,14 @@ class SeatOnTheArm(unittest.TestCase):
         self.assertIn("push_n", config.session())                    # (the push read for the seat)
 
     def test_pushing_up_is_refused(self):
-        sc, robot, arm = fresh()
-        actions.pick_up(robot, arm, gripper(0.53), stop_after="top")
-        grip = gripper(0.53)
-        opened = [float(cfg.drinking.grasp.gripper_open)]
-        robot.wrench_fn = lambda r: np.r_[0, 0, 2.6 if grip.calls[-1:] == opened else 0.0, 0, 0, 0]
-        with self.assertRaisesRegex(MoveError, "not seated in the handle \\(pushing\\).* 2.6 N up"):
-            actions.pick_up(robot, arm, grip, start_at="hold", stop_after="hold")
+        with setting({"drinking.grasp.seat.max_up_n": 2.0}):
+            sc, robot, arm = fresh()
+            actions.pick_up(robot, arm, gripper(0.53), stop_after="top")
+            grip = gripper(0.53)
+            opened = [float(cfg.drinking.grasp.gripper_open)]
+            robot.wrench_fn = lambda r: np.r_[0, 0, 2.6 if grip.calls[-1:] == opened else 0.0, 0, 0, 0]
+            with self.assertRaisesRegex(MoveError, "not seated in the handle \\(pushing\\).* 2.6 N up"):
+                actions.pick_up(robot, arm, grip, start_at="hold", stop_after="hold")
 
     def test_off_is_as_before(self):
         sc, robot, arm = fresh()
@@ -468,14 +476,15 @@ class Jiggle(unittest.TestCase):
             actions.pick_up(robot, arm, openings(0.62), stop_after="hold")
 
     def test_pushing_is_not_jiggled(self):
-        sc, robot, arm = fresh()
-        actions.pick_up(robot, arm, gripper(0.53), stop_after="top")
-        opened = [float(cfg.drinking.grasp.gripper_open)]
-        grip = openings(0.53)
-        robot.wrench_fn = lambda r: np.r_[0, 0, 2.6 if grip.calls[-1:] == opened else 0.0, 0, 0, 0]
-        with self.assertRaisesRegex(MoveError, "\\(pushing\\): "):
-            actions.pick_up(robot, arm, grip, start_at="hold", stop_after="hold")
-        self.assertEqual(grip.calls.count(opened[0]), 1)
+        with setting({"drinking.grasp.seat.max_up_n": 2.0}):
+            sc, robot, arm = fresh()
+            actions.pick_up(robot, arm, gripper(0.53), stop_after="top")
+            opened = [float(cfg.drinking.grasp.gripper_open)]
+            grip = openings(0.53)
+            robot.wrench_fn = lambda r: np.r_[0, 0, 2.6 if grip.calls[-1:] == opened else 0.0, 0, 0, 0]
+            with self.assertRaisesRegex(MoveError, "\\(pushing\\): "):
+                actions.pick_up(robot, arm, grip, start_at="hold", stop_after="hold")
+            self.assertEqual(grip.calls.count(opened[0]), 1)
 
 
 class FastApproach(unittest.TestCase):
