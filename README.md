@@ -14,7 +14,7 @@ the mouth. It shares feeding's state folder: one site file, one table, one wrist
 needs the gripper empty: the fork comes out first (by hand, or by rammp-feeding's put_down_fork where it hangs on a
 stand) and goes back after (pick_up_fork).
 
-**Version 0.2.11:** `ghcr.io/rammp-org/rammp-drinking:0.2.11` (GHCR, arm64; also `:latest` and `:sha-<commit>`), with
+**Version 0.2.12:** `ghcr.io/rammp-org/rammp-drinking:0.2.12` (GHCR, arm64; also `:latest` and `:sha-<commit>`), with
 rammp-feeding's source at the Dockerfile's `FEEDING_REF` vendored in, for the arm stack's 2.0 generation
 (kinova-gen3-ros2 2.0.0, rammp-curobo 2.1.0's interfaces). CI tags each merge to main with package.xml's version, so every PR that
 changes the image bumps it (package.xml and setup.py), or the merge overwrites the previous version's tag.
@@ -62,6 +62,7 @@ rammp_drinking/  engine.py (the node)  cli.py (the rammp-drink command)  actions
                  handle.py (the handle and the grasp)  mug.py (the cup and the planner's world)  config.py
 config/          drinking.yaml (every tuned value), machines/template.yaml
 launch/  tests/
+tools/drink-op/  the hand-run Snorlax pick's bench scripts (2026-12-07; replaced by the engine's pick since #30)
 ```
 
 ## Build and test

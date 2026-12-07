@@ -3,5 +3,6 @@ export default {
   index: 'Introduction',
   porting: 'Deployment checklist',
   interface: 'Interface reference',
-  'ui-runbook': 'Drinking from the UI'
+  'ui-runbook': 'Drinking from the UI',
+  'snorlax-site': "Snorlax's site values"
 }
