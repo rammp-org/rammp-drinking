@@ -477,12 +477,15 @@ class WorldVia(unittest.TestCase):
         push(robot, w)
         return got[0], robot.world_pushed
 
-    def test_the_default_writes_the_file_as_before(self):
+    def test_the_default_uses_update_scene_and_file_fallback_works(self):
         import yaml
-        self.assertEqual(cfg.planner.world_via, "file")
+        self.assertEqual(cfg.planner.world_via, "update_scene")
         w = world(0.01, self.h, 0.03)
-        text, pushed = self.pushed(w, "file")
-        self.assertEqual((text, pushed), (yaml.safe_dump(w), True))
+        boxes, pushed = self.pushed(w, "update_scene")
+        self.assertTrue(pushed)
+        self.assertIn("drinking_cup", [b["name"] for b in boxes])
+        text, pushed_f = self.pushed(w, "file")
+        self.assertEqual((text, pushed_f), (yaml.safe_dump(w), True))
 
     def test_the_reach_and_the_sip_reach_the_planner_the_same_either_way(self):
         import yaml
