@@ -148,15 +148,14 @@ def stand_obstacles(grow: tuple[float, float, float] | None = None, clear_of=(),
             rad = float(r) + 0.005
             z_top_p, z_bot_p = z_top + wpad, z_bot - wpad
             if z_bot_p - down - rad <= float(pt[2]) <= z_top_p + u + rad:
+                if float(pt[2]) > z_top_p and _footprint_gap(o, pt, pad=wpad) < rad:
+                    u = min(u, max(0.0, float(pt[2]) - rad - z_top_p))
                 dz_top = float(pt[2]) - (z_top_p + u)
                 dz_bot = (z_bot_p - down) - float(pt[2])
                 dz = max(0.0, dz_top, dz_bot)
                 r_xy = math.sqrt(max(0.0, rad * rad - dz * dz))
                 if r_xy > 0.0:
-                    if float(pt[2]) - rad > z_top_p and _footprint_gap(o, pt, pad=wpad) < rad:
-                        u = min(u, max(0.0, float(pt[2]) - rad - z_top_p))
-                    else:
-                        a = min(a, _max_grow_xy(o, pt, r_xy, pad=wpad))
+                    a = min(a, _max_grow_xy(o, pt, r_xy, pad=wpad))
         if a < across or u < up:
             log.info("    the planner's %s grown %.0f mm across / %.0f mm up (not %.0f / %.0f): start/goal arm clear",
                      o["name"], 1000 * max(a, 0.0), 1000 * max(u, 0.0), 1000 * across, 1000 * up)

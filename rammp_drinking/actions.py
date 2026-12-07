@@ -523,7 +523,8 @@ def user_boxes_from_last_mouth(arm: Arm) -> bool:
     Te, Re = arm.tool(q_del)
     ax = m - (Te + Re @ np.asarray(D().mug.tip_in_tool_m, float))
     axis_xy = [float(ax[0]), float(ax[1]), 0.0]
-    # Guard against stale last_mouth.json engulfing drink_deliver itself (cuRobo would fail IK_FAIL on the swing)
+    scene.measured_mouth(m, axis_xy)
+    log.info("    the user's boxes for the swing: the last mouth (%.3f %.3f %.3f), %.0f s old", *m, age)
     obs = scene.user_obstacles(m, axis_xy)
     if obs:
         from rammp_drinking.mug import _arm_spheres_at, _boxes
@@ -541,11 +542,10 @@ def user_boxes_from_last_mouth(arm: Arm) -> bool:
             gaps = sphere_box_clearance(np.asarray(pts, float)[None], np.asarray(rads, float), c, r_mat, half + pad)
             worst = float(gaps.min())
             if worst < 0.0:
-                log.warning("    skipping stale last_mouth user boxes (%.0f s old): overlaps drink_deliver by %.0f mm",
-                            age, -1000.0 * worst)
-                return False
-    scene.measured_mouth(m, axis_xy)
-    log.info("    the user's boxes for the swing: the last mouth (%.3f %.3f %.3f), %.0f s old", *m, age)
+                bi = int(np.unravel_index(int(np.argmin(gaps)), gaps.shape)[-1])
+                raise MoveError("cannot swing to drink_deliver: the user's %s (from last_mouth.json, %.0f s old) "
+                                "overlaps drink_deliver by %.0f mm -- move clear or re-capture drink_deliver"
+                                % (names[bi], age, -1000.0 * worst))
     return True
 
 

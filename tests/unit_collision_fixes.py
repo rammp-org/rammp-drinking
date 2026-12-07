@@ -3,7 +3,8 @@
 - stand_obstacles vertical `up` growth trimming when tool/sphere is directly above stand
 - Mug.push_world(robot, goal=goal) and stepped grow_scale
 - actions.carry stepped fallback (1.0 -> 0.5 -> 0.0) restoring grow/grow_scale in finally
-- actions.user_boxes_from_last_mouth skipping stale mouth boxes that overlap drink_deliver
+- actions.user_boxes_from_last_mouth keeping user boxes and raising MoveError when they overlap drink_deliver
+- stand_obstacles diagonal-above-top sphere trimming (trims u then a so sphere stays clear)
 - planner_wait re-pushing robot._repush_world after a planner "busy" response
 (python3 tests/unit_collision_fixes.py)"""
 
@@ -24,7 +25,7 @@ from rammp_drinking.mug import Mug, stand_obstacles, world  # noqa: E402
 from cup_robot import CupRobot, CupScene  # noqa: E402
 from planner_world import from_file, rotation  # noqa: E402
 from rammp_feeding import config as feeding_config, scene  # noqa: E402
-from rammp_feeding.arm import Arm, PlanError  # noqa: E402
+from rammp_feeding.arm import Arm, MoveError, PlanError  # noqa: E402
 from rammp_feeding.config import state_dir  # noqa: E402
 from rammp_feeding.geometry import sphere_box_clearance  # noqa: E402
 
@@ -88,6 +89,31 @@ class DrinkingCollisionFixesTests(unittest.TestCase):
         new_top = col["position"][2] + col["dims"][2] / 2.0
         self.assertLessEqual(new_top, z_top + 0.04 - 0.004)  # trimmed below sphere bottom
 
+    def test_stand_obstacles_trims_diagonal_above_top_edge_sphere(self):
+        """A sphere diagonally above the padded top edge (z > z_top + wpad, gap < rad) must trim u first,
+        then recompute dz_top and trim a so the sphere stays clear of the grown padded box."""
+        from rammp_feeding.geometry import rpy_matrix
+        f = state_dir() / "utensil_state.json"
+        f.write_text(json.dumps(dict(holding=False, stand=dict(
+            centre=[0.6, 0.0, 0.27], long_axis=[0.0, 1.0, 0.0], size_m=[0.031, 0.058], depth_m=0.046))))
+        plain = {o["name"]: o for o in stand_obstacles()}
+        col0 = plain["fork_standing"]
+        wpad = float(cfg.get("planner.world_padding_m", 0.02) or 0.0)
+        z_top_p = float(col0["position"][2]) + float(col0["dims"][2]) / 2.0 + wpad
+        half_x_p = float(col0["dims"][0]) / 2.0 + wpad
+        # Place sphere diagonally above the padded +X top edge: 50 mm above z_top_p, 50 mm past half_x_p.
+        # Distance to ungrown padded box = hypot(50, 50) = 70.7 mm > rad (65 mm), so it is outside ungrown box,
+        # but with old code (which checked pt[2] - rad > z_top_p), u was never trimmed and sphere penetrated by 15 mm!
+        pt = np.array([float(col0["position"][0]) + half_x_p + 0.050, float(col0["position"][1]), z_top_p + 0.050])
+        r = 0.060
+        grown = {o["name"]: o for o in stand_obstacles((0.15, 0.20, 0.05), clear_spheres=[(pt, r)])}
+        col = grown["fork_standing"]
+        c = np.array([col["position"]], float)
+        R = np.array([rpy_matrix(*np.radians(col.get("rpy_deg", [0.0, 0.0, 0.0])))])
+        half = np.array([np.asarray(col["dims"], float) / 2.0 + wpad])
+        clr = float(sphere_box_clearance(pt[None, None], np.array([r]), c, R, half).min())
+        self.assertGreaterEqual(clr, 0.004)
+
     def test_carry_steps_down_grow_scale_half_before_zero(self):
         sc = CupScene()
         robot = CupRobot(sc, captured("drink_hold"))
@@ -132,17 +158,20 @@ class DrinkingCollisionFixesTests(unittest.TestCase):
         self.assertEqual(m.grow_scale, 1.0)
         self.assertFalse(m.clear_arm)
 
-    def test_stale_last_mouth_overlapping_drink_deliver_is_skipped(self):
+    def test_last_mouth_overlapping_drink_deliver_keeps_boxes_and_raises_move_error(self):
         sc = CupScene()
         robot = CupRobot(sc, captured("drink_hold"))
         h = Handle(np.asarray(sc.handle_p, float), np.asarray(sc.handle_R, float))
         arm = Arm(robot, kin=robot.kin, held=Mug(h, sc.table_z, kin=robot.kin))
-        # Put stale mouth right at drink_deliver's tool position -> user_head engulfs drink_deliver!
+        # Put mouth right at drink_deliver's tool position -> user boxes overlap drink_deliver!
         Te, _ = arm.tool(captured("drink_deliver"))
         p = state_dir() / "last_mouth.json"
         p.write_text(json.dumps(dict(mouth=[float(v) for v in Te], t=time.time() - 60.0)))
-        self.assertFalse(actions.user_boxes_from_last_mouth(arm))
-        self.assertIsNone(scene.user_mouth())
+        with self.assertRaises(MoveError) as cm:
+            actions.user_boxes_from_last_mouth(arm)
+        self.assertIn("overlaps drink_deliver", str(cm.exception))
+        # Safety invariant: user boxes are KEPT in scene, never silently dropped.
+        self.assertIsNotNone(scene.user_mouth())
 
     def test_planner_wait_repushes_world_after_busy(self):
         calls = {"plan": 0, "repush": 0}
