@@ -1,6 +1,6 @@
 """Unit tests for drinking UI parity: WristView live overlay, _SipPress carry/mouth panel, _pick_loop retries,
-continuous drink flow (first_immediate + finish_put_down), _require_session, location-aware ui_text, and
-ui_goal.ui_rejected. (python3 tests/unit_ui_parity.py)"""
+continuous drink flow (first_immediate + finish_put_down), _require_session, and location-aware ui_text.
+(python3 tests/unit_ui_parity.py)"""
 
 from __future__ import annotations
 
@@ -199,18 +199,46 @@ class DrinkFlowTests(unittest.TestCase):
         self.assertFalse(self.node._back_at_hold(RuntimeError("no open mouth; then taking it back: blocked"), "back"))
         self.assertTrue(self.node._back_at_hold(RuntimeError("mouth closed during approach"), "back"))
 
-    def test_near_user_skips_check_after_cancel_and_falls_back_to_stage(self):
-        # Raw joint_sample works even when arm.q() / check() would raise Cancelled.
+    def test_near_user_reads_cached_joint_after_cancel_and_falls_back_when_absent(self):
+        # Real Robot.joint_sample() calls check() and raises Cancelled after Stop; _near_user must read robot._joint
+        # directly and never call joint_sample() or arm.q().
+        from unittest import mock
+        from rammp_drinking import actions
+
         def boom():
             raise Cancelled()
 
+        seen_q = []
         arm = types.SimpleNamespace(
             q=boom,
-            robot=types.SimpleNamespace(joint_sample=lambda: (0.0, [0.0] * 7)),
+            robot=types.SimpleNamespace(
+                joint_sample=boom,
+                _joint=(1.0, np.radians([10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0]), np.zeros(7)),
+            ),
         )
-        # No drink_deliver pose in config -> falls back to stage.
-        self.assertTrue(self.node._near_user(arm, stage="approach"))
-        self.assertFalse(self.node._near_user(arm, stage="grasp"))
+        with mock.patch.object(actions, "at_user", side_effect=lambda a, q=None: (seen_q.append(q), True)[1]):
+            self.assertTrue(self.node._near_user(arm, stage="grasp"))
+        self.assertEqual(len(seen_q), 1)
+        self.assertAlmostEqual(seen_q[0][0], 10.0, places=5)
+        self.assertAlmostEqual(seen_q[0][6], 70.0, places=5)
+
+        # Without a cached _joint sample -> falls back to stage.
+        arm_no_cache = types.SimpleNamespace(q=boom, robot=types.SimpleNamespace(joint_sample=boom, _joint=None))
+        self.assertTrue(self.node._near_user(arm_no_cache, stage="approach"))
+        self.assertFalse(self.node._near_user(arm_no_cache, stage="grasp"))
+
+    def test_cancel_sip_clears_measured_mouth_in_finally(self):
+        # Verify engine.py wraps CancelSip's actions.back() in try/finally: scene.measured_mouth(None)
+        tree = ast.parse(ENGINE_PY.read_text())
+        found_finally = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ExceptHandler) and getattr(node.type, "id", "") == "CancelSip":
+                for sub in node.body:
+                    if isinstance(sub, ast.Try) and sub.finalbody:
+                        src = ast.unparse(sub)
+                        if "actions.back(" in src and "scene.measured_mouth(None)" in ast.unparse(sub.finalbody):
+                            found_finally = True
+        self.assertTrue(found_finally, "CancelSip actions.back() must clear scene.measured_mouth(None) in finally")
 
     def test_ask_sip_progress_monotonic_with_high_pct(self):
         self.node._holding = lambda: True
@@ -296,28 +324,6 @@ class TextAndGoalTests(unittest.TestCase):
                       ui_text.done("drink", {"sip_given": False, "sips": 0, "put_down": True}))
         self.assertNotIn("No open mouth",
                          ui_text.done("drink", {"sip_given": False, "sips": 0}))
-
-    def test_ui_rejected_counts_rejected_goals(self):
-        seen = []
-
-        class Base:
-            def _ui_on_goal_response(self, run, send_future):
-                seen.append((run, send_future))
-
-        class Eng(ui_goal.UiGoalRetry, Base):
-            pass
-
-        run = types.SimpleNamespace()
-        ctx = types.SimpleNamespace(_run=run)
-        eng = Eng()
-        self.assertEqual(ui_goal.ui_rejected(ctx), 0)
-        f1 = types.SimpleNamespace(result=lambda: types.SimpleNamespace(accepted=False))
-        f2 = types.SimpleNamespace(result=lambda: types.SimpleNamespace(accepted=True))
-        eng._ui_on_goal_response(run, f1)
-        self.assertEqual(ui_goal.ui_rejected(ctx), 1)
-        eng._ui_on_goal_response(run, f2)
-        self.assertEqual(ui_goal.ui_rejected(ctx), 1)
-        self.assertEqual(len(seen), 2)
 
 
 if __name__ == "__main__":

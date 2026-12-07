@@ -152,12 +152,12 @@ def stopped_note(held: bool, near_user: bool | None = None) -> str | None:
 ALREADY_DOWN = "The cup is already on the table. Nothing moved."
 
 
-def pick_retry(error_code, message, tries: int = 1) -> str:
+def pick_retry(error_code, message, tries: int = 1, repeat_at: int = 3) -> str:
     """In-action retry question after a clean pick-up miss (gripper empty, arm backed clear)."""
     raw = " ".join(str(message or "").split())
     own = next((r for p, r, _ in OWN if re.search(p, raw)), None)
     reason = _sentence(own) if own else _sentence(WORDS.get(error_code, ("The arm couldn't pick up the cup.", None))[0])
-    extra = (" " + (REPEAT_HINT % tries)) if tries >= 3 else ""
+    extra = (" " + (REPEAT_HINT % tries)) if tries >= repeat_at else ""
     return reason + extra + " Try picking up the cup again, or cancel?"
 
 

@@ -266,12 +266,12 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         try:
             from rammp_drinking.actions import at_user
             import numpy as np
-            # Read raw joints without calling robot.check() so this still works after Stop sets ctx.cancelled()
-            q = None
-            sample = getattr(getattr(arm, "robot", None), "joint_sample", None)
-            if callable(sample):
-                _, raw, _ = sample()
-                q = [float(v) for v in np.degrees(raw)]
+            # Read the cached joint sample directly without calling robot.joint_sample()/check() so this still works
+            # after Stop sets ctx.cancelled().
+            cached = getattr(getattr(arm, "robot", None), "_joint", None)
+            if cached is None:
+                return stage in ("present", "look", "wait", "approach", "sip", "back") if stage else None
+            q = [float(v) for v in np.degrees(cached[1])]
             return at_user(arm, q=q)
         except Exception:  # noqa: BLE001
             return stage in ("present", "look", "wait", "approach", "sip", "back") if stage else None
@@ -394,7 +394,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                                  say=lambda text: step("back", 0.85 if action_id != "drink" else 0.74, text))
                 except MoveError as e2:
                     raise MoveError("cancel sip; then taking it back: %s" % e2) from e2
-                scene.measured_mouth(None)
+                finally:
+                    scene.measured_mouth(None)
                 return 8
             finally:
                 if press is not None:
@@ -509,7 +510,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     record.event("pick_retry_prompt", tries=tries, stage=stage(), message=str(e)[:500])
                 except Exception:  # noqa: BLE001
                     pass
-                text = ui_text.pick_retry(code, str(e), tries=tries)
+                text = ui_text.pick_retry(code, str(e), tries=tries, repeat_at=REPEAT_AT)
                 tapped = self._ask_choice(ctx, ui, text, [TRY_PICK_BUTTON, CANCEL_PICK_BUTTON], C,
                                           phase="pick_retry", high_pct=high_pct)
                 if tapped != "retry":
