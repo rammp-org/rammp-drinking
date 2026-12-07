@@ -131,6 +131,11 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                      "instead of a second pick", action_id)
             action_id = "give_sip"
         needs_empty = action_id in ("pick_up_drink", "drink")
+        from rammp_feeding import fork
+        if needs_empty and not holding and fork.holding():   # (one gripper: the pick would open it on the fork)
+            self._refuse(ctx, action_id, EngineError(
+                "fork_held", "REFUSED, nothing moved: the gripper holds the fork (utensil_state.json) -- put it back "
+                "first", recoverable=True))
         if needs_empty and holding or not needs_empty and not holding:
             self._refuse(ctx, action_id, EngineError(
                 "already_holding" if holding else "not_holding",

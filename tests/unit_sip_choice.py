@@ -219,6 +219,12 @@ class AlreadyDown(unittest.TestCase):
         self.assertEqual(FakeUI.last.notices, [ui_text.ALREADY_DOWN])
         self.assertEqual(ctx.progress_items, ["done"])                 # (the notice's heartbeat)
 
+    def test_a_pick_with_the_fork_held_is_refused_before_anything_moves(self):
+        src = ENGINE_PY.read_text()
+        refuse = src.index("if needs_empty and not holding and fork.holding():")
+        self.assertLess(refuse, src.index("self._said_holding = holding"))           # (before the run starts)
+        self.assertIn('"fork_held"', src[refuse:refuse + 300])
+
     def test_execute_takes_it_before_the_not_holding_refusal(self):
         src = ENGINE_PY.read_text()
         self.assertLess(src.index("self._already_down(ctx, action_id)"), src.index('"already_holding" if holding'))

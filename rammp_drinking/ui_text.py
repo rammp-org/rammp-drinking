@@ -57,6 +57,8 @@ OWN = (
     (r"not lined up with the handle's window", "The arm couldn't line the fingers up with the cup's handle, so it "
      "didn't reach in.", "Check the cup's blue handle faces the arm, then try again."),
     (r"the cup is not held", "The cup slipped in the gripper or fell out of it.", CHECK_CUP),
+    (r"the gripper holds the fork", "The arm is holding the fork.", "Tap Done eating to put the fork back, then "
+     "pick up the drink."),
     (r"the cup let go where it stands", "The cup was too close to something to lift it, so the arm let go of it and "
      "backed away. The cup is still on the table.", "Move the cup, then try again."),
     (r"the cup cannot be lifted where it stands", "The cup is too close to something to lift it safely.",
