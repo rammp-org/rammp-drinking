@@ -62,7 +62,7 @@ class Defaults(unittest.TestCase):
     def test_the_robot_proven_values(self):
         G = cfg.drinking.grasp
         self.assertEqual((G.arm_shape.use, G.arm_shape.min_margin_deg), (True, 28.0))
-        self.assertEqual((G.centre_check.use, G.centre_check.tol_m, G.centre_check.max_corrections), (True, 0.002, 2))
+        self.assertEqual((G.centre_check.use, G.centre_check.tol_m, G.centre_check.max_corrections), (False, 0.002, 2))
         self.assertEqual(G.insert_guard_n, 2.5)
         self.assertEqual((G.seat.use, G.seat.stop_min, G.seat.stop_max, G.seat.max_up_n), (True, 0.49, 0.545, 2.0))
         import yaml
@@ -82,7 +82,7 @@ class Defaults(unittest.TestCase):
         old = {"seat": {"use": True, "stop_min": 0.2}}
         G = {k: v for k, v in dict(cfg.drinking.grasp).items() if k not in pick_checks.DEFAULTS and k != "insert_guard_n"}
         for name in pick_checks.DEFAULTS:
-            self.assertTrue(pick_checks.setting(G, name)["use"], name)
+            self.assertEqual(pick_checks.setting(G, name)["use"], name != "centre_check", name)
         self.assertEqual(pick_checks.insert_guard_n(G), 2.5)
         self.assertEqual(pick_checks.setting(dict(G, **old), "seat")["stop_min"], 0.2)
         self.assertEqual(pick_checks.setting(dict(G, **old), "seat")["stop_max"], 0.545)
@@ -172,7 +172,11 @@ class CentreOnTheArm(unittest.TestCase):
 
     def pick(self, **scene):
         sc, robot, arm = fresh(**scene)
-        actions.pick_up(robot, arm, gripper(0.5), stop_after="pre")
+        if cfg.drinking.grasp.centre_check.use is False and not getattr(self, "off", False):
+            with setting({"drinking.grasp.centre_check.use": True}):         # (off by default: on here)
+                actions.pick_up(robot, arm, gripper(0.5), stop_after="pre")
+        else:
+            actions.pick_up(robot, arm, gripper(0.5), stop_after="pre")
         return sc, robot, arm
 
     def test_lined_up_where_the_window_is(self):
@@ -210,8 +214,8 @@ class CentreOnTheArm(unittest.TestCase):
             pick_checks.centre_error = real
 
     def test_off_the_handle_is_as_before(self):
-        with setting({"drinking.grasp.centre_check.use": False}):
-            self.pick(posts=False, posts_shift_m=0.004)
+        self.off = True
+        self.pick(posts=False, posts_shift_m=0.004)
         self.assertNotIn("found_handle", config.session())
 
 

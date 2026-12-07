@@ -97,7 +97,9 @@ drinking:
       seeds: 80                 # IK seeds scattered round the arm's joints (after its own and ik_seeds_deg) ...
       spread_deg: 35.0          # ... this far (a fixed draw)
     centre_check:               # at pre, the wrist camera: the closed fingers across the handle's window, between its two
-      use: true                 # posts seen by colour on the fingers' image row (hsv_min..hsv_max, OpenCV's 0-180 hue)
+      use: false                # posts seen by colour on the fingers' image row (hsv_min..hsv_max, OpenCV's 0-180 hue).
+                                # OFF by default: with Snorlax's fixed across offset (0.0067) the error read -0.2 to -2.0
+                                # mm over five runs, within tol; on once it has run from the engine on the robot
       camera_offset_m: 0.006    # the projected fingers' line this far toward the handle's -y of the real one (Snorlax:
                                 # fingertips seen at px 333, projected 349): the error is the measured less this
       tol_m: 0.002              # more off: the handle moved across by the error and back to pre (the room between the

@@ -27,7 +27,7 @@ log = logging.getLogger("rammp")
 # RAMMP_SET) goes over them; insert_guard_n: null and <name>.use: false turn them off.
 DEFAULTS = {
     "arm_shape": dict(use=True, min_margin_deg=28.0, seeds=80, spread_deg=35.0),
-    "centre_check": dict(use=True, camera_offset_m=0.006, tol_m=0.002, max_corrections=2, hsv_min=[95, 120, 60],
+    "centre_check": dict(use=False, camera_offset_m=0.006, tol_m=0.002, max_corrections=2, hsv_min=[95, 120, 60],
                          hsv_max=[125, 255, 255]),
     "seat": dict(use=True, stop_min=0.49, stop_max=0.545, max_up_n=2.0, shallow_min=0.72, deep_min=0.79),
 }
