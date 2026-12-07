@@ -16,4 +16,6 @@ echo "== the look at the tapped cup (drinking.gaze_from_selection)"; $PY -W igno
 printf "== drink "; $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || { $PY tests/test_drink.py; fail=1; }
 printf "== tilt30 drink "                       # rammp_feeding's tilt30 site: the arm leaning 30 deg, the user to its right
 RAMMP_TEST_SITE=tilt30 $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || fail=1
+printf "== drink, the planner's boxes over update_scene "  # rammp_feeding's planner.world_via
+RAMMP_TEST_SET=planner.world_via=update_scene $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || fail=1
 [ $fail = 0 ] && echo "OFFLINE OK" || { echo "OFFLINE FAILED"; exit 1; }

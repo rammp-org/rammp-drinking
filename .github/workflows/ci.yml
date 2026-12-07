@@ -31,10 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # test_drink.py/fixture.py need a sibling rammp-feeding checkout (FEEDING_SRC).
+      # test_drink.py/fixture.py need a sibling rammp-feeding checkout (FEEDING_SRC): the source the image vendors
+      # (the Dockerfile's FEEDING_REF), its ROS client and fakes included (#22's).
+      - id: feeding
+        run: echo "ref=$(sed -n 's/^ARG FEEDING_REF=//p' Dockerfile)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: rammp-org/rammp-feeding
+          ref: ${{ steps.feeding.outputs.ref }}
           path: rammp-feeding
 
       - uses: actions/setup-python@v5

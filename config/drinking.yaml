@@ -257,3 +257,8 @@ planner:
   # base_layers: rammp_feeding's planner.base_layers (rammp-feeding #33), the layers of the robot's own world.yaml that
   # our pushed world lists again (mug.world): a set_world replaces world.yaml, and the floor with it. Not set here: as
   # rammp_feeding has it (absent before #33: none listed)
+  # world_via: rammp_feeding's planner.world_via (file, its default: the world file above; update_scene: the same boxes
+  # over the planner's UpdateScene, RAMMP-CuRobo 2.1, no file and no mount; rammp-deployments #271)
+  update_scene:
+    prefix: drinking_                           # our boxes' names in the planner (rammp_feeding's own_names, the
+                                                # pedestal, keep theirs: the planner leaves that one unpadded)
