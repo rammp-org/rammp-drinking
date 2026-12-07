@@ -73,7 +73,9 @@ Near the user (rammp-feeding's force switches, through the shared files): the ap
 along the straw (the tool's z) over `delivery.approach_along_n` or across it over `approach_across_n` (rammp-feeding
 0.8.10). `drinking.sip_guard` keeps that guard on for the 5 s at the mouth, against its zero there. The swing to
 `drink_deliver` plans with the user's boxes round the last measured mouth (`drinking.user_boxes`), dropped as the
-sip ends.
+sip ends. The fork's stand, and the fork standing in it, are in the planner's world and in the carried
+cup's checks wherever feeding's `utensil_state.json` places the stand (`drinking.stand`: `fork_above_rim_m` is how far
+the standing fork reaches over its rim).
 
 ## 3. Capture
 `sheppy up <robot>`, without `drinking`; the gripper empty.

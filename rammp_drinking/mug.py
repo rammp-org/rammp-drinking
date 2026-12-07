@@ -86,10 +86,41 @@ def user_boxes() -> list[dict]:
     return [] if m is None else scene.user_obstacles(m, scene._MOUTH.get("axis"))
 
 
+def stand_obstacles() -> list[dict]:
+    """rammp_feeding's fork stand where its utensil_state.json places it (the pick's opening, or the seat the fork went
+    back to), as boxes: the stand (rammp_feeding.scene.stand_outline, its top at the rim) and, while the fork stands in
+    it (not held), a column over the opening for the standing fork (drinking.stand.fork_above_rim_m); each grown by
+    drinking.stand.padding_m. [] where the stand is not known or drinking.stand.use is off."""
+    S = D().get("stand", None) or {}
+    if not bool(S.get("use", True)):
+        return []
+    from rammp_feeding import fork, scene
+    try:
+        s = fork.state()
+        known = s.get("hole") or s.get("stand")
+        h = fork.Hole.from_json(known) if known else None
+    except (OSError, ValueError, KeyError, TypeError):       # (no state, an older or broken file: not known)
+        h = None
+    if h is None:
+        return []
+    pad = float(S.get("padding_m", 0.02))
+    box = scene.stand_outline(h)
+    box["dims"] = [float(box["dims"][0]) + 2 * pad, float(box["dims"][1]) + 2 * pad, float(box["dims"][2]) + pad]
+    box["position"] = [float(box["position"][0]), float(box["position"][1]), float(box["position"][2]) + pad / 2]
+    out = [box]
+    if not bool(s.get("holding")):
+        up, r = float(S.get("fork_above_rim_m", 0.24)), float(S.get("fork_radius_m", 0.03)) + pad
+        c = np.asarray(h.centre, float)
+        out.append(dict(name="fork_standing", position=[float(c[0]), float(c[1]), float(c[2]) + up / 2],
+                        dims=[2 * r, 2 * r, up], rpy_deg=[0.0, 0.0, 0.0]))
+    return out
+
+
 def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
     """The planner's world: the cup's table, its top at `table` (None: not yet seen), raised by raise_m (the site's
     table, when the cup has its own, only in our checks: raised, its near edge would reach the arm's base); the cup
-    standing at its handle `cup` (None: held, or not seen); the user once their mouth is measured."""
+    standing at its handle `cup` (None: held, or not seen); the user once their mouth is measured; the fork's stand and
+    the fork standing in it (stand_obstacles)."""
     obs = [dict(name="pedestal", position=[0.0, 0.0, -0.05], dims=[0.14, 0.14, 0.04])]   # (the planner's own: unpadded)
     obs += _table_boxes(table, raise_m, every=False, clear_base=True)
     if cup is not None:
@@ -98,6 +129,7 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
         r, h = float(M.radius_m), float(M.height_m)
         obs.append(dict(name="cup", position=[float(v) for v in b + up * h / 2], dims=[2 * r, 2 * r, h]))
     obs += user_boxes()
+    obs += stand_obstacles()
     for o in obs:
         o["position"], o["dims"] = [float(v) for v in o["position"]], [float(v) for v in o["dims"]]
         o["rpy_deg"] = [float(v) for v in o.get("rpy_deg", [0.0, 0.0, 0.0])]
@@ -171,7 +203,7 @@ class Mug(Held):
         return [[float(v) for v in s] for s in self._spheres]
 
     def boxes(self):
-        return _boxes(_table_boxes(self.table, 0.0) + user_boxes())
+        return _boxes(_table_boxes(self.table, 0.0) + user_boxes() + stand_obstacles())
 
     def push_world(self, robot) -> None:
         push(robot, world(self.table, None, self.hang_m()))
