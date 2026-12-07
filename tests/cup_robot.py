@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from rammp_drinking.config import cfg  # noqa: I001  (first: rammp_feeding loads with drinking's defaults)
-from fake_robot import TILT, FakeRobot, Scene
+from fake_robot import INTR, TILT, FakeCamera, FakeRobot, Scene
 from rammp_feeding.ros import Detection
 
 TABLE_Z = 0.095 if TILT else 0.15         # (TILT: rammp_feeding's tilt30 test site; level: the cup far enough out and up)
@@ -26,11 +26,22 @@ class CupScene(Scene):
                        ((0.0, 0.0, -1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 0.0)))             # face: toward the arm (level);
                                                                     # tilt30: toward +y, the side the leaning arm reaches
     handle_size: tuple = (0.06, 0.03)                               # along its x and y
+    posts: bool = True                  # the handle's two posts blue in the wrist camera's colour frame (drinking.grasp.
+    window_half_m: float = 0.010        # centre_check): the window between them this half wide, each post post_m wide,
+    post_m: float = 0.005               # their middle posts_shift_m along the handle's y from handle_p (a handle found
+    posts_shift_m: float = 0.0          # off its real middle: the check moves the fingers there)
+
+
+class CupCamera(FakeCamera):
+    def frame(self, after: float = 0.0, wait_s: float = 3.0):
+        t, rgb = super().frame(after, wait_s)
+        return t, self.robot.paint_posts(rgb)
 
 
 class CupRobot(FakeRobot):
     def __init__(self, sc: CupScene, q0):
         super().__init__(sc, q0)
+        self.cameras = {"camera": CupCamera(self, "camera")}
         self.tool_path: list[np.ndarray] = []
         self.mouth_dist: list[float] = []
 
@@ -66,6 +77,23 @@ class CupRobot(FakeRobot):
         a, b = p @ R[:, 0], p @ R[:, 1]
         w, h = self.sc.handle_size
         return (np.abs(a) <= w / 2) & (np.abs(b) <= h / 2) & (t > 0), t
+
+    def paint_posts(self, rgb: np.ndarray) -> np.ndarray:
+        """The handle's two posts painted blue (sc.posts) on the plate's face, its window between them grey."""
+        if not self.sc.posts:
+            return rgb
+        o, d = self._rays()
+        p0, R = np.asarray(self.sc.handle_p, float), np.asarray(self.sc.handle_R, float)
+        n = R[:, 2]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = ((p0 - o) @ n) / (d @ n)
+        p = o + t[..., None] * d - p0
+        a, b = p @ R[:, 0], np.abs(p @ R[:, 1] - self.sc.posts_shift_m)
+        on = (np.abs(a) <= self.sc.handle_size[0] / 2) & (b >= self.sc.window_half_m) & \
+            (b <= self.sc.window_half_m + self.sc.post_m) & (t > 0)
+        out = np.array(rgb, np.uint8, copy=True).reshape(INTR.height, INTR.width, 3)
+        out[on] = (30, 60, 200)
+        return out
 
     def render_depth(self) -> np.ndarray:
         z = super().render_depth().astype(float)

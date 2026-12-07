@@ -24,6 +24,25 @@ drinking:
                                 # thresholds as fractions of it (weight_fraction) instead of their fixed newtons
     max_tilt_deg: 15.0          # the cup's axis at most this far off vertical on any move that holds it
     padding_m: 0.01             # the cup grown this much for our check of each planned path
+  gaze_from_selection:          # the look at the cup computed from the cup the user tapped (rammp_drinking/gaze.py): the
+                                # orchestrator's world state at the activate before the goal (the stack's tracker,
+                                # rammp-perception odom3d; rammp_feeding.selection), the tool at the cup's x/y (at the
+                                # handle's height over the table) + offset_m in the captured drink_gaze's orientation.
+                                # The handle finder stays the measurement. Every doubt -- no fresh tapped cup, too far
+                                # from where drink_gaze looks, no IK, the planner's refusal, no handle found from there --
+                                # is the captured drink_gaze, in the same action, said in the log
+    use: false                  # OFF until the tracker holds the real cup (2026-12-07: seven "drink cup" tracks, none on
+                                # it, ids re-born within two minutes)
+    classes: [drink cup, cup, mug]   # the tracker's perception_class(es) for the cup
+    max_age_s: 3.0              # the tapped track last seen (VISIBLE) within this of the activate, else ...
+    nearest_m: 0.10             # ... the nearest fresh cup track within this of where it was (ids re-born)
+    max_kept_s: 20.0            # the activate's snapshot itself no older than this at the gaze (a goal with no activate)
+    front_bias_frac: 0.5        # the tracker's box is fitted to the cup's front: its centre moved this x the radius away
+                                # from the scene camera, level
+    offset_m: [-0.24, -0.015, 0.24]   # the tool from the aim point (Snorlax 2026-12-07: from the handle, the handle found
+                                # at SAM3 0.89): about 0.27 m back toward the arm, 0.32 m above, looking down 45 deg
+    max_from_captured_m: 0.30   # the aim at most this far (level) from where the captured drink_gaze looks (its tool -
+                                # offset_m): a track farther off is not this site's cup
   handle:                       # finding the cup's handle: the wrist camera from drink_gaze, SAM3's mask, the depth under it
     prompts: [blue handle, blue cup handle, blue mug handle, cup handle, mug handle]   # SAM3's words for it (the demo
                                 # cup: a white tumbler with black straps and a blue handle -- the colour first): the
@@ -62,7 +81,11 @@ drinking:
     rise_m: 0.10                # the planner's path ends this far above in front of the handle, and the gripper goes
                                 # straight down from there (and back up after letting go): a low handle puts it close
                                 # to the table, inside the planner's own margin round the table
-    approach_mps: 0.03          # in front of the handle -> in it, and back out
+    approach_mps: 0.03          # in front of the handle -> in it (the last part: below), and back out
+    approach_fast_mps: 0.04     # the way in until the closed fingertips (fingertip_m past the tool frame) are
+    slow_within_m: 0.030        # slow_within_m from the handle's face, at this speed with no force guard (free air;
+    fingertip_m: 0.048          # Snorlax's estimate at 0.07 m/s swings 3-6 N, over insert_guard_n), the rest at
+                                # approach_mps under it; the closed fingers' way back out at it too. null: all slow
     lift_mps: 0.08              # up and down with the cup
     ik_seeds_deg:               # where our IK starts for in front of the handle, after the arm's own joints (the Gen3,
       - [0.0, 40.0, 0.0, 110.0, 0.0, -60.0, 90.0]     # reaching forward with the gripper level)
@@ -70,11 +93,52 @@ drinking:
       - [0.0, 30.0, 0.0, 100.0, 0.0, 50.0, 90.0]
     min_limit_margin_deg: 8.0   # in front of the handle, every joint at least this far from its limit (the planner
                                 # refuses a goal within its joint_limit_margin_rad, 0.1 rad, of one)
-    gripper_closed: 1.0         # the fingers closed to go into the handle, and to let go of it
+    arm_shape:                  # the arm's shape above the handle chosen for the whole way down, in and up
+      use: true                 # (rammp_drinking/pick_checks.py): every point of the straights from above to lifted at
+      min_margin_deg: 28.0      # least this far from every joint limit, the nearest such shape to the arm's own (else
+                                # the roomiest at least min_limit_margin_deg). Snorlax 2026-12-07: the old choice (above
+                                # only, nearest) came within 1.4 deg of a limit on the way; >= 28 ran clean. false: as before
+      seeds: 80                 # IK seeds scattered round the arm's joints (after its own and ik_seeds_deg) ...
+      spread_deg: 35.0          # ... this far (a fixed draw)
+    centre_check:               # at pre, the wrist camera: the closed fingers across the handle's window, between its two
+      use: false                # posts seen by colour on the fingers' image row (hsv_min..hsv_max, OpenCV's 0-180 hue).
+                                # OFF by default: with Snorlax's fixed across offset (0.0067) the error read -0.2 to -2.0
+                                # mm over five runs, within tol; on once it has run from the engine on the robot
+      camera_offset_m: 0.006    # the projected fingers' line this far toward the handle's -y of the real one (Snorlax:
+                                # fingertips seen at px 333, projected 349): the error is the measured less this
+      tol_m: 0.002              # more off: the handle moved across by the error and back to pre (the room between the
+      max_corrections: 2        # frame's ribs at 90% closed: +-3.7 mm), at most this often, the error shrinking each
+                                # time; the posts unseen, growing, or still off: up out of the way, the pick refused
+      hsv_min: [95, 120, 60]
+      hsv_max: [125, 255, 255]
+    insert_guard_n: 2.5         # into the handle under the force estimate: at most this back along the way in or across
+                                # it, else stopped, backed out and up (Snorlax at approach_mps 0.010: +-1 N swings, 1.8 N
+                                # peaks in free air, 1.5 N false-trips; an empty cup tips near 1 N, one with a can near
+                                # 2.9 N). null: no guard
+    seat:                       # where the opened fingers stopped in the handle (and their push up on the tool):
+      use: true                 # stop_min..stop_max with at most max_up_n up is seated; deep_min and over too deep (the
+      stop_min: 0.49            # mount block on the ribs), shallow_min and over too shallow, between stop_max and
+      stop_max: 0.545           # shallow_min on a flank, under stop_min missed. Not seated: closed, backed out, refused,
+      max_up_n: 2.0             # never lifted. Snorlax 2026-12-07 (the blue-handled cup, gripper_closed 0.9): 0.81-0.83
+      shallow_min: 0.72         # too deep, 0.74-0.78 too shallow, 0.58-0.70 a flank, 0.49-0.545 seated, 0.00 missed
+      deep_min: 0.79
+      retry:                    # not seated by depth: first closed and opened again in place, jiggle_tries times (the
+        use: true               # flanks draw the cup onto the fingers); then closed, step_m deeper (flank, too shallow;
+        jiggle_tries: 3         # fine_step_m after a flank that follows a too-shallow) or shallower (too deep) under
+                                # insert_guard_n, jiggled again there; max_tries: the depths tried. Opened
+        step_m: 0.004           # again -- at most max_tries openings and max_shift_m from the configured depth; the
+        fine_step_m: 0.002      # depth that seats kept in the session (the lift, the put-down). Snorlax 2026-12-07: the
+        max_tries: 3            # seated depth 0.022 at x 0.58, about 0.017 at x 0.63 (two flanks at 0.61-0.62)
+        max_shift_m: 0.008
+    gripper_closed: 0.9         # the fingers closed to go into the handle, and to let go of it. 0.9: the foam grip pads
+                                # just meet without loading the gripper fingers; 1.0 squeezes the pads into the fingers
+                                # and a finger broke in testing (the arm panel's 90% slider is this)
     gripper_open: 0.0           # the fingers opened inside the handle: the hold
     open_speed: 0.2             # the fingers open in the handle slowly (a fraction of the 2F-85's fastest) ...
     open_force: 0.4             # ... at this fraction of its force: they settle on the handle without tipping the cup
     lock_margin: 0.05           # opened to within this of gripper_open: nothing between them, the handle missed
+    gripper_speed: 0.2          # every other gripper command (closing, letting go, `rammp-drink gripper`): this speed
+    gripper_force: 0.2          # ... and force (fractions; the engine library's own are 0.5): the lowest that does the job
     gripper_timeout_s: 8.0      # a gripper command waits until the fingers stop, at most this long (a slow full stroke)
     hold_settle:                # the hold judged where the fingers came to rest, not where the gripper's loop ended (it
       window_s: 0.5             # ends on 0.3 s without a 0.002 step: the twin's cup crept them open 1.0 -> 0.59 over 9 s
@@ -110,6 +174,12 @@ drinking:
     use: true                   # rammp_feeding's delivery.guard_approach; its limits: approach_along_n back along the
                                 # straw, approach_across_n across it), against its zero there: a push stops the sip and
                                 # the cup is taken back. Not with delivery.hold (its own limit)
+  stand:                        # rammp_feeding's fork stand (its utensil_state.json) in the planner's world and in our
+    use: true                   # checks of the carried cup: the stand's box, and a column for the fork standing in it
+    fork_above_rim_m: 0.24      # how far the standing fork reaches over the opening's rim (Snorlax 2026-12-07: ~0.14
+                                # seen, up to ~0.24 with the long fork)
+    fork_radius_m: 0.03         # the column's half width
+    padding_m: 0.02             # both grown by this
   user_boxes:                   # the user in the planner's world for the swing to drink_deliver, before the sip's own
     use: true                   # look measures the mouth: rammp_feeding's user boxes round the last measured mouth
     max_age_s: 14400.0          # (last_mouth.json) at most this old; dropped as the sip ends
@@ -140,6 +210,13 @@ drinking:
                                 # them: stopped there, reported (the twin: put_down true with the cup on the fingers)
   lift_check:                   # the lift starts by touch (rammp_feeding's force.touch, its moving baseline): up at
     use: false                  # mps until the cup's weight comes onto the fingers -- weight_fraction x mug.weight_n
+    still: true                 # (default) instead: up still_m at mps, stopped, the force read still against the closed
+                                # fingers' still reading before they opened -- at least weight_fraction x weight_n (else
+                                # min_n) more down: carried. No hang measured (touch_bar's way keeps it). Snorlax
+                                # 2026-12-07: the weight came on in the first 2-6 mm, inside the touch's blank_s and
+                                # baseline start, which then saw 2.06 N of a 5.0 N cup and refused. false: as before
+    still_m: 0.015              # (short: the estimate drifts with the pose, 0.005-0.014 N/mm on Snorlax's free-air
+                                # vertical moves)
     min_n: 1.5                  # (else min_n) more down on the tool, as a change over a few mm, not a level compared
     weight_fraction: 0.5        # across the lift (the estimate's bias moves with the pose: Snorlax, 0.008-0.1
     mps: 0.010                  # N per mm by the measure, several N over 150-185 mm). Not felt within probe_m: the fingers stopped by
@@ -152,6 +229,8 @@ drinking:
                                 # part of its weight as a change in 0.5 s -- a longer hi sees more of it, and hi x mps x
                                 # the pose's drift (up to 0.1 N/mm) more drift
   level_tol_deg: 10.0          # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
+  planner_busy_wait_s: 10.0     # the shared planner answering "busy" (another client's plan running): asked again for
+                                # up to this long before the move is refused (rammp_drinking/planner_wait.py); 0: at once
   min_tcp_above_table_m: 0.03   # an empty gripper's planned paths: the fingers at least this far above the table
   table:                        # the cup's table, where it is not the site's one table (workspace, shared with feeding)
     height_m: null              # its top, z (null: workspace.table_height_m)

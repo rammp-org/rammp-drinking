@@ -81,6 +81,7 @@ def gripper(robot):
     a.begin_action(_Ctx(), bytes(robot.token))
 
     def grip(position: float, speed: float | None = None, force: float | None = None) -> float | None:
+        speed, force = config.grip_args(speed, force)
         if not a.gripper(float(position), float(config.D().grasp.gripper_timeout_s), force=force, speed=speed):
             raise MoveError("the gripper: %s" % (a.last_error or "refused"))
         return actions.fingers(a)
@@ -190,7 +191,13 @@ def main(argv=None) -> int:
     from rammp_feeding.ros import Robot
     record.setup_logging()
     record.session("drink_" + a.command.replace("-", "_"))
-    robot = Robot(name="rammp_drinking", roles=("camera",))
+    if record.on():                                  # the stages hand over through runs/latest: on a fresh runs dir
+        try:                                         # (no feeding bite yet) start one, else every command stops
+            record.latest_bite()                     # with feeding's "no bite yet -- rammp perceive first"
+        except FileNotFoundError:
+            record.bite()
+    from rammp_drinking import planner_wait
+    robot = planner_wait.install(Robot(name="rammp_drinking", roles=("camera",)))
     rc, end = 0, None
     try:
         c = cmd

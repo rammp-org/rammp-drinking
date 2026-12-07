@@ -255,6 +255,35 @@ class Cup(unittest.TestCase):
         self.assertEqual(Gripper(0.01, h).floor(0.4, 0.0), 0.01 + float(cfg.drinking.min_tcp_above_table_m))
         self.assertEqual(Gripper(None).floor(0.4, 0.0), -math.inf)
 
+    def test_the_fork_stand_and_its_standing_fork_are_in_the_world(self):
+        import json
+        from rammp_feeding.config import state_dir
+        f = state_dir() / "utensil_state.json"
+        h = Handle(np.array([0.4, 0.3, 0.06]), nominal().R)
+        stand = dict(centre=[0.6, 0.15, 0.284], long_axis=[0.0, 1.0, 0.0], size_m=[0.031, 0.058], depth_m=0.046)
+        try:
+            f.write_text(json.dumps(dict(holding=False, stand=stand)))
+            obs = {o["name"]: o for o in world(0.168, h, 0.03)["obstacles"]}
+            self.assertIn("fork_stand", obs)
+            st, fk = obs["fork_stand"], obs["fork_standing"]
+            self.assertAlmostEqual(st["position"][2] + st["dims"][2] / 2, 0.284 + float(cfg.drinking.stand.padding_m))
+            self.assertAlmostEqual(fk["position"][2] + fk["dims"][2] / 2, 0.284 + float(cfg.drinking.stand.fork_above_rim_m))
+            self.assertLess(abs(fk["position"][0] - 0.6) + abs(fk["position"][1] - 0.15), 1e-9)
+            self.assertIn("fork_stand", Mug(h, 0.168).boxes()[3])                 # our own checks of the carry too
+            self.assertIn("fork_standing", Mug(h, 0.168).boxes()[3])
+            f.write_text(json.dumps(dict(holding=True, hole=stand)))              # the fork in the gripper: the stand only
+            names = [o["name"] for o in world(0.168, h, 0.03)["obstacles"]]
+            self.assertIn("fork_stand", names)
+            self.assertNotIn("fork_standing", names)
+            from rammp_feeding import config as feeding_config
+            feeding_config._set(cfg, "drinking.stand.use", False)
+            try:
+                self.assertNotIn("fork_stand", [o["name"] for o in world(0.168, h, 0.03)["obstacles"]])
+            finally:
+                feeding_config._set(cfg, "drinking.stand.use", True)
+        finally:
+            f.unlink(missing_ok=True)
+
     def test_the_pushed_world_lists_the_planner_layers_it_names(self):
         h = Handle(np.array([0.4, 0.0, 0.06]), nominal().R)
         old = cfg.get("planner.base_layers", None)

@@ -78,7 +78,10 @@ class Drinking(CapabilityEngine):
         put_down_drink only while the gripper holds a drink (`gripper.holding`'s object looked up for its
         `perception_class`, among this engine's own `perception_classes` -- not some other object).
         `world_state_checking_bypass` (rammp-orchestrator#15), true by default, skips this gating and
-        reports every action available unconditionally."""
+        reports every action available unconditionally. The tapped instance and the world state are kept for the goal
+        that follows (rammp_feeding.selection: drinking.gaze_from_selection's look at the tapped cup)."""
+        from rammp_feeding import selection
+        selection.keep(instance_id, world_state)
         if world_state.get("world_state_checking_bypass", True):
             return [ActionAvailability(action_id=a.action_id, available=True, reason="") for a in self.actions]
         holding = (world_state.get("gripper") or {}).get("holding")
@@ -322,14 +325,16 @@ class Drinking(CapabilityEngine):
         """The fingers to position through the engine library (the action's token), and where they stopped."""
         from rammp_drinking import actions
         from rammp_feeding.arm import MoveError
+        speed, force = config.grip_args(speed, force)
         if not self.arm.gripper(float(position), float(config.D().grasp.gripper_timeout_s), force=force, speed=speed):
             raise MoveError("the gripper: %s" % (self.arm.last_error or "refused"))
         return actions.fingers(self.arm)
 
     def _robot(self, check):
         from rammp_feeding.ros import Robot
-        return Robot(node=self, group=self._group, roles=("camera",), check=check, static_tf=lambda msg: None,
-                     reset=self._reset, token=self._assigned_token)
+        from rammp_drinking import planner_wait
+        return planner_wait.install(Robot(node=self, group=self._group, roles=("camera",), check=check,
+                                          static_tf=lambda msg: None, reset=self._reset, token=self._assigned_token))
 
 
 def main():

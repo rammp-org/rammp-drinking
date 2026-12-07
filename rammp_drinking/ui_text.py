@@ -44,6 +44,18 @@ OWN = (
     (r"missed the handle",
      "The fingers missed the cup's handle. The gripper closed again and the arm backed away.",
      "Check the cup is standing with its handle in view, then try again."),
+    (r"not seated in the handle \(too deep\)", "The fingers went too far into the cup's handle. The gripper closed "
+     "again and the arm backed away.", "Check the cup is standing where it was, then try again."),
+    (r"not seated in the handle \(too shallow\)", "The fingers didn't go far enough into the cup's handle. The gripper "
+     "closed again and the arm backed away.", "Check the cup is standing where it was, then try again."),
+    (r"not seated in the handle \(flank\)", "The fingers caught the side of the cup's handle. The gripper closed again "
+     "and the arm backed away.", "Check the cup is standing where it was, then try again."),
+    (r"not seated in the handle", "The fingers pushed up on the cup's handle. The gripper closed again and the arm "
+     "backed away.", "Check the cup is standing where it was, then try again."),
+    (r"met the handle on the way in", "The fingers bumped the cup's handle on the way in, so the arm stopped and "
+     "backed away.", "Check the cup is standing where it was, then try again."),
+    (r"not lined up with the handle's window", "The arm couldn't line the fingers up with the cup's handle, so it "
+     "didn't reach in.", "Check the cup's blue handle faces the arm, then try again."),
     (r"the cup is not held", "The cup slipped in the gripper or fell out of it.", CHECK_CUP),
     (r"out of the arm's reach", "The cup is out of the arm's reach.",
      "Move the cup nearer the front of the arm, then try again."),

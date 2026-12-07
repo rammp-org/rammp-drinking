@@ -17,6 +17,8 @@ from rammp_drinking.config import cfg, captured  # noqa: E402
 from rammp_drinking.handle import Handle, grasp_poses  # noqa: E402
 from rammp_drinking.mug import Gripper  # noqa: E402
 from cup_robot import CupRobot, CupScene  # noqa: E402
+
+CLOSED = float(cfg.drinking.grasp.gripper_closed)       # the default close, not a literal (0.9)
 from fake_robot import FakeFace  # noqa: E402
 from rammp_feeding import config as feeding_config, force  # noqa: E402
 from rammp_feeding.arm import Arm, MoveError  # noqa: E402
@@ -86,9 +88,10 @@ class Defaults(unittest.TestCase):
         self.assertEqual((cfg.drinking.set_down.yaw_back_deg, list(cfg.drinking.set_down.offset_m)), (0.0, [0.0, 0.0]))
         for k in ("mug.weight_n", "grasp.release_position", "grasp.release_speed"):
             self.assertIsNone(cfg.get("drinking." + k), k)
-        sc, robot, arm, truth = picked()
-        self.assertEqual(actions.give_sip(robot, arm, FakeFace(robot)), 0)
-        actions.put_down(robot, arm, grip)
+        with setting({"drinking.grasp.insert_guard_n": None, "drinking.grasp.seat.use": False}):   # (the pick's own
+            sc, robot, arm, truth = picked()                 # force checks, on by default: tests/unit_pick_checks.py)
+            self.assertEqual(actions.give_sip(robot, arm, FakeFace(robot)), 0)
+            actions.put_down(robot, arm, grip)
         self.assertEqual((robot.ee_reads, robot.contact_profiles), (0, []))
         self.assertNotIn("impedance", robot.moves)
 
@@ -128,7 +131,7 @@ class SetDown(unittest.TestCase):
         with self.assertRaisesRegex(MoveError, "set the cup down STOPPED: .* back up the way down, \\d+ mm above"):
             self._put_down(0.040)
         self.assertTrue(config.session()["holding"])
-        self.assertEqual(grip.calls, [1.0, 0.0])                     # (never let go)
+        self.assertEqual(grip.calls, [CLOSED, 0.0])                     # (never let go)
 
     def test_against_something_beside_it_is_a_miss(self):
         with self.assertRaisesRegex(MoveError, "set the cup down STOPPED: .* across the way down"):
@@ -156,11 +159,11 @@ class LiftCheck(unittest.TestCase):
         self.assertGreater(robot.ee_reads, 10)
 
     def test_no_weight_stops_at_the_lift_still_held_and_put_down_recovers(self):
-        with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: its weight \\(1.5 N\\) not felt "
-                                               "in 40 mm up .* put-down"):
+        with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: -?0.\\d N more down on them 15 mm "
+                                               "up than closed before the hold, at least 1.5 .* put-down"):
             self._pick(False)
         self.assertTrue(config.session()["holding"])
-        self.assertNotIn("lifted_joints", config.session())             # (stopped 40 mm up, not lifted)
+        self.assertNotIn("lifted_joints", config.session())             # (stopped 15 mm up, not lifted)
         self.robot.wrench_fn = None
         self.assertTrue(actions.put_down(self.robot, self.arm, grip)["put_down"])
         self.assertEqual(config.session(), {})
@@ -211,7 +214,7 @@ class TouchBar(unittest.TestCase):
         self.assertAlmostEqual(h.p[2] - found.p[2], moved, delta=1e-6)
         self.assertAlmostEqual(s["hang_m"], HANG + 0.003, delta=0.003)
         self.assertTrue(s["holding"])
-        self.assertEqual(grip.calls, [1.0, 0.0])
+        self.assertEqual(grip.calls, [CLOSED, 0.0])
 
     def test_the_cups_weight_as_its_threshold(self):
         with setting({"drinking.mug.weight_n": 4.0}):  # 0.5 x 4 N: met 1.1 mm on (the 7 N ramp)
@@ -225,7 +228,7 @@ class TouchBar(unittest.TestCase):
         with setting({"drinking.touch_bar.use": True}):
             with self.assertRaisesRegex(MoveError, "up against the handle: nothing met \\d+ mm up .* recover"):
                 actions.pick_up(robot, arm, grip, stop_after="hold")
-        self.assertEqual(grip.calls, [1.0])
+        self.assertEqual(grip.calls, [CLOSED])
         self.assertFalse(config.session()["holding"])
 
     def test_met_low_is_not_the_bar(self):
@@ -274,7 +277,7 @@ class SetDownTouch(unittest.TestCase):
         h = Handle.from_json(s["handle"])
         self.assertAlmostEqual(h.p[2], truth.p[2], delta=1e-6)                 # no hang measured: not higher
         self.assertAlmostEqual(tool_z(robot), top - 0.006, delta=0.002)         # the fingers off the bar
-        self.assertEqual(grip.calls[-1], 1.0)
+        self.assertEqual(grip.calls[-1], CLOSED)
 
     def test_the_whole_put_down_and_home(self):
         robot, truth, top, out, zs = self._put(0.020)
@@ -299,7 +302,7 @@ class SetDownTouch(unittest.TestCase):
         with self.assertRaisesRegex(MoveError, "nothing took the cup's weight by 35 mm under .* still held"):
             self._put(-0.10)
         self.assertTrue(config.session()["holding"])
-        self.assertEqual(grip.calls, [1.0, 0.0])
+        self.assertEqual(grip.calls, [CLOSED, 0.0])
 
     def test_met_above_the_window_is_a_miss(self):
         with self.assertRaisesRegex(MoveError, "set the cup down slowly STOPPED: met something"):
@@ -398,7 +401,7 @@ class LiftWeight(unittest.TestCase):
 
     def test_the_threshold_from_the_cups_weight(self):
         heavy = lambda r, stood: noise() + (CUP_N if tool_z(r) > stood + 0.01 else 0)    # 7 N
-        with self.assertRaisesRegex(MoveError, "did not rise with the fingers: its weight \\(10.0 N\\)"):
+        with self.assertRaisesRegex(MoveError, "did not rise with the fingers: 7.\\d N more down .* at least 10.0"):
             self._lift(heavy, {"drinking.mug.weight_n": 20.0})
         self.assertTrue(self._lift(heavy, {"drinking.mug.weight_n": 8.0})["holding"])    # (4 N of 7)
 
@@ -421,8 +424,8 @@ class LiftWeight(unittest.TestCase):
             z[0] = z[0] or tool_z(r)
             return noise() + np.r_[0, 0, 1.8 if tool_z(r) < z[0] + 0.003 else 0.0, 0, 0, 0]
         robot.wrench_fn = felt
-        with setting({"drinking.lift_check.use": True}):
-            with self.assertLogs("rammp", "INFO") as logs:
+        with setting({"drinking.lift_check.use": True, "drinking.lift_check.still": False}):   # (the touch's way: the
+            with self.assertLogs("rammp", "INFO") as logs:                                    # still way, LiftStill)
                 with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers: its weight \\(2.\\d N\\)"):
                     actions.pick_up(robot, arm, opening)
         self.assertAlmostEqual(config.session()["push_n"], 1.8, delta=0.2)
@@ -437,7 +440,7 @@ class LiftWeight(unittest.TestCase):
         z0 = tool_z(robot)
         robot.effort_fn = lambda t: np.zeros(7)
         robot.wrench_fn = lambda r: noise() + np.r_[0, 0, -100.0 * (tool_z(r) - z0), 0, 0, 0]
-        with setting({"drinking.lift_check.use": True}):
+        with setting({"drinking.lift_check.use": True, "drinking.lift_check.still": False}):   # (the touch's way)
             with self.assertRaisesRegex(MoveError, "the cup did not rise with the fingers"):
                 actions.pick_up(robot, arm, grip, start_at="lift")
 
@@ -479,7 +482,7 @@ class HoldSettle(unittest.TestCase):
             with self.assertRaisesRegex(MoveError, "missed the handle: the fingers still moving 1.0 s after they first "
                                                    "stopped \\(0.64, now 0.5\\d\\)"):
                 actions.pick_up(robot, arm, creeping)
-        self.assertEqual(grip.calls[-1], 1.0)
+        self.assertEqual(grip.calls[-1], CLOSED)
         self.assertFalse(config.session().get("holding"))
 
     def test_fingers_at_rest_on_the_handle_hold(self):
@@ -507,7 +510,8 @@ class HeldCheck(unittest.TestCase):
     def _picked(self, reading):
         sc, robot, arm = fresh()
         g = self._grip(reading)
-        actions.pick_up(robot, arm, g, stop_after="hold")
+        with setting({"drinking.grasp.seat.use": False}):     # (the twin's 0.74 hold: not the demo cup's seat band)
+            actions.pick_up(robot, arm, g, stop_after="hold")
         self.assertAlmostEqual(config.session()["held_at"], 0.74)
         return robot, arm, g
 
