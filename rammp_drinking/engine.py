@@ -12,8 +12,9 @@ orchestrator, it runs an action only when the orchestrator starts one -- nothing
 
 The gripper is commanded here (open holds the handle from inside, closed lets go: the old system's grasp), through the
 engine library's self.arm. What the gripper holds -- the cup, feeding's fork, nothing -- is the orchestrator's,
-checked against the fingers (rammp_feeding.held_state) at activate, at every registration and before every action;
-never feeding's utensil_state.json, and drink_state.json's holding only follows it. Each action builds its own
+checked against the fingers (rammp_feeding.held_state) before every action, and read-only at activate; never
+feeding's utensil_state.json, and drink_state.json's holding only follows it. Nothing is written outside an action,
+nor from the fingers alone: a cup is re-reported only where this process picked it (self._mine). Each action builds its own
 ros.Robot on this node (rammp_feeding's): its subscriptions, clients and publishers live only while it runs. Our
 world goes into the shared planner while the action plans and the planner's own comes back as it ends. A cancel stops the move in flight and ends the action as cancelled; the next one
 first backs away from the user or out of the handle (actions.recover).
@@ -83,6 +84,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         self._said_holding = None                            # what this run last wrote to gripper.holding (_sync_held)
         self._held_orch = self._held_fingers = None          # get_world_state and /gripper_state (held_state)
         self._told = ""                                      # what the held-state check said on the screen this action
+        self._mine = None                                    # the cup this process picked and holds: its world-state id
         if not getattr(self, "mock", False):
             from rammp_feeding import held_state
             if held_state.on():
@@ -107,9 +109,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         selection.keep(instance_id, world_state)
         unclear = ""
         fingers = getattr(self, "_held_fingers", None)
-        if fingers is not None and held_state.on():          # (the snapshot checked against the fingers; a cup the
-            world_state, unclear = held_state.at_activate(   # orchestrator does not know re-reported)
-                world_state, fingers.read, getattr(self, "_held_orch", None))
+        if fingers is not None and held_state.on():          # (the snapshot checked against the fingers: read-only,
+            mine = getattr(self, "_mine", None)              # nothing written from here)
+            world_state, unclear = held_state.at_activate(world_state, fingers.read,
+                                                          held_state.CUP if mine else None, mine)
         if world_state.get("world_state_checking_bypass", True):
             return [ActionAvailability(action_id=a.action_id, available=True, reason="") for a in self.actions]
         holding = (world_state.get("gripper") or {}).get("holding")
@@ -122,19 +125,6 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 ActionAvailability(action_id="give_sip", available=holding_drink, reason=holding_why),
                 ActionAvailability(action_id="put_down_drink", available=holding_drink, reason=holding_why),
                 ActionAvailability(action_id="drink", available=not empty_why, reason=empty_why)]
-
-    def _on_registered(self, future):
-        """The engine library's registration answer (at start, and every heartbeat: after an orchestrator restart its
-        world state is empty), then held_state's check between actions: a cup in the fingers it does not know is
-        re-reported (the fork is feeding's to re-report)."""
-        super()._on_registered(future)
-        if getattr(self, "_held_orch", None) is not None and getattr(self, "_current", None) is None:
-            self._held_orch.fetch_async(self._held_registered)
-
-    def _held_registered(self, text) -> None:
-        from rammp_feeding import held_state
-        if getattr(self, "_current", None) is None:
-            held_state.at_registration(text, self._held_fingers.read, self._held_orch, held_state.CUP)
 
     def _held_gate(self, ctx, action_id: str, holding: bool) -> bool:
         """held_state's check before the action moves anything: the orchestrator (get_world_state, else the activate's
@@ -149,8 +139,17 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if not H.on():
             return holding
         orch = getattr(self, "_held_orch", None)
+        mine = getattr(self, "_mine", None)
         v = H.check(orch.fetch if orch is not None else None, lambda: actions.fingers(self.arm), ctx,
-                    H.kept_snapshot(), believed=H.CUP if holding else None, where="before " + action_id)
+                    H.kept_snapshot(), mine=H.CUP if mine else None, mine_id=mine,
+                    believed=H.CUP if holding else None, where="before " + action_id)
+        a_pick = action_id in ("pick_up_drink", "drink")
+        if v.kind != H.CUP and v.kind != H.UNKNOWN:
+            self._mine = None
+        if v.refuse and v.no_record and not a_pick:
+            self._refuse(ctx, action_id, EngineError(
+                "no_held_record", "REFUSED, nothing moved: there is no record of this engine holding the cup -- "
+                + v.refuse, recoverable=True))
         if v.refuse:
             self._refuse(ctx, action_id, EngineError("gripper_unclear", "REFUSED, nothing moved: " + v.refuse,
                                                      recoverable=True))
@@ -168,7 +167,6 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             config.save_session(dict(s, holding=False))     # (the session's handle kept, for recover)
             log.info("  [%s] the session no longer holds the cup (held state: %s)", action_id, v.kind)
         self._told = v.tell
-        a_pick = action_id in ("pick_up_drink", "drink")
         if a_pick and v.kind == H.FORK:
             self._refuse(ctx, action_id, EngineError(
                 "fork_held", "REFUSED, nothing moved: the gripper holds the fork (%s) -- put it back first"
@@ -311,6 +309,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             raise
         finally:
             self._sync_held(ctx)                             # however it ended: the gripper as the session has it
+            self._mine_after(action_id)
             record.end_session()
             if robot is not None:
                 if getattr(robot, "world_pushed", False):     # the shared planner's own world back, for its other users
@@ -488,6 +487,17 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if put.get("put_down"):
             ctx.write_world_state(gripper={"holding": None})
             self._said_holding = False
+
+    def _mine_after(self, action_id: str) -> None:
+        """This process's belief (self._mine), as a run ends: the cup picked here (a pick that got as far as the hold,
+        whether it then succeeded, failed or was stopped) and still held -- the tapped cup's id, else a fresh one;
+        the session not holding: none. The only ground held_state has to re-report the cup to an orchestrator that
+        lost it. In memory only: a fresh process has none."""
+        from rammp_feeding import held_state as H
+        if not self._holding():
+            self._mine = None
+        elif action_id in ("pick_up_drink", "drink") and getattr(self, "_mine", None) is None:
+            self._mine = getattr(self, "instance_id", "") or H._fresh_id(H.CUP)
 
     def _sync_held(self, ctx) -> None:
         """gripper.holding as the session has it (drink_state.json: what execute() itself refuses on), written

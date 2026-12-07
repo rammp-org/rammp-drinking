@@ -2,8 +2,11 @@
 fake orchestrator (get_world_state's world, the engine's writes applied to it) against fake fingers (actions.fingers). The
 case recorded on Snorlax 2026-12-07 (the fork taken out of the gripper by hand: the fingers at 1.00 against the hold's
 0.60, the orchestrator and feeding's utensil_state.json still saying the fork; pick_up_drink refused twice "the gripper
-holds the fork (utensil_state.json)"), and the orchestrator restarted under a held fork or cup. The engine's methods are
-loaded through `ast` (engine.py imports the ROS packages at module level). (python3 tests/unit_held_state.py)"""
+holds the fork (utensil_state.json)"), the orchestrator restarted under a cup this process picked (re-reported once),
+and what must never be written: nothing at activate or registration, nothing from the fingers alone, never another
+engine's held object cleared (this branch's first images put put_down_drink on the fridge task's screen, Snorlax
+2026-12-07). The engine's methods are loaded through `ast` (engine.py imports the ROS packages at module level).
+(python3 tests/unit_held_state.py)"""
 
 from __future__ import annotations
 
@@ -48,7 +51,7 @@ class Avail:
 
 
 def _load(methods=("_held_gate", "_refuse", "_label", "_notice_due", "_already_down", "availability",
-                   "_held_registered")):
+                   "_mine_after", "_holding")):
     tree = ast.parse(ENGINE_PY.read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Drinking")
     cls.bases = []
@@ -98,7 +101,7 @@ class Gate(unittest.TestCase):
     def setUp(self):
         cls = _load()
         self.node = cls.__new__(cls)
-        self.node.arm = None
+        self.node.arm, self.node.mock, self.node._mine = None, False, None
         selection.forget()
         config.save_session({})
         self.addCleanup(config.save_session, {})
@@ -134,21 +137,51 @@ class Gate(unittest.TestCase):
         self.assertIn("put it back first", str(e))
         self.assertIn("Done eating", FakeUI.last.refused[0])
 
-    def test_orchestrator_restart_under_a_held_fork(self):
-        """The orchestrator restarted (it says nothing), the fork in the fingers at 0.60: re-reported with its record,
-        and the pick refused."""
+    def test_the_fork_in_the_fingers_the_orchestrator_saying_nothing_is_never_re_reported_here(self):
+        """The fork is feeding's: drinking never names it from the fingers. A pick refused, nothing written."""
         o = FakeOrchestrator()
         e = self.refused(o, 0.60, "drink")
-        self.assertEqual(e.error_code, "fork_held")
-        self.assertEqual(o.held_class(), "fork")
-        self.assertEqual([c[0] for c in o.calls], ["object", "write"])
+        self.assertEqual((e.error_code, o.calls), ("gripper_unclear", []))
 
-    def test_orchestrator_restart_under_a_held_cup(self):
+    def test_a_fresh_process_and_the_fingers_in_a_band_refuses_and_writes_nothing(self):
+        """No belief (this process picked nothing; drink_state.json saying holding is a file, not a belief), the
+        orchestrator saying nothing, the fingers at 0.50 or 0.60: the picks refused gripper_unclear ("something may be
+        in the gripper"), give_sip and put_down_drink no_held_record, nothing written."""
         config.save_session(dict(holding=True, handle={"p": [0.5, 0.1, 0.1]}, held_at=0.53))
-        o = FakeOrchestrator()
+        for at in (0.50, 0.60):
+            for action_id, code in (("pick_up_drink", "gripper_unclear"), ("drink", "gripper_unclear"),
+                                    ("give_sip", "no_held_record"), ("put_down_drink", "no_held_record")):
+                o = FakeOrchestrator()
+                e = self.refused(o, at, action_id)
+                self.assertEqual((e.error_code, o.calls), (code, []), (at, action_id))
+                self.assertIn("something may be in the gripper", str(e))
+
+    def test_own_pick_then_an_orchestrator_restart_then_the_next_action_re_reports_once(self):
+        self.node.instance_id = "drink_cup_1"
+        config.save_session(dict(holding=True, handle={"p": [0.5, 0.1, 0.1]}, held_at=0.53))
+        self.node._mine_after("pick_up_drink")                  # (the pick ended holding the cup: this process's)
+        self.assertEqual(self.node._mine, "drink_cup_1")
+        o = FakeOrchestrator()                                  # (restarted: nothing held, no objects)
         self.assertTrue(self.gate(o, 0.53, "give_sip"))
-        self.assertEqual(o.held_class(), "drink cup")
-        self.assertTrue(config.session()["holding"])
+        self.assertEqual((o.holds(), o.held_class(), [c[0] for c in o.calls]),
+                         ("drink_cup_1", "drink cup", ["object", "write"]))
+        self.assertTrue(self.gate(o, 0.53, "put_down_drink"))
+        self.assertEqual(len(o.calls), 2)                       # (once)
+        config.save_session(dict(holding=False, handle={"p": [0.5, 0.1, 0.1]}))
+        self.node._mine_after("put_down_drink")                 # (put down: no belief left)
+        self.assertIsNone(self.node._mine)
+
+    def test_another_engines_object_with_the_fingers_closed_or_open_is_never_cleared(self):
+        for at in (0.95, 0.02):
+            for action_id in ("pick_up_drink", "give_sip", "put_down_drink"):
+                o = FakeOrchestrator("hook_3", "fridge hook")
+                try:
+                    self.gate(o, at, action_id)
+                except EngineError:
+                    pass
+                self.assertEqual((o.calls, o.holds()), ([], "hook_3"), (at, action_id))
+        self.assertEqual(self.refused(FakeOrchestrator("hook_3", "fridge hook"), 0.02, "pick_up_drink").error_code,
+                         "gripper_holds")
 
     def test_the_cup_in_the_fingers_with_no_session_is_refused(self):
         e = self.refused(FakeOrchestrator("cup_1", "drink cup"), 0.53, "put_down_drink")
@@ -180,8 +213,8 @@ class Gate(unittest.TestCase):
         for o, at in ((FakeOrchestrator(), 0.55), (FakeOrchestrator(), 0.70),
                       (FakeOrchestrator("cup_1", "drink cup"), 0.62)):
             e = self.refused(o, at, "pick_up_drink")
-            self.assertEqual(e.error_code, "gripper_unclear")
-            self.assertIn("can't tell", FakeUI.last.refused[0])
+            self.assertEqual((e.error_code, o.calls), ("gripper_unclear", []))
+            self.assertIn("Something may be in the gripper", FakeUI.last.refused[0])
 
     def test_another_engines_object_refuses_a_pick(self):
         self.assertEqual(self.refused(FakeOrchestrator("box_1:lid"), 0.7, "pick_up_drink").error_code,
@@ -209,9 +242,12 @@ class Gate(unittest.TestCase):
 
 
 class ActivateAndRegistration(unittest.TestCase):
+    """availability() read-only; no registration hook at all."""
+
     def setUp(self):
         cls = _load()
         self.node = cls.__new__(cls)
+        self.node._mine = None
         self.o = FakeOrchestrator()
         self.at = [None]
         self.node._held_orch = self.o
@@ -227,25 +263,35 @@ class ActivateAndRegistration(unittest.TestCase):
         self.assertTrue(got["pick_up_drink"].available)
         self.assertEqual(self.o.calls, [])
 
-    def test_a_cup_the_orchestrator_does_not_know_is_re_reported(self):
+    def test_the_orchestrator_empty_no_belief_the_fingers_in_a_band_writes_nothing(self):
+        for at in (0.50, 0.60):
+            got = self.avail({"gripper": {"holding": None}, "objects": {}}, at)
+            self.assertFalse(got["pick_up_drink"].available)
+            self.assertIn("something may be in the gripper", got["pick_up_drink"].reason)
+            self.assertFalse(got["give_sip"].available or got["put_down_drink"].available)
+            self.assertEqual(self.o.calls, [], at)
+
+    def test_a_cup_this_process_picked_is_offered_back_unwritten(self):
+        self.node._mine = "drink_cup_1"
         got = self.avail({"gripper": {"holding": None}, "objects": {}}, 0.53)
         self.assertTrue(got["give_sip"].available and got["put_down_drink"].available)
         self.assertFalse(got["pick_up_drink"].available)
-        self.assertEqual(self.o.held_class(), "drink cup")
+        self.assertEqual(self.o.calls, [])                     # (re-reported by the next action, not here)
 
-    def test_unclear_refuses_the_pick_with_why(self):
-        got = self.avail({"gripper": {"holding": None}}, 0.55)
-        self.assertFalse(got["pick_up_drink"].available)
-        self.assertIn("cannot be told", got["pick_up_drink"].reason)
+    def test_another_engines_object_at_activate_writes_nothing(self):
+        for at in (0.95, 0.02):
+            got = self.avail({"gripper": {"holding": "hook_3"}, "objects": {"hook_3": {"perception_class": "x"}}}, at)
+            self.assertFalse(got["pick_up_drink"].available)
+            self.assertEqual(self.o.calls, [])
 
-    def test_at_registration_only_the_cup_is_ours_to_re_report(self):
-        self.at[0] = 0.53
-        self.node._held_registered(self.o.fetch())
-        self.assertEqual(self.o.held_class(), "drink cup")
-        o = FakeOrchestrator()
-        self.node._held_orch, self.at[0] = o, 0.60
-        self.node._held_registered(o.fetch())
-        self.assertEqual(o.calls, [])                          # (the fork: feeding's to re-report)
+    def test_nothing_is_written_at_registration_or_by_the_heartbeat(self):
+        tree = ast.parse(ENGINE_PY.read_text())
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Drinking")
+        names = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
+        self.assertFalse(names & {"_on_registered", "_held_registered"})
+        self.assertFalse(hasattr(H, "at_registration"))
+        for name in ("write_world_state", "update_object", "fetch_async"):
+            self.assertFalse(hasattr(H.Orchestrator, name), name)
 
 
 if __name__ == "__main__":
