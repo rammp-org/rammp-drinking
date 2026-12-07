@@ -113,7 +113,10 @@ to lift: refused before the fingers go in, or let go where it stands if the lift
 message says which way and how far to move the cup), `pickup_failed`, `delivery_failed`,
 `presentation_refused`, `putdown_failed`, `move_failed`, `robot_unavailable`, `not_set_up`, `already_holding`,
 `not_holding`, `unknown_action`; `exception` (from the engine library) for a bug. A cancel stops the move in flight and waits for the arm to settle; the next action first backs away from
-the user, or out of the handle.
+the user, or out of the handle. `put_down_drink` after a stop, from where the arm was left (0.2.18): stopped mid-lift
+or mid-set-down, straight up to the lift's top first (`drinking.put_down_up_first_m`, 0.03: within that across of
+where the cup stood); a way over where the cup stood refused from where it was left (stopped coming back from the
+mouth), by `drink_hold` and back the way the pick came.
 
 ## Parameters
 
