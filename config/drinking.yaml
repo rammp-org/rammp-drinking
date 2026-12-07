@@ -14,8 +14,11 @@ drinking:
     tip_in_tool_m: null         # REQUIRED [x, y, z]: the point that goes to the mouth (the straw's end, or the rim nearest
                                 # the user), tool frame, the cup held as picked (the old system's cup: [0.070, 0.100, 0.180])
     radius_m: null              # REQUIRED: the cup's outer radius (the old system's cup: about 0.044)
-    height_m: null              # REQUIRED: the cup's height, bottom to rim
-    handle_centre_above_bottom_m: null   # REQUIRED: the handle's centre (where the fingers go) above the cup's bottom
+    height_m: null              # REQUIRED: the cup's height, bottom to rim -- or to the straw's top, where a straw rises
+                                # above the lid: the planner and our checks see a cylinder this tall
+    handle_centre_above_bottom_m: null   # REQUIRED: the handle's centre as the finder places it (the window's centre,
+                                # handle.window_m) above the cup's bottom -- measure it on the cup standing on the
+                                # table (the wrist camera's depth), not from a CAD of another cup
     handle_to_axis_m: null      # REQUIRED: the handle's centre to the cup's axis, level: a distance behind its face (a
                                 # handle facing away from the cup), or [x, y, z] in the handle's frame (x up, y right to
                                 # left, z out of its face: a handle beside the cup, its opening toward the camera)
@@ -24,6 +27,9 @@ drinking:
                                 # thresholds as fractions of it (weight_fraction) instead of their fixed newtons
     max_tilt_deg: 15.0          # the cup's axis at most this far off vertical on any move that holds it
     padding_m: 0.01             # the cup grown this much for our check of each planned path
+    straw_radius_m: 0.006       # a bent straw: its part from the cup's axis out to the tip (tip_in_tool_m), where the tip
+                                # is outside the cylinder, carried as spheres this thick (+ padding_m) in every check and
+                                # in the stand's growth (null: no straw outside the cylinder)
   gaze_from_selection:          # the look at the cup computed from the cup the user tapped (rammp_drinking/gaze.py): the
                                 # orchestrator's world state at the activate before the goal (the stack's tracker,
                                 # rammp-perception odom3d; rammp_feeding.selection), the tool at the cup's x/y (at the
@@ -93,7 +99,11 @@ drinking:
       - [0.0, 30.0, 0.0, 100.0, 0.0, 50.0, 90.0]
     min_limit_margin_deg: 8.0   # in front of the handle, every joint at least this far from its limit (the planner
                                 # refuses a goal within its joint_limit_margin_rad, 0.1 rad, of one)
-    arm_shape:                  # the arm's shape above the handle chosen for the whole way down, in and up
+    turn_ok_deg: [-25.0, 5.0]   # no arm shape in front of the handle: a handle turned outside this (deg about the vertical
+                                # from facing straight back along -x, + anticlockwise from above) is told to turn back,
+                                # else to move nearer the front of the arm (2026-12-07 campaign: every such refusal
+                                # was turned +10.7 deg or more; turned to 0 all 4 went, to +8 one still refused)
+    arm_shape:                 # the arm's shape above the handle chosen for the whole way down, in and up
       use: true                 # (rammp_drinking/pick_checks.py): every point of the straights from above to lifted at
       min_margin_deg: 28.0      # least this far from every joint limit, the nearest such shape to the arm's own (else
                                 # the roomiest at least min_limit_margin_deg). Snorlax 2026-12-07: the old choice (above

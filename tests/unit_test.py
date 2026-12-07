@@ -246,6 +246,10 @@ class Table(unittest.TestCase):
 
 class Cup(unittest.TestCase):
     def test_upright_in_the_gripper(self):
+        from rammp_feeding import config as feeding_config    # (the cylinder alone: no straw outside it)
+        keep = cfg.get("drinking.mug.straw_radius_m", None)
+        feeding_config._set(cfg, "drinking.mug.straw_radius_m", None)
+        self.addCleanup(feeding_config._set, cfg, "drinking.mug.straw_radius_m", keep)
         m = Mug(None, table=0.0)
         self.assertLess(np.linalg.norm(m.tilt_axis_in_tool - [0, 1, 0]), 1e-9)        # the cup's up: the tool's y
         self.assertEqual(list(m.tip_in_tool), [0.07, 0.10, 0.18])
@@ -785,6 +789,12 @@ class UiText(unittest.TestCase):
     def test_a_refusal_says_nothing_moved(self):
         text = self.T.failure("not_holding", "the gripper holds no cup", moved=False)
         self.assertEqual(text, "The gripper isn't holding the cup. Nothing moved. Use Pick up the drink first.")
+
+    def test_the_fork_held_says_put_it_back(self):
+        text = self.T.failure("fork_held", "REFUSED, nothing moved: the gripper holds the fork (utensil_state.json) -- "
+                              "put it back first", moved=False)
+        self.assertEqual(text, "The arm is holding the fork. Nothing moved. Tap Done eating to put the fork back, then "
+                               "pick up the drink.")
 
     def test_not_set_up_names_no_parameter(self):
         text = self.T.failure("not_set_up", "not measured: drinking.mug.radius_m", moved=False)

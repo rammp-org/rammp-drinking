@@ -82,9 +82,13 @@ error: the node's `[<action>] failed at <step> (<code>): ...` line, and the run 
 | No open mouth was seen in time, so the drink was taken back. | No sip (not an error) | Try again when ready |
 | The cup is back on the table and the arm is home. | Put-down done | |
 | The camera couldn't find the cup's handle. | `cup_not_found`: SAM3 found no handle | Stand the cup at its place, handle in view |
+| The cup is too close to something to lift it safely. Move the cup about N cm ... | `cup_placement`: the lift checked before the fingers go in (actions.lift_clear) | Move the cup as it says |
+| The cup was too close to something to lift it, so the arm let go of it and backed away. ... | `cup_placement`: a lift refused in the handle; the cup let go where it stands, the session not holding (actions.let_go_in_place) | Move the cup as it says |
 | The fingers missed the cup's handle. ... | The gripper did not close on the handle; it closed again and backed out | Check the cup, try again |
 | The cup slipped in the gripper or fell out of it. | The fingers moved after the hold (held check) | Look for the cup; take it out of the fingers by hand if it hangs there |
 | The cup is out of the arm's reach. | The handle is too far away or faces the wrong way | Move the cup nearer the front of the arm |
+| The cup is out of the arm's reach. Turn the cup about N degrees clockwise ... | No arm shape reaches in front of a handle turned more than `drinking.grasp.turn_ok_deg` | Turn the cup as it says |
+| The cup is back on the table and the arm has let go of it. The arm could not go home from there ... | Put-down done; the way home refused after the fingers were out of the handle (not an error) | Send the arm home from the app |
 | The arm couldn't see your mouth, so it didn't bring the drink closer. | `presentation_refused` | Face the camera, Take a sip again |
 | The arm felt a push at your mouth and stopped the sip. | A force switch at the mouth | |
 | The arm felt something under the cup on its way down and stopped. | Set-down force guard | Clear the cup's place |

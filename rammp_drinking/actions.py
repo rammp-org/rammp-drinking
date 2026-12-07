@@ -33,6 +33,8 @@ delivery. `grip(position, speed, force)` commands the gripper (0 open .. 1 close
 from __future__ import annotations
 
 import logging
+import math
+import re
 import time
 from pathlib import Path
 from typing import Callable
@@ -41,7 +43,7 @@ import numpy as np
 
 from rammp_drinking.config import D, captured, cfg, save_session, session
 from rammp_drinking.handle import Handle, find, grasp_poses
-from rammp_drinking.mug import Gripper, Mug, table_z
+from rammp_drinking.mug import Gripper, Mug, cup_axis, table_z
 from rammp_feeding import force, record
 from rammp_feeding.arm import Arm, MoveError, PlanError
 from rammp_feeding.geometry import axis, max_step
@@ -158,12 +160,14 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         if h is None:
             raise MoveError("no found handle in session -- run `rammp-drink pick --stop-after find` first")
     P = grasp_poses(h)
+    if "lift" in run and not s.get("holding") and ("in" in run or "find" in run):
+        lift_clear(arm, h, tz)                               # (the lift checked here, before the fingers go in)
     if not s.get("holding"):
         arm.hold(Gripper(tz, h))
     if "above" in run:
         step("grasp", 0.35, "Moving above handle pre-grasp")
         if _grasp_on("arm_shape"):
-            q_pre = _arm_shape(arm, P)
+            q_pre = _arm_shape(arm, P, h)
         else:
             above = (P["pre"][0] + np.array([0.0, 0.0, float(G.rise_m)]), P["pre"][1])
             sols = [q for q in (arm.ik(*above, sd) for sd in [arm.q(), *G.ik_seeds_deg]) if q is not None]
@@ -171,10 +175,15 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             q_pre = (min(roomy, key=lambda q: max_step(arm.q(), q)) if roomy
                      else max(sols, key=arm.margin, default=None))
             if q_pre is None or arm.margin(q_pre) < float(G.min_limit_margin_deg):
-                raise MoveError("in front of the handle is out of the arm's reach%s -- the cup further in front of the "
-                                "arm" % ("" if q_pre is None else " (a joint %.1f deg from its limit, at least %.0f)"
-                                         % (arm.margin(q_pre), float(G.min_limit_margin_deg))))
-        arm.travel(q_pre, "above in front of the handle")
+                raise MoveError("in front of the handle is out of the arm's reach%s -- %s" % (
+                    "" if q_pre is None else " (a joint %.1f deg from its limit, at least %.0f)"
+                    % (arm.margin(q_pre), float(G.min_limit_margin_deg)), turn_or_move(h)))
+        try:
+            arm.travel(q_pre, "above in front of the handle")
+        except PlanError as e:                               # (the look's pose over a cup the planner now has in its
+            if not rise_off_cup(arm, e):                     # world, a tall one close under it: up, then once more)
+                raise
+            arm.travel(q_pre, "above in front of the handle")
         s["to_pre"] = arm.last_run
         save_session(s)
     if "pre" in run:
@@ -246,7 +255,13 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         elif _on("touch_bar") or _on("lift_check"):
             s["hang_m"] = _hang(arm, P["lifted"][0] - arm.tool()[0])
             save_session(s)
-        arm.straight(*P["lifted"], float(G.lift_mps), "lift the cup", inside=("table",), carrying=True, torque_stop=False)
+        try:
+            arm.straight(*P["lifted"], float(G.lift_mps), "lift the cup", inside=("table",), carrying=True,
+                         torque_stop=False)
+        except MoveError as e:
+            if "not moving" not in str(e):                   # (refused before it moved: the cup still stands)
+                raise
+            let_go_in_place(arm, h, tz, grip, s, e)
         s["lifted_joints"] = [float(v) for v in arm.q()]
         save_session(s)
         check_held(getattr(grip, "position", None), "at the end of the lift", s)
@@ -260,6 +275,73 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         save_session(s)
         record.event("picked_up", handle=h.to_json(), table_z=tz)
     return dict(holding=bool(s.get("holding")), step_end=run[-1], cup_xyz_m=[round(float(v), 3) for v in h.p])
+
+
+def _away_from_stand(h: Handle, short_m: float) -> str:
+    """Which way, and about how far, to move the cup off the fork's holder: from the holder's opening to the cup's axis,
+    in the words a person at the table uses (the arm's frame: +x away from the chair, +y to the arm's left)."""
+    from rammp_feeding import fork
+    try:
+        st = fork.state()
+        c = np.asarray((st.get("hole") or st.get("stand"))["centre"], float)
+    except (OSError, ValueError, KeyError, TypeError):
+        return "Move the cup further from the fork's holder."
+    a = cup_axis(h)[0]
+    d = np.asarray(a[:2] - c[:2], float)
+    n = float(np.linalg.norm(d)) or 1.0
+    d = d / n
+    words = [w for w, v in (("away from the chair" if d[0] > 0 else "toward the chair", abs(d[0])),
+                            ("to the left" if d[1] > 0 else "to the right", abs(d[1]))) if v >= 0.38]
+    cm = max(2, int(math.ceil(100 * short_m)) + 2)
+    return "Move the cup about %d cm %s, away from the fork's holder (now %.0f cm from it)." % (
+        cm, " and ".join(words), 100 * n)
+
+
+def lift_clear(arm: Arm, h: Handle, tz: float) -> None:
+    """The lift (inside_top to lifted, the cup carried) checked as arm.straight will check it -- our carried-cup
+    check against the world, the fork's stand included -- from the found handle, before the fingers go in: refused
+    here (MoveError, nothing near the cup moved) with which way to move the cup, not after the cup is held
+    (2026-12-07 campaign layout d0010: the cup 18 cm from the holder, the lift refused in the handle, the cup left
+    "held" with no planned way out)."""
+    P = grasp_poses(h)
+    q_top = arm.ik(*P["inside_top"], arm.q())
+    if q_top is None:
+        return                                               # (the reach is judged at the way in, as before)
+    was = arm.held
+    arm.hold(Mug(h, tz, kin=arm.kin))
+    try:
+        path, err, _ = arm.line(q_top, *P["lifted"], 0.005)
+        if path is None or len(path) < 2:
+            return
+        arm.check_world(path, "lift the cup", inside=("table",), carrying=True)
+    except MoveError as e:
+        m = re.search(r"within (-?[0-9.]+) mm of ([a-z_]+) \(at least (-?[0-9.]+)", str(e))
+        short = (float(m.group(3)) - float(m.group(1))) / 1000.0 if m else 0.03
+        what = m.group(2) if m else ""
+        tell = _away_from_stand(h, short) if what.startswith("fork_") else "Move the cup further from %s." % (
+            what or "what it stands beside")
+        record.event("lift_precheck", outcome="refused", why=str(e)[:300], tell=tell)
+        raise MoveError("the cup cannot be lifted where it stands (%s) -- nothing near the cup moved. %s" % (e, tell))
+    finally:
+        arm.hold(was)
+
+
+def let_go_in_place(arm: Arm, h: Handle, tz: float, grip, s: dict, e: Exception) -> None:
+    """A lift refused before it moved: the cup still stands where it was, so it is let go there -- the fingers closed
+    back to gripper_closed, the session no longer holding it, the empty fingers backed out of the handle and up (the
+    put-down's way out) -- and the refusal raised with which way to move the cup. Never leaves "held" set with the
+    cup on the table and no planned way out (2026-12-07 campaign layout d0010)."""
+    G = D().grasp
+    log.warning("    the lift was refused before it moved (%s): letting go of the cup where it stands", e)
+    grip(float(G.gripper_closed))
+    s.update(holding=False, t=time.time())
+    s.pop("lifted_joints", None)
+    save_session(s)
+    record.event("lift_refused_let_go", why=str(e)[:300])
+    arm.hold(Gripper(tz, h))
+    out_of_handle(arm, h)
+    raise MoveError("%s -- the cup let go where it stands and the fingers backed out of its handle. %s"
+                    % (e, _away_from_stand(h, 0.03)))
 
 
 def carry(arm: Arm, goal, label: str, **kw) -> list:
@@ -500,7 +582,49 @@ def _grasp_on(name: str) -> bool:
     return bool(pick_checks.setting(D().grasp, name)["use"])
 
 
-def _arm_shape(arm: Arm, P) -> list[float]:
+def rise_off_cup(arm: Arm, e: Exception, cap_m: float = 0.10) -> bool:
+    """A plan refused for its start inside the standing cup as the planner pads it ("start collides with cup (N mm)"):
+    the empty gripper straight up by N mm + 30 mm (at most cap_m), our checks on, and True (plan once more); any other
+    refusal, False. The cup enters the planner's world only once its handle is found, after the arm is at the look
+    over it (2026-12-07 campaign, d0048 with the cup and its straw modelled as measured: the gripper at drink_gaze 8 mm
+    inside the cup's padded box, every move from there refused, the arm left with no planned way out)."""
+    m = re.search(r"INVALID_START_STATE_WORLD_COLLISION.*start collides with cup \((\d+) mm\)", str(e), re.S)
+    if not m:
+        return False
+    rise = min(cap_m, (float(m.group(1)) + 30.0) / 1000.0)
+    T, R = arm.tool()
+    log.info("    the start inside the cup's padded box (%s mm): %.0f mm straight up, then planned again", m.group(1),
+             1000 * rise)
+    arm.straight(T + np.array([0.0, 0.0, rise]), R, float(D().grasp.lift_mps), "up, clear of the cup", inside=("cup",))
+    record.event("rise_off_cup", risen_m=round(rise, 3), why=str(e)[:300])
+    return True
+
+
+def handle_turn_deg(h: Handle) -> float:
+    """How far the handle's face is turned about the vertical from facing straight back along -x (toward the chair's
+    side of the table): + anticlockwise seen from above (the layouts' handle_yaw_deg)."""
+    z = np.asarray(h.R, float)[:, 2]
+    return float(math.degrees(math.atan2(-z[1], -z[0])))
+
+
+def turn_or_move(h: Handle) -> str:
+    """What to tell the user when no arm shape reaches in front of the handle. The 2026-12-07 trajectory campaign (63
+    layouts, the handle at x 0.45-0.62, y 0.26-0.50, turned -25..+25 deg): every refusal had the handle turned
+    +10.7 deg or more (anticlockwise) at y under 0.42, and each of four turned back to face straight back (0 deg) was
+    picked, put down and the arm home. So a handle turned outside D().grasp.turn_ok_deg is told to turn back to face
+    straight back; otherwise, nearer the front of the arm, as before."""
+    lo, hi = (float(v) for v in (D().grasp.get("turn_ok_deg", None) or (-25.0, 5.0)))
+    a = handle_turn_deg(h)
+    if a > hi:
+        return "Turn the cup about %d degrees clockwise (seen from above) so its handle faces straight back toward " \
+               "the chair." % (5 * max(1, int(round(a / 5))))
+    if a < lo:
+        return "Turn the cup about %d degrees anticlockwise (seen from above) so its handle faces straight back " \
+               "toward the chair." % (5 * max(1, int(round(-a / 5))))
+    return "Move the cup nearer the front of the arm."
+
+
+def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
     """drinking.grasp.arm_shape: the shape above the handle whose whole way down, in and up keeps min_margin_deg from
     every joint limit (pick_checks.arm_shape), the nearest the arm's own; none, the roomiest chain at least
     grasp.min_limit_margin_deg (logged); none of that either, out of reach (MoveError)."""
@@ -514,9 +638,10 @@ def _arm_shape(arm: Arm, P) -> list[float]:
     record.event("arm_shape", seconds=round(time.time() - t0, 2), **info)
     if q is None:
         raise MoveError("in front of the handle is out of the arm's reach: no arm shape keeps %.0f deg from every joint "
-                        "limit from above the handle down, in and up (%d shapes; the best %s) -- the cup further in "
-                        "front of the arm" % (float(G.min_limit_margin_deg), info["solutions"],
-                                              "none" if info["margin"] is None else "%.1f deg" % info["margin"]))
+                        "limit from above the handle down, in and up (%d shapes; the best %s) -- %s" % (
+                            float(G.min_limit_margin_deg), info["solutions"],
+                            "none" if info["margin"] is None else "%.1f deg" % info["margin"],
+                            "Move the cup nearer the front of the arm." if h is None else turn_or_move(h)))
     log.info("    the arm's shape above the handle: %.1f deg from every joint limit all the way in and up%s, %.0f deg "
              "from the arm's own (%d of %d shapes tried, %.1f s)", info["margin"],
              "" if info["roomy"] else " (less than arm_shape.min_margin_deg %.0f: the roomiest)" % float(A["min_margin_deg"]),
@@ -1037,9 +1162,18 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         out_of_handle(arm, h, at_pre=(lambda: _let_go(robot, s)) if _on("release_check") else None)
     if "home" in run:
         step("home", 0.7, "Going home")
-        if arm.retrace(s.get("to_pre"), "back to drink_gaze"):
-            arm.retrace(s.get("to_gaze"), "back to where the pick started")
-        arm.travel(captured("home"), "home")                 # (there already: a settle at most)
+        try:
+            if arm.retrace(s.get("to_pre"), "back to drink_gaze"):
+                arm.retrace(s.get("to_gaze"), "back to where the pick started")
+            arm.travel(captured("home"), "home")             # (there already: a settle at most)
+        except RuntimeError as e:                            # (MoveError, the planner's RobotError: the cup is down,
+            if s.get("holding") or "release" not in run:     # let go and the fingers out of its handle -- a way home
+                raise                                        # refused is not a failed put-down; anything else is)
+            save_session({})
+            log.warning("  the cup is down and let go; the way home was refused (%s) -- the arm stays where it is, "
+                        "the cup put down", e)
+            record.event("put_down", handle=h.to_json(), home=False, why=str(e)[:300])
+            return dict(put_down=True, home=False, step_end="out")
         save_session({})
         record.event("put_down", handle=h.to_json())
     return dict(put_down=("home" in run or "release" in run), step_end=run[-1])

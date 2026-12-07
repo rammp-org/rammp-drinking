@@ -61,6 +61,8 @@ and the drink runs as before. None has been tried on a robot yet.
 | `drinking.grasp.hold_settle` | `window_s: 0.5`, `band: 0.01`, `timeout_s: 3.0` | **On by default** (not a force switch: it only reads the fingers' position). The hold is judged where the fingers come to rest after they open in the handle, not where the gripper's loop ended: still moving after `timeout_s`, a miss (closed, backed out). `window_s: 0` judges the one reading, as before |
 | `drinking.grasp.held_check` | `use: true`, `tol: 0.05`, `put_down: true` | **On by default** (reads only the fingers' position). The fingers against the hold value kept at the pick (`held_at`; rammp-feeding's `utensil.pick.held_check` rule): more than `tol` off, or open within `lock_margin`, the action fails (`CupLost`, event `cup_held`). Checked at the end of the lift, before the swing to the user, before the approach and, with `put_down`, before the set-down moves (refused there, nothing moved; the session no longer holds the cup: pick_up_drink again). Open: the session no longer holds the cup. No position served: not checked, logged |
 | `drinking.mug.weight_n` | `null` | The cup's weight on the arm (N): the thresholds above as fractions of it |
+| `drinking.mug.straw_radius_m` | `0.006` | A bent straw: its part from the cup's axis out to `tip_in_tool_m`, where the tip is outside the cup's cylinder, carried as spheres this thick (+ `padding_m`) in every check and in the stand's growth (`null`: none) |
+| `drinking.grasp.turn_ok_deg` | `[-25, 5]` | No arm shape in front of the handle: a handle turned outside this from facing straight back is told to turn back, else to move nearer the front of the arm |
 | `drinking.delivery.guard_approach` | `false` | The approach stops on contact (4 N), backs off 30 mm, and the cup is taken back |
 | `drinking.delivery.guard_back_off` | `false` | The way back from the mouth waits while the cup is held (5 N), then goes on or stops there |
 | `drinking.delivery.sensitive_contact` | `false` | The driver's SENSITIVE contact thresholds for the approach and the sip |
@@ -105,7 +107,9 @@ so the orchestrator surfaces the held cup, or stops surfacing one that is on the
 UI: each action shows a progress panel with Stop. It ends with a Done panel in plain words (`rammp_drinking/ui_text.py`:
 what happened, whether the cup is still in the gripper, what to do). The raw error goes to the node's log (`[<action>]
 failed at <step> (<code>): ...`) and to the run record (event `action_failed`). A sip takes `drinking.sip_s` at the mouth; the wait for an open
-mouth is bounded (`node.open_mouth_timeout_s`). Error codes: `cup_not_found`, `pickup_failed`, `delivery_failed`,
+mouth is bounded (`node.open_mouth_timeout_s`). Error codes: `cup_not_found`, `cup_placement` (the cup too close to the fork's holder
+to lift: refused before the fingers go in, or let go where it stands if the lift is refused in the handle; the
+message says which way and how far to move the cup), `pickup_failed`, `delivery_failed`,
 `presentation_refused`, `putdown_failed`, `move_failed`, `robot_unavailable`, `not_set_up`, `already_holding`,
 `not_holding`, `unknown_action`; `exception` (from the engine library) for a bug. A cancel stops the move in flight and waits for the arm to settle; the next action first backs away from
 the user, or out of the handle.

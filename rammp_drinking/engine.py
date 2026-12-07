@@ -131,6 +131,11 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                      "instead of a second pick", action_id)
             action_id = "give_sip"
         needs_empty = action_id in ("pick_up_drink", "drink")
+        from rammp_feeding import fork
+        if needs_empty and not holding and fork.holding():   # (one gripper: the pick would open it on the fork)
+            self._refuse(ctx, action_id, EngineError(
+                "fork_held", "REFUSED, nothing moved: the gripper holds the fork (utensil_state.json) -- put it back "
+                "first", recoverable=True))
         if needs_empty and holding or not needs_empty and not holding:
             self._refuse(ctx, action_id, EngineError(
                 "already_holding" if holding else "not_holding",
@@ -199,6 +204,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 self._write_put_down(ctx, put)
                 out = {"sip_given": rc == 0, "put_down": bool(put.get("put_down")),
                        "cup_xyz_m": picked.get("cup_xyz_m")}
+                if put.get("home") is False:
+                    out["home"] = False
                 if rc != 0:
                     out["declined"] = True
                 return out
@@ -220,6 +227,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 code, recoverable = "not_set_up", False
             elif isinstance(e, RobotError):
                 code, recoverable = "robot_unavailable", True
+            elif "the cup cannot be lifted where it stands" in str(e) or "the cup let go where it stands" in str(e):
+                code, recoverable = "cup_placement", True
             elif stage[0] in ("present", "look", "approach") and "mouth" in str(e):
                 code, recoverable = "presentation_refused", True
             error = EngineError(code, str(e), recoverable=recoverable)
@@ -267,6 +276,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             if choice == "put_down":
                 put = put_down()
                 out = {"sip_given": sips > 0, "sips": sips, "put_down": bool(put.get("put_down"))}
+                if put.get("home") is False:                     # (the cup down, the way home refused)
+                    out["home"] = False
                 if last == "declined":
                     out["declined"] = True
                 if failed:
