@@ -110,6 +110,12 @@ drinking:
     use: true                   # rammp_feeding's delivery.guard_approach; its limits: approach_along_n back along the
                                 # straw, approach_across_n across it), against its zero there: a push stops the sip and
                                 # the cup is taken back. Not with delivery.hold (its own limit)
+  stand:                        # rammp_feeding's fork stand (its utensil_state.json) in the planner's world and in our
+    use: true                   # checks of the carried cup: the stand's box, and a column for the fork standing in it
+    fork_above_rim_m: 0.24      # how far the standing fork reaches over the opening's rim (Snorlax 2026-12-07: ~0.14
+                                # seen, up to ~0.24 with the long fork)
+    fork_radius_m: 0.03         # the column's half width
+    padding_m: 0.02             # both grown by this
   user_boxes:                   # the user in the planner's world for the swing to drink_deliver, before the sip's own
     use: true                   # look measures the mouth: rammp_feeding's user boxes round the last measured mouth
     max_age_s: 14400.0          # (last_mouth.json) at most this old; dropped as the sip ends
