@@ -85,7 +85,8 @@ def out_of_handle(arm: Arm, h: Handle, down: bool = True, at_pre: Callable[[], N
     G, P = D().grasp, grasp_poses(h)
     if down:
         arm.straight(*P["inside_bottom"], float(G.approach_mps), "down in the handle", inside=("cup",), torque_stop=False)
-    arm.straight(*P["pre"], float(G.get("approach_fast_mps", None) or G.approach_mps), "back out of the handle",
+    from rammp_drinking.pick_checks import fast
+    arm.straight(*P["pre"], fast(G, "approach_fast_mps") or float(G.approach_mps), "back out of the handle",
                  inside=("cup",), torque_stop=False)               # (the fingers closed: approach_fast_mps)
     if at_pre is not None:
         at_pre()
@@ -562,7 +563,7 @@ def _insert(robot, arm: Arm, h: Handle, P) -> None:
     T, R = P["inside_bottom"]
     F = _fast_until(h, P)
     if F is not None:                                        # the free air at approach_fast_mps, unguarded by force
-        arm.straight(F, R, float(G.get("approach_fast_mps", 0.04)), "toward the handle", inside=("cup",))
+        arm.straight(F, R, pick_checks.fast(G, "approach_fast_mps"), "toward the handle", inside=("cup",))
     if lim is None:
         arm.straight(T, R, float(G.approach_mps), "into the handle", inside=("cup",), torque_stop=False)
         return
@@ -622,13 +623,14 @@ def _fast_until(h: Handle, P):
     """drinking.grasp.approach_fast_mps / slow_within_m / fingertip_m: where the fast part of the way in ends -- the
     closed fingertips (fingertip_m past the tool frame) slow_within_m short of the handle's front face, on the line from
     pre to inside_bottom; None where that is not between them (or approach_fast_mps is null: all slow, as before)."""
+    from rammp_drinking.pick_checks import fast
     G = D().grasp
-    if G.get("approach_fast_mps", 0.04) is None:
+    if fast(G, "approach_fast_mps") is None:
         return None
     pre, ib = np.asarray(P["pre"][0], float), np.asarray(P["inside_bottom"][0], float)
     z = h.R[:, 2]
     zp, zi = float((pre - h.p) @ z), float((ib - h.p) @ z)    # the tool's height off the face, out of it
-    zf = float(G.get("fingertip_m", 0.048)) + float(G.get("slow_within_m", 0.030))
+    zf = fast(G, "fingertip_m") + fast(G, "slow_within_m")
     if not zi < zf < zp - 0.005:
         return None
     return pre + (ib - pre) * (zp - zf) / (zp - zi)

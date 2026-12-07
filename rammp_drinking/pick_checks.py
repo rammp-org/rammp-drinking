@@ -33,6 +33,7 @@ DEFAULTS = {
                  retry=dict(use=True, jiggle_tries=3, step_m=0.004, fine_step_m=0.002, max_tries=3, max_shift_m=0.008)),
 }
 INSERT_GUARD_N = 2.5
+FAST = dict(approach_fast_mps=0.04, slow_within_m=0.030, fingertip_m=0.048)   # (the fast way in and the way out)
 DEPTH_KINDS = ("flank", "too_shallow", "too_deep")    # (seat kinds a depth change or a jiggle may fix)
 
 
@@ -42,6 +43,14 @@ def setting(G, name: str) -> dict:
     for k, v in dict(G.get(name, None) or {}).items():
         d[k] = dict(d[k], **dict(v)) if isinstance(d.get(k), dict) and v is not None else v   # (one level down: retry)
     return d
+
+
+def fast(G, key: str):
+    """drinking.grasp.<key> of FAST (approach_fast_mps, slow_within_m, fingertip_m): absent, FAST's (an overlay over an
+    image's drinking.yaml without them: 2026-12-07 the closed fingers' way out ran at approach_mps, 13.3 s, not 3.5);
+    approach_fast_mps null: None (all slow, as before)."""
+    v = G.get(key, FAST[key])
+    return None if v is None else float(v)
 
 
 def insert_guard_n(G) -> float | None:

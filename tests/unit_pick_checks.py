@@ -10,7 +10,8 @@ import unittest
 from contextlib import contextmanager
 
 import fixture  # noqa: F401  (the test site: before rammp_drinking is imported)
-import numpy as np  # noqa: E402
+import numpy as np
+import yaml  # noqa: E402
 
 from rammp_drinking import actions, config, pick_checks, ui_text  # noqa: E402
 from rammp_drinking.config import captured, cfg  # noqa: E402
@@ -100,6 +101,39 @@ class Defaults(unittest.TestCase):
         self.assertEqual(pick_checks.setting(dict(G, **old), "seat")["stop_min"], 0.2)
         self.assertEqual(pick_checks.setting(dict(G, **old), "seat")["stop_max"], 0.545)
         self.assertIsNone(pick_checks.insert_guard_n(dict(G, insert_guard_n=None)))
+
+    def test_the_closed_fingers_way_out_is_fast_over_an_older_yaml(self):
+        """Snorlax 2026-12-07 06:29 (this code as a development overlay over the 0.2.9 image's drinking.yaml, which
+        has no approach_fast_mps): the way in took the code's 0.04 m/s, the way back out the site's approach_mps
+        (0.01): "back out of the handle done in 13.3 s". Both now the code's default where the key is absent; null:
+        all slow, as before."""
+        from unittest import mock
+        from rammp_drinking import actions
+        from rammp_drinking.handle import Handle, nominal
+        own = yaml.safe_load(config.DEFAULTS.read_text())["drinking"]["grasp"]
+        self.assertEqual({k: own[k] for k in pick_checks.FAST}, pick_checks.FAST)
+
+        class Arm:
+            def __init__(self):
+                self.speeds = {}
+
+            def straight(self, T, R, mps, label, **kw):
+                self.speeds[label] = mps
+        h = Handle(np.array([0.6, 0.0, 0.26]), nominal().R)
+        G = cfg["drinking"]["grasp"]                          # (the loaded dict itself: D().grasp reads it)
+        with mock.patch.dict(G):
+            for k in pick_checks.FAST:
+                G.pop(k, None)
+            G["approach_mps"] = 0.01
+            arm = Arm()
+            actions.out_of_handle(arm, h, down=False)
+            self.assertEqual(arm.speeds["back out of the handle"], 0.04)
+            self.assertIsNotNone(actions._fast_until(h, actions.grasp_poses(h)))   # (the way in fast too)
+            G["approach_fast_mps"] = None
+            arm = Arm()
+            actions.out_of_handle(arm, h, down=False)
+            self.assertEqual(arm.speeds["back out of the handle"], 0.01)
+            self.assertIsNone(actions._fast_until(h, actions.grasp_poses(h)))
 
 
 class Seat(unittest.TestCase):
