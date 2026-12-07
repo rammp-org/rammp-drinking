@@ -81,6 +81,7 @@ def gripper(robot):
     a.begin_action(_Ctx(), bytes(robot.token))
 
     def grip(position: float, speed: float | None = None, force: float | None = None) -> float | None:
+        speed, force = config.grip_args(speed, force)
         if not a.gripper(float(position), float(config.D().grasp.gripper_timeout_s), force=force, speed=speed):
             raise MoveError("the gripper: %s" % (a.last_error or "refused"))
         return actions.fingers(a)

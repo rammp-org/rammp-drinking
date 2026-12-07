@@ -322,6 +322,7 @@ class Drinking(CapabilityEngine):
         """The fingers to position through the engine library (the action's token), and where they stopped."""
         from rammp_drinking import actions
         from rammp_feeding.arm import MoveError
+        speed, force = config.grip_args(speed, force)
         if not self.arm.gripper(float(position), float(config.D().grasp.gripper_timeout_s), force=force, speed=speed):
             raise MoveError("the gripper: %s" % (self.arm.last_error or "refused"))
         return actions.fingers(self.arm)
