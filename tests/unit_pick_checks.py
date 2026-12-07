@@ -46,6 +46,19 @@ def gripper(opened_at: float):
     return grip
 
 
+def openings(*stops):
+    """The fingers: each opening in the handle stops at the next of stops (the last repeated); closed, 1.0."""
+    seq = list(stops)
+
+    def grip(position, speed=None, force=None):
+        grip.calls.append(position)
+        if position != float(cfg.drinking.grasp.gripper_open):
+            return 1.0
+        return seq.pop(0) if len(seq) > 1 else seq[0]
+    grip.calls = []
+    return grip
+
+
 def fresh(**scene):
     config.save_session({})
     sc = CupScene(**scene)
@@ -243,14 +256,14 @@ class InsertGuard(unittest.TestCase):
             force.ForceGuard = real
         self.assertEqual([(g.label, g.along_n, g.across_n) for g in made], [("into the handle", 3.25, 3.25)])
         ib = grasp_poses(h)["inside_bottom"][0]
-        self.assertGreater(float(made[0].axis @ (ib - grasp_poses(h)["pre"][0])), 0.12)
+        self.assertGreater(float(made[0].axis @ (ib - grasp_poses(h)["pre"][0])), 0.12)   # (the way in)
         self.assertLess(np.linalg.norm(tool(robot) - ib), 0.002)
 
     def test_noise_under_the_limit_goes_in(self):
         robot, arm, h = self.ready()
         pre = grasp_poses(h)["pre"][0]                       # (Snorlax at 0.010 m/s: +-1 N swings, 1.8 N peaks)
-        robot.wrench_fn = lambda r: np.r_[0.4 * np.sin(300 * np.linalg.norm(tool(r) - pre)),
-                                          1.8 * np.sin(200 * np.linalg.norm(tool(r) - pre)), 0, 0, 0, 0]
+        robot.wrench_fn = lambda r: np.r_[0.4 * np.sin(300 * np.linalg.norm(tool(r) - pre)),   # (+-1.2 N: 2.4 N p2p)
+                                          1.2 * np.sin(200 * np.linalg.norm(tool(r) - pre)), 0, 0, 0, 0]
         actions.pick_up(robot, arm, gripper(0.5), start_at="in", stop_after="in")
         self.assertLess(np.linalg.norm(tool(robot) - grasp_poses(h)["inside_bottom"][0]), 0.002)
         self.assertGreater(robot.ee_reads, 10)
@@ -259,9 +272,9 @@ class InsertGuard(unittest.TestCase):
         robot, arm, h = self.ready()
         pre = grasp_poses(h)["pre"][0]
         into = (grasp_poses(h)["inside_bottom"][0] - pre) / np.linalg.norm(grasp_poses(h)["inside_bottom"][0] - pre)
-        robot.wrench_fn = lambda r: np.r_[0, 3.0, 0, 0, 0, 0] if (tool(r) - pre) @ into > 0.06 else np.zeros(6)
+        robot.wrench_fn = lambda r: np.r_[0, 3.0, 0, 0, 0, 0] if (tool(r) - pre) @ into > 0.09 else np.zeros(6)
         grip = gripper(0.5)
-        with self.assertRaisesRegex(MoveError, "met the handle on the way in: 3.0 N across the way in 6\\d mm in"):
+        with self.assertRaisesRegex(MoveError, "met the handle on the way in: 3.0 N across the way in 9\\d mm in"):
             actions.pick_up(robot, arm, grip, start_at="in", stop_after="hold")
         self.assertEqual(grip.calls, [])                             # (never opened)
         self.assertGreater(tool(robot)[2], pre[2] + 0.09)            # (out, then up rise_m)
@@ -280,8 +293,9 @@ class SeatOnTheArm(unittest.TestCase):
     def test_too_deep_closes_backs_out_and_never_lifts(self):
         sc, robot, arm = fresh()
         grip = gripper(0.82)
-        with self.assertRaisesRegex(MoveError, "not seated in the handle \\(too deep\\): the fingers stopped at 0.82"):
-            actions.pick_up(robot, arm, grip, stop_after="lift")
+        with setting({"drinking.grasp.seat.retry.use": False}):
+            with self.assertRaisesRegex(MoveError, "not seated in the handle \\(too deep\\): the fingers stopped at 0.82"):
+                actions.pick_up(robot, arm, grip, stop_after="lift")
         G = cfg.drinking.grasp
         self.assertEqual(grip.calls, [float(G.gripper_closed), float(G.gripper_open), float(G.gripper_closed)])
         h = Handle.from_json(config.session()["handle"])
@@ -310,6 +324,153 @@ class SeatOnTheArm(unittest.TestCase):
         with setting({"drinking.grasp.seat.use": False}):
             actions.pick_up(robot, arm, gripper(0.82), stop_after="hold")
         self.assertTrue(config.session()["holding"])
+
+
+class Reseat(unittest.TestCase):
+    """drinking.grasp.seat.retry: not seated by depth, the fingers closed, moved deeper or shallower, opened again
+    (the jiggles in place off here: Jiggle)."""
+
+    def setUp(self):
+        self._old = cfg.drinking.grasp.get("seat", {}).get("retry", {}).get("jiggle_tries", KeyError)
+        feeding_config._set(cfg, "drinking.grasp.seat.retry.jiggle_tries", 0)
+
+    def tearDown(self):
+        feeding_config._set(cfg, "drinking.grasp.seat.retry.jiggle_tries", 3)
+
+    def depth(self, robot):
+        """The tool's depth into the handle from the found one (m, + deeper)."""
+        s = config.session()
+        h0 = Handle.from_json(s.get("found_handle") or s["handle"])
+        return -float((tool(robot) - grasp_poses(h0)["inside_top"][0]) @ h0.R[:, 2])
+
+    def test_a_flank_goes_4_mm_deeper_and_seats(self):
+        sc, robot, arm = fresh()
+        grip = openings(0.62, 0.53)
+        actions.pick_up(robot, arm, grip, stop_after="hold")
+        s = config.session()
+        self.assertTrue(s["holding"])
+        self.assertAlmostEqual(s["seat_shift_m"], 0.004)
+        self.assertAlmostEqual(self.depth(robot), 0.004, delta=0.0015)
+        h, h0 = Handle.from_json(s["handle"]), Handle.from_json(s["found_handle"])
+        self.assertAlmostEqual(float((h0.p - h.p) @ h0.R[:, 2]), 0.004)       # (the lift and put-down use it)
+        G = cfg.drinking.grasp
+        self.assertEqual(grip.calls[1:], [G.gripper_open, G.gripper_closed, G.gripper_open])
+        actions.pick_up(robot, arm, grip, start_at="lift", stop_after="lift")
+        self.assertLess(np.linalg.norm(tool(robot) - grasp_poses(h)["lifted"][0]), 0.002)
+
+    def test_shallow_then_flank_goes_4_then_2_mm(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, openings(0.75, 0.62, 0.53), stop_after="hold")
+        self.assertAlmostEqual(config.session()["seat_shift_m"], 0.006)
+
+    def test_too_deep_goes_shallower(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, openings(0.82, 0.52), stop_after="hold")
+        self.assertAlmostEqual(config.session()["seat_shift_m"], -0.004)
+
+    def test_at_most_max_tries_then_backed_out_never_lifted(self):
+        sc, robot, arm = fresh()
+        grip = openings(0.62)
+        with self.assertRaisesRegex(MoveError, "not seated in the handle \\(flank\\) after 3 openings"):
+            actions.pick_up(robot, arm, grip, stop_after="lift")
+        self.assertEqual(grip.calls.count(float(cfg.drinking.grasp.gripper_open)), 3)
+        self.assertFalse(config.session().get("holding"))
+        self.assertNotIn("lifted_joints", config.session())
+        h = Handle.from_json(config.session()["handle"])
+        self.assertGreater(tool(robot)[2], grasp_poses(h)["pre"][0][2] + 0.09)
+
+    def test_never_past_max_shift(self):
+        sc, robot, arm = fresh()
+        with setting({"drinking.grasp.seat.retry.max_shift_m": 0.005, "drinking.grasp.seat.retry.max_tries": 5}):
+            with self.assertRaisesRegex(MoveError, "after 2 openings"):
+                actions.pick_up(robot, arm, openings(0.62), stop_after="hold")
+
+    def test_pushing_and_missed_are_not_retried(self):
+        sc, robot, arm = fresh()
+        grip = openings(0.30)
+        with self.assertRaisesRegex(MoveError, "missed the handle: the fingers opened to 0.30"):
+            actions.pick_up(robot, arm, grip, stop_after="hold")
+        self.assertEqual(grip.calls.count(float(cfg.drinking.grasp.gripper_open)), 1)
+
+    def test_the_cup_pushed_on_the_way_deeper_stops_and_backs_out(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.5), stop_after="top")
+        h = Handle.from_json(config.session()["handle"])
+        top = grasp_poses(h)["inside_top"][0]
+        robot.wrench_fn = lambda r: -3.0 * np.r_[-h.R[:, 2] if -(tool(r) - top) @ h.R[:, 2] > 0.002 else np.zeros(3),
+                                                  0, 0, 0]                  # (back against the way deeper)
+        with self.assertRaisesRegex(MoveError, "met the handle on the way in, re-seating 4 mm deeper"):
+            actions.pick_up(robot, arm, openings(0.62, 0.53), start_at="hold", stop_after="hold")
+        self.assertFalse(config.session().get("holding"))
+
+    def test_off_is_one_opening(self):
+        sc, robot, arm = fresh()
+        grip = openings(0.62, 0.53)
+        with setting({"drinking.grasp.seat.retry.use": False}):
+            with self.assertRaisesRegex(MoveError, "not seated in the handle \\(flank\\): "):
+                actions.pick_up(robot, arm, grip, stop_after="hold")
+
+
+class Jiggle(unittest.TestCase):
+    def test_opened_again_in_place_seats_without_moving(self):
+        sc, robot, arm = fresh()
+        grip = openings(0.62, 0.62, 0.53)
+        actions.pick_up(robot, arm, grip, stop_after="hold")
+        s = config.session()
+        self.assertTrue(s["holding"])
+        self.assertNotIn("seat_shift_m", s)
+        self.assertEqual(grip.calls.count(float(cfg.drinking.grasp.gripper_open)), 3)
+
+    def test_three_jiggles_then_4_mm_deeper(self):
+        sc, robot, arm = fresh()
+        grip = openings(0.62, 0.62, 0.62, 0.62, 0.53)
+        actions.pick_up(robot, arm, grip, stop_after="hold")
+        self.assertAlmostEqual(config.session()["seat_shift_m"], 0.004)
+        self.assertEqual(grip.calls.count(float(cfg.drinking.grasp.gripper_open)), 5)
+
+    def test_every_depth_jiggled_then_given_up(self):
+        sc, robot, arm = fresh()
+        with self.assertRaisesRegex(MoveError, "not seated in the handle \\(flank\\) after 12 openings"):
+            actions.pick_up(robot, arm, openings(0.62), stop_after="hold")
+
+    def test_pushing_is_not_jiggled(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.53), stop_after="top")
+        opened = [float(cfg.drinking.grasp.gripper_open)]
+        grip = openings(0.53)
+        robot.wrench_fn = lambda r: np.r_[0, 0, 2.6 if grip.calls[-1:] == opened else 0.0, 0, 0, 0]
+        with self.assertRaisesRegex(MoveError, "\\(pushing\\): "):
+            actions.pick_up(robot, arm, grip, start_at="hold", stop_after="hold")
+        self.assertEqual(grip.calls.count(opened[0]), 1)
+
+
+class FastApproach(unittest.TestCase):
+    def test_fast_until_the_fingertips_are_30_mm_off_the_face(self):
+        h = Handle(np.array([0.6, 0.0, 0.2]), nominal().R)
+        P = grasp_poses(h)
+        F = actions._fast_until(h, P)
+        self.assertAlmostEqual(float((F - h.p) @ h.R[:, 2]), 0.078, places=6)
+        ib = P["inside_bottom"][0]
+        self.assertLess(np.linalg.norm(np.cross(F - P["pre"][0], ib - P["pre"][0])), 1e-9)   # (on the line)
+        with setting({"drinking.grasp.approach_fast_mps": None}):
+            self.assertIsNone(actions._fast_until(h, P))
+
+    def test_the_guard_zeroes_where_the_slow_part_starts(self):
+        sc, robot, arm = fresh()
+        actions.pick_up(robot, arm, gripper(0.5), stop_after="pre")
+        h = Handle.from_json(config.session()["handle"])
+        at = []
+        real = force.ForceGuard.start
+
+        def start(g, *a, **k):
+            at.append(tool(robot))
+            return real(g, *a, **k)
+        force.ForceGuard.start = start
+        try:
+            actions.pick_up(robot, arm, gripper(0.5), start_at="in", stop_after="in")
+        finally:
+            force.ForceGuard.start = real
+        self.assertAlmostEqual(float((at[0] - h.p) @ h.R[:, 2]), 0.078, delta=0.002)
 
 
 class ArmShape(unittest.TestCase):

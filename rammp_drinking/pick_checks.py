@@ -29,15 +29,18 @@ DEFAULTS = {
     "arm_shape": dict(use=True, min_margin_deg=28.0, seeds=80, spread_deg=35.0),
     "centre_check": dict(use=False, camera_offset_m=0.006, tol_m=0.002, max_corrections=2, hsv_min=[95, 120, 60],
                          hsv_max=[125, 255, 255]),
-    "seat": dict(use=True, stop_min=0.49, stop_max=0.545, max_up_n=2.0, shallow_min=0.72, deep_min=0.79),
+    "seat": dict(use=True, stop_min=0.49, stop_max=0.545, max_up_n=2.0, shallow_min=0.72, deep_min=0.79,
+                 retry=dict(use=True, jiggle_tries=3, step_m=0.004, fine_step_m=0.002, max_tries=3, max_shift_m=0.008)),
 }
 INSERT_GUARD_N = 2.5
+DEPTH_KINDS = ("flank", "too_shallow", "too_deep")    # (seat kinds a depth change or a jiggle may fix)
 
 
 def setting(G, name: str) -> dict:
     """drinking.grasp.<name> (arm_shape, centre_check, seat) over DEFAULTS[name]."""
     d = dict(DEFAULTS[name])
-    d.update({k: v for k, v in dict(G.get(name, None) or {}).items()})
+    for k, v in dict(G.get(name, None) or {}).items():
+        d[k] = dict(d[k], **dict(v)) if isinstance(d.get(k), dict) and v is not None else v   # (one level down: retry)
     return d
 
 

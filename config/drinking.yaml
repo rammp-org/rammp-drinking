@@ -81,7 +81,11 @@ drinking:
     rise_m: 0.10                # the planner's path ends this far above in front of the handle, and the gripper goes
                                 # straight down from there (and back up after letting go): a low handle puts it close
                                 # to the table, inside the planner's own margin round the table
-    approach_mps: 0.03          # in front of the handle -> in it, and back out
+    approach_mps: 0.03          # in front of the handle -> in it (the last part: below), and back out
+    approach_fast_mps: 0.04     # the way in until the closed fingertips (fingertip_m past the tool frame) are
+    slow_within_m: 0.030        # slow_within_m from the handle's face, at this speed with no force guard (free air;
+    fingertip_m: 0.048          # Snorlax's estimate at 0.07 m/s swings 3-6 N, over insert_guard_n), the rest at
+                                # approach_mps under it; the closed fingers' way back out at it too. null: all slow
     lift_mps: 0.08              # up and down with the cup
     ik_seeds_deg:               # where our IK starts for in front of the handle, after the arm's own joints (the Gen3,
       - [0.0, 40.0, 0.0, 110.0, 0.0, -60.0, 90.0]     # reaching forward with the gripper level)
@@ -118,6 +122,14 @@ drinking:
       max_up_n: 2.0             # never lifted. Snorlax 2026-12-07 (the blue-handled cup, gripper_closed 0.9): 0.81-0.83
       shallow_min: 0.72         # too deep, 0.74-0.78 too shallow, 0.58-0.70 a flank, 0.49-0.545 seated, 0.00 missed
       deep_min: 0.79
+      retry:                    # not seated by depth: first closed and opened again in place, jiggle_tries times (the
+        use: true               # flanks draw the cup onto the fingers); then closed, step_m deeper (flank, too shallow;
+        jiggle_tries: 3         # fine_step_m after a flank that follows a too-shallow) or shallower (too deep) under
+                                # insert_guard_n, jiggled again there; max_tries: the depths tried. Opened
+        step_m: 0.004           # again -- at most max_tries openings and max_shift_m from the configured depth; the
+        fine_step_m: 0.002      # depth that seats kept in the session (the lift, the put-down). Snorlax 2026-12-07: the
+        max_tries: 3            # seated depth 0.022 at x 0.58, about 0.017 at x 0.63 (two flanks at 0.61-0.62)
+        max_shift_m: 0.008
     gripper_closed: 1.0         # the fingers closed to go into the handle, and to let go of it
     gripper_open: 0.0           # the fingers opened inside the handle: the hold
     open_speed: 0.2             # the fingers open in the handle slowly (a fraction of the 2F-85's fastest) ...

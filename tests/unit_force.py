@@ -508,7 +508,8 @@ class HeldCheck(unittest.TestCase):
     def _picked(self, reading):
         sc, robot, arm = fresh()
         g = self._grip(reading)
-        actions.pick_up(robot, arm, g, stop_after="hold")
+        with setting({"drinking.grasp.seat.use": False}):     # (the twin's 0.74 hold: not the demo cup's seat band)
+            actions.pick_up(robot, arm, g, stop_after="hold")
         self.assertAlmostEqual(config.session()["held_at"], 0.74)
         return robot, arm, g
 
