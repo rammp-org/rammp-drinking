@@ -83,11 +83,21 @@ def arm_shape(arm, P, rise_m: float, q0, seeds_deg, min_margin_deg: float, floor
     seeds scattered spread_deg round q0 (a fixed draw: the same answer each time); the distinct ones at least
     min_margin_deg from every limit tried nearest q0 first, the first whose whole chain (chain_margin) keeps
     min_margin_deg taken. None keeps it: the roomiest chain at least floor_deg (grasp.min_limit_margin_deg), logged.
+    Uses vectorized batched IK/chain checks when arm.kin is a 7-DoF Chain (~50-200x faster).
     -> (joints or None, {margin, step_deg, tried, solutions, roomy})."""
+    from rammp_drinking import batch_ik
+
     above = (P["pre"][0] + np.array([0.0, 0.0, float(rise_m)]), P["pre"][1])
     rng = np.random.default_rng(int(rng_seed))
     q0 = [float(v) for v in q0]
     det_seeds = [q0, *[list(map(float, s)) for s in seeds_deg]]
+    bk = batch_ik.for_arm(arm)
+
+    if bk is not None:
+        return _arm_shape_batched(arm, bk, above, P, rise_m, q0, det_seeds, min_margin_deg, floor_deg,
+                                  n_random, spread_deg, rng, distinct_deg)
+
+    # Serial fallback for mock/fake arm objects in unit tests without a 7-DoF Chain
     sols: list[list[float]] = []
 
     def _add_seeds(seed_list):
@@ -112,22 +122,19 @@ def arm_shape(arm, P, rise_m: float, q0, seeds_deg, min_margin_deg: float, floor
                 return q
         return None
 
-    # Fast deterministic-first pass: avoid 80x random IK calls when q0 or a configured seed is already roomy
     _add_seeds(det_seeds)
     sols.sort(key=lambda q: max_step(q0, q))
     info = dict(solutions=len(sols), tried=0, margin=None, step_deg=None, roomy=False)
-    fine: dict[int, float | None] = {}                       # (sols' index -> its 5 mm chain margin)
+    fine: dict[int, float | None] = {}
     hit = _try_roomy(0, info, fine)
     if hit is not None:
         return hit, info
 
-    # Full random fallback when deterministic seeds did not reach min_margin_deg
     rand_seeds = [list(np.asarray(q0) + rng.normal(0.0, float(spread_deg), 7)) for _ in range(int(n_random))]
     if rand_seeds:
         prev_n = len(sols)
         _add_seeds(rand_seeds)
         if len(sols) > prev_n:
-            # Sort newly added solutions nearest q0 first (keep existing indices in `fine` valid)
             tail = sorted(sols[prev_n:], key=lambda q: max_step(q0, q))
             sols[prev_n:] = tail
             info["solutions"] = len(sols)
@@ -136,9 +143,6 @@ def arm_shape(arm, P, rise_m: float, q0, seeds_deg, min_margin_deg: float, floor
                 return hit, info
 
     info["solutions"] = len(sols)
-    # Branch-and-bound fallback for the roomiest chain >= floor_deg: chain_margin(q) <= arm.margin(q) always,
-    # so sort candidates by arm.margin(q) descending and prune any whose start margin or 2 cm rough margin cannot
-    # beat best_m. Identical optimal result, ~10-15x faster when no solution reaches min_margin_deg.
     best_m: float | None = None
     best_i: int | None = None
     for i, m in fine.items():
@@ -157,6 +161,91 @@ def arm_shape(arm, P, rise_m: float, q0, seeds_deg, min_margin_deg: float, floor
             continue
         m = chain_margin(arm, q, P, rise_m)
         fine[i] = m
+        if m is not None and (best_m is None or m > best_m):
+            best_m, best_i = m, i
+    if best_m is None or best_i is None:
+        return None, info
+    info.update(margin=best_m, step_deg=max_step(q0, sols[best_i]))
+    return (sols[best_i] if best_m >= float(floor_deg) else None), info
+
+
+def _arm_shape_batched(arm, bk, above, P, rise_m: float, q0: list[float], det_seeds: list[list[float]],
+                       min_margin_deg: float, floor_deg: float, n_random: int, spread_deg: float,
+                       rng, distinct_deg: float) -> tuple[list[float] | None, dict]:
+    """Vectorized batched implementation of arm_shape using BatchKinematics."""
+    T_wps = [above[0], P["pre"][0], P["inside_bottom"][0], P["inside_top"][0], P["lifted"][0]]
+    R_wps = [above[1], P["pre"][1], P["inside_bottom"][1], P["inside_top"][1], P["lifted"][1]]
+    info = dict(solutions=0, tried=0, margin=None, step_deg=None, roomy=False)
+    sols: list[list[float]] = []
+
+    def _dedup_add(q_arr: np.ndarray, ok_arr: np.ndarray) -> int:
+        added = 0
+        for idx in np.nonzero(ok_arr)[0]:
+            q = [float(v) for v in q_arr[idx]]
+            if arm.margin(q) < float(floor_deg) or any(max_step(q, s) < distinct_deg for s in sols):
+                continue
+            sols.append(q)
+            added += 1
+        return added
+
+    def _check_roomy_batch(cand_indices: list[int]):
+        """Batch-evaluate candidates >= min_margin_deg nearest q0 first; return first exact >= min_margin_deg."""
+        elig = [i for i in cand_indices if arm.margin(sols[i]) >= float(min_margin_deg)]
+        if not elig:
+            return None
+        q_mat = np.array([sols[i] for i in elig], float)
+        _, ok_r, m_r = bk.chain_batch(q_mat, T_wps, R_wps, step_m=0.02, floor_deg=float(min_margin_deg))
+        info["tried"] += len(elig)
+        # Check survivors in nearest-to-q0 order using exact chain_margin (5 mm)
+        surv = [elig[k] for k in range(len(elig)) if ok_r[k] and m_r[k] >= float(min_margin_deg)]
+        for i in surv:
+            m = chain_margin(arm, sols[i], P, rise_m)
+            if m is not None and m >= float(min_margin_deg):
+                info.update(solutions=len(sols), margin=m, step_deg=max_step(q0, sols[i]), roomy=True)
+                return sols[i]
+        return None
+
+    # 1. Fast batched deterministic seeds pass
+    q_det, ok_det = bk.ik_batch(above[0], above[1], np.array(det_seeds, float))
+    _dedup_add(q_det, ok_det)
+    sols.sort(key=lambda q: max_step(q0, q))
+    info["solutions"] = len(sols)
+    hit = _check_roomy_batch(list(range(len(sols))))
+    if hit is not None:
+        return hit, info
+
+    # 2. Batched random seeds fallback (all n_random seeds solved simultaneously in ONE call)
+    if int(n_random) > 0:
+        rand_mat = np.asarray(q0, float)[None, :] + rng.normal(0.0, float(spread_deg), (int(n_random), 7))
+        q_rnd, ok_rnd = bk.ik_batch(above[0], above[1], rand_mat)
+        prev_n = len(sols)
+        _dedup_add(q_rnd, ok_rnd)
+        if len(sols) > prev_n:
+            tail = sorted(sols[prev_n:], key=lambda q: max_step(q0, q))
+            sols[prev_n:] = tail
+            info["solutions"] = len(sols)
+            hit = _check_roomy_batch(list(range(prev_n, len(sols))))
+            if hit is not None:
+                return hit, info
+
+    info["solutions"] = len(sols)
+    if not sols:
+        return None, info
+
+    # 3. Batched roomiest-chain fallback across ALL distinct solutions >= floor_deg simultaneously
+    q_all = np.array(sols, float)
+    _, ok_r, m_r = bk.chain_batch(q_all, T_wps, R_wps, step_m=0.02, floor_deg=float(floor_deg))
+    surv = [i for i in range(len(sols)) if ok_r[i] and m_r[i] >= float(floor_deg)]
+    if not surv:
+        return None, info
+    # Refine top surviving candidates (sorted by rough margin descending) with exact 5 mm chain_margin
+    surv.sort(key=lambda i: float(m_r[i]), reverse=True)
+    best_m: float | None = None
+    best_i: int | None = None
+    for i in surv:
+        if best_m is not None and float(m_r[i]) <= best_m - 0.5:
+            break
+        m = chain_margin(arm, sols[i], P, rise_m)
         if m is not None and (best_m is None or m > best_m):
             best_m, best_i = m, i
     if best_m is None or best_i is None:

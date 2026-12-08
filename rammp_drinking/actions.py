@@ -1000,11 +1000,12 @@ def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
     """drinking.grasp.arm_shape: the shape above the handle whose whole way down, in and up keeps min_margin_deg from
     every joint limit (pick_checks.arm_shape), the nearest the arm's own; none, the roomiest chain at least
     grasp.min_limit_margin_deg (logged); none of that either, out of reach (MoveError)."""
-    from rammp_drinking import pick_checks
+    from rammp_drinking import pick_checks, reachability
     G = D().grasp
     A = pick_checks.setting(G, "arm_shape")
     t0 = time.time()
-    q, info = pick_checks.arm_shape(arm, P, float(G.rise_m), arm.q(), G.ik_seeds_deg, float(A["min_margin_deg"]),
+    seeds = reachability.diverse_seeds(arm, q0=arm.q())
+    q, info = pick_checks.arm_shape(arm, P, float(G.rise_m), arm.q(), seeds, float(A["min_margin_deg"]),
                                     float(G.min_limit_margin_deg), n_random=int(A["seeds"]),
                                     spread_deg=float(A["spread_deg"]))
     record.event("arm_shape", seconds=round(time.time() - t0, 2), **info)

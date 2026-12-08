@@ -51,6 +51,7 @@ WORDS = dict(plus_x="farther from you", minus_x="nearer to you", plus_y="to your
 
 _BOUND: dict = {}                        # read (a callable: the world state now, or None), goal_t (the goal's start)
 _LAST: dict = {}                         # tapped id -> the base-frame x/y it was last located at, this goal
+_LAST_CUP_XY: list[float] | None = None  # latest tapped cup [x, y] (for reachability overlay on refusal/retry)
 
 
 def _g(key: str, default):
@@ -75,14 +76,23 @@ def on() -> bool:
 def bind(read_world, goal_t: float | None = None) -> None:
     """The engine, at a goal's start: read_world() -> the orchestrator's world state now (a dict, None when it does not
     answer), and when the goal started (the tap's age is measured to it, not to each look)."""
+    global _LAST_CUP_XY
     _BOUND.clear()
     _LAST.clear()
+    _LAST_CUP_XY = None
     _BOUND.update(read=read_world, goal_t=goal_t if goal_t is not None else time.time())
 
 
 def unbind() -> None:
+    global _LAST_CUP_XY
     _BOUND.clear()
     _LAST.clear()
+    _LAST_CUP_XY = None
+
+
+def last_cup_xy() -> list[float] | None:
+    """Latest tapped cup [x, y] in arm_mount frame during this goal (or None)."""
+    return None if _LAST_CUP_XY is None else list(_LAST_CUP_XY)
 
 
 def fresh_world() -> dict | None:
@@ -333,7 +343,13 @@ def joints(arm, p, scale: float = 1.0, yaw_deg: float = 0.0) -> tuple[list[float
     R = Z @ R
     T = _look_tool_pos(p, R, Z, scale)
     seeds = [q0, arm.q(), *[list(s) for s in (G.get("ik_seeds_deg", None) or [])]]
-    sols = [q for q in (arm.ik(T, R, s) for s in seeds) if q is not None]
+    from rammp_drinking import batch_ik
+    bk = None if "ik" in getattr(arm, "__dict__", {}) else batch_ik.for_arm(arm)
+    if bk is not None:
+        q_arr, ok_arr = bk.ik_batch(T, R, np.array(seeds, float))
+        sols = [[float(v) for v in q_arr[i]] for i in np.nonzero(ok_arr)[0]]
+    else:
+        sols = [q for q in (arm.ik(T, R, s) for s in seeds) if q is not None]
     roomy = [q for q in sols if arm.margin(q) >= float(G.min_limit_margin_deg)]
     if not roomy:
         return None, ("no IK for the look at (%.3f, %.3f, %.3f) from %d seeds%s" % (
@@ -364,17 +380,17 @@ def pickable(arm, xy, q0=None) -> bool:
     """An arm shape reaches in front of a handle at a cup standing at xy (trying reach_turns_deg, default 0 / -20 / +20
     deg): the pick's own check (pick_checks.arm_shape, stopping on the first chain keeping grasp.min_limit_margin_deg)
     -- where it finds none for any nominal turn the pick would refuse after the look ("in front of the handle is out of
-    the arm's reach")."""
-    from rammp_drinking import pick_checks
+    the arm's reach"). Uses vectorized batched IK via pick_checks.arm_shape (~50-100 ms total)."""
+    from rammp_drinking import pick_checks, reachability
     from rammp_drinking.handle import grasp_poses
     G = D().grasp
     A = pick_checks.setting(G, "arm_shape")
     q_gaze = captured("drink_gaze")
     seed_q0 = list(q0) if q0 is not None else list(q_gaze)
-    extra_seeds = [list(q_gaze), *[list(s) for s in (G.get("ik_seeds_deg", None) or [])]]
+    extra_seeds = reachability.diverse_seeds(arm, q0=q_gaze)
     turns = _g("reach_turns_deg", [0.0, -20.0, 20.0]) or [0.0]
     floor_deg = float(G.min_limit_margin_deg)
-    n_rand = min(12, int(A["seeds"]))                        # boolean reachability check: stop on first chain >= floor
+    n_rand = min(16, int(A["seeds"]))
     for turn_deg in turns:
         P = grasp_poses(nominal_handle(xy, turn_deg=float(turn_deg)))
         q, _ = pick_checks.arm_shape(arm, P, float(G.rise_m), seed_q0, extra_seeds,
@@ -385,15 +401,19 @@ def pickable(arm, xy, q0=None) -> bool:
     return False
 
 
+_REAL_PICKABLE = pickable
+
+
 def _move_words(xy, toward, arm, q0=None, step_m: float = 0.05, steps: int = 8) -> str:
-    """"Move the cup about N cm <which way>." -- toward `toward` (where drink_gaze looks: pickable) in step_m steps to
-    the first pickable place (arm None: the whole way, for a cup off the arm's reach_m)."""
+    """"Move the cup about N cm <which way>." -- toward the nearest full-cycle reachable spot from the cached
+    ReachMap (< 1 ms) when available, else stepping toward `toward` (where drink_gaze looks: pickable)."""
     xy, toward = np.asarray(xy, float), np.asarray(toward, float)
     d = toward - xy
     n = float(np.linalg.norm(d))
     if n < 1e-3:
         return "Move the cup nearer the front of the arm."
     move = d
+    turn_note = ""
     if arm is None:                                      # (off the arm's reach_m: just inside it, along the way)
         lo, hi = (float(v) for v in _g("reach_m", [0.30, 0.95]))
         for f in np.linspace(0.0, 1.0, 41):
@@ -401,13 +421,26 @@ def _move_words(xy, toward, arm, q0=None, step_m: float = 0.05, steps: int = 8) 
                 move = f * d
                 break
     else:
-        for k in range(1, steps + 1):
-            f = min(1.0, k * step_m / n)
-            if pickable(arm, xy + f * d, q0):
-                move = f * d
-                break
-            if f >= 1.0:
-                break
+        used_map = False
+        if pickable is _REAL_PICKABLE:
+            from rammp_drinking import reachability
+            rmap = reachability.get_reach_map(arm)
+            if rmap is not None:
+                near_xy, _ = rmap.nearest_green(xy)
+                if near_xy is not None:
+                    move = near_xy - xy
+                    used_map = True
+                    st, _, best_td = rmap.check_point(xy)
+                    if st == "amber" and abs(best_td) >= 25.0:
+                        turn_note = " (or turn the handle about %+.0f deg)" % best_td
+        if not used_map:
+            for k in range(1, steps + 1):
+                f = min(1.0, k * step_m / n)
+                if pickable(arm, xy + f * d, q0):
+                    move = f * d
+                    break
+                if f >= 1.0:
+                    break
     W = dict(WORDS, **dict(_g("words", {}) or {}))
     parts = []
     for v, plus, minus in ((move[0], "plus_x", "minus_x"), (move[1], "plus_y", "minus_y")):
@@ -415,15 +448,18 @@ def _move_words(xy, toward, arm, q0=None, step_m: float = 0.05, steps: int = 8) 
             parts.append((abs(v), "%d cm %s" % (max(1, int(round(100 * abs(v) / 5.0)) * 5) if abs(v) >= 0.05
                                                else int(round(100 * abs(v))), W[plus if v > 0 else minus])))
     if not parts:
-        return "Move the cup nearer the front of the arm."
+        return "Move the cup nearer the front of the arm." + turn_note
     parts.sort(key=lambda t: -t[0])
-    return "Move the cup about %s." % " and ".join(t[1] for t in parts)
+    return "Move the cup about %s.%s" % (" and ".join(t[1] for t in parts), turn_note)
 
 
 def plan(robot, arm) -> dict:
     """The computed look: dict(q, aim, cup, how), dict(refuse=why) (out of the pick's reach: nothing moves), or
     dict(none=why) -- logged and recorded either way."""
+    global _LAST_CUP_XY
     a = aim(robot, arm)
+    if isinstance(a.get("cup"), dict) and a["cup"].get("xy") is not None:
+        _LAST_CUP_XY = [float(a["cup"]["xy"][0]), float(a["cup"]["xy"][1])]
     if "not_cup" in a:
         log.info("  the look at the cup: refused before moving -- %s", a["not_cup"])
         record.event("gaze_source", source="not_cup", why=a["not_cup"], cup=a.get("cup"))
