@@ -92,15 +92,18 @@ it from the touchscreen: [Drinking from the UI](ui-runbook.md).
 | Action | Label | Available | Result payload |
 | --- | --- | --- | --- |
 | `pick_up_drink` | Pick up the drink | the gripper holds no cup | `holding`, `cup_xyz_m` |
-| `give_sip` | Take a sip | the gripper holds the cup | `sip_given`; `declined` when the user did not open their mouth |
+| `give_sip` | Take a sip | the gripper holds the cup | `sip_given`, `sips` (when choice is on); `declined` when the user did not open their mouth; `put_down` if Put the cup down was tapped |
 | `put_down_drink` | Put the drink down | the gripper holds the cup | `put_down` |
-| `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down) |
+| `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down); `sips` with `drinking.sip.panel.use` (several sips) |
 
 Whether the gripper holds the cup is `drink_state.json` in the state folder: written as the gripper takes the cup,
 removed as it lets go, so a restarted node still knows. An action refuses on it before anything moves
 (`already_holding`, `not_holding`). "Available" above is the gating `availability()` reports from the world state
 (`gripper.holding`, the held object's `perception_class` one of ours) when the orchestrator's
-`world_state_checking_bypass` is false. With it true (its default), every action is offered.
+`world_state_checking_bypass` is false. With it true (its default), every action is offered; with
+`drinking.sip.panel.use` (off by default), `give_sip` and `put_down_drink` are offered unconditionally, while `drink`
+and `pick_up_drink` still require an empty gripper (`not holding`, matching `rammp-feeding` so a second pick is never
+offered while the gripper holds a fork or cup).
 
 World state: `gripper.holding` is the tapped cup's `instance_id` after a pick and `null` after a put-down. It is also
 written as the session changes in an action that fails or is stopped part way (the cup taken, or let go or lost),
@@ -114,7 +117,10 @@ to lift: refused before the fingers go in, or let go where it stands if the lift
 message says which way and how far to move the cup), `pickup_failed`, `delivery_failed`,
 `presentation_refused`, `putdown_failed`, `move_failed`, `robot_unavailable`, `not_set_up`, `already_holding`,
 `not_holding`, `unknown_action`; `exception` (from the engine library) for a bug. A cancel stops the move in flight and waits for the arm to settle; the next action first backs away from
-the user, or out of the handle.
+the user, or out of the handle. `put_down_drink` after a stop, from where the arm was left (0.2.18): stopped mid-lift
+or mid-set-down, straight up to the lift's top first (`drinking.put_down_up_first_m`, 0.03: within that across of
+where the cup stood); a way over where the cup stood refused from where it was left (stopped coming back from the
+mouth), by `drink_hold` and back the way the pick came.
 
 ## Parameters
 
