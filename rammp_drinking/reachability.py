@@ -32,7 +32,7 @@ from rammp_feeding import scene
 
 log = logging.getLogger("rammp")
 
-# Diverse 7-DoF elbow seeds covering both +y (left) and -y (right) counter regions on Kinova Gen3 / flatbot
+# Diverse 7-DoF elbow seeds covering near/far +y (left) and -y (right) counter regions on Kinova Gen3 / flatbot
 EXTRA_ELBOW_SEEDS: tuple[list[float], ...] = (
     [0.0, 40.0, 0.0, 110.0, 0.0, -60.0, 90.0],
     [0.0, 20.0, 180.0, -120.0, 0.0, 80.0, -90.0],
@@ -40,10 +40,15 @@ EXTRA_ELBOW_SEEDS: tuple[list[float], ...] = (
     [90.0, -40.0, 90.0, -110.0, -25.0, 50.0, 70.0],
     [50.0, 10.0, 145.0, -135.0, 0.0, 85.0, 88.0],
     [138.0, -54.0, 108.0, -137.0, -174.0, -85.0, -170.0],
+    [151.1, 69.3, -83.7, 88.2, -55.1, 71.4, 17.8],       # near/mid-right lobe (y=-0.35..-0.65)
+    [123.4, 58.4, -75.9, 68.9, -68.5, 63.3, 17.3],       # far-right lobe (y=-0.50..-0.75)
+    [-177.8, 66.0, 101.7, -116.8, 128.0, 85.0, 27.1],    # tight near-right (x=0.35..0.50)
+    [8.2, -78.1, -91.7, 105.6, -135.5, -72.7, -16.4],    # near-left lobe (x=0.35..0.50, +y)
 )
 
 GREEN_FILL = np.array([40.0, 215.0, 80.0])
 GREEN_EDGE = (40, 240, 85)
+AMBER_FILL = np.array([255.0, 190.0, 35.0])
 AMBER_DOT = (255, 195, 25)
 RED_MARK = (240, 65, 65)
 ARROW_COL = (255, 230, 50)
@@ -185,8 +190,8 @@ class ReachMap:
         }
 
 
-def compute_reach_map(arm, nx: int = 8, ny: int = 11) -> ReachMap | None:
-    """Compute a full-cycle 2D reachability map on the cup's table in ~1-1.6 s using batch_ik."""
+def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
+    """Compute a full-cycle 2D reachability map on the cup's table in ~1.5-2.5 s using batch_ik."""
     from rammp_drinking import gaze
     from rammp_drinking.handle import grasp_poses
     from rammp_drinking.mug import cup_table
@@ -203,18 +208,18 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 11) -> ReachMap | None:
     table_z = 0.0 if tz is None else float(tz)
     has_table_z = tz is not None
     x_lo, x_hi = (0.34, 0.90)
-    y_lo, y_hi = (-0.58, 0.38)
+    y_lo, y_hi = (-0.72, 0.42)
     if isinstance(ext, dict):
         ex = ext.get("x")
         ey = ext.get("y")
         if ex and len(ex) == 2:
             x_lo, x_hi = max(0.32, float(ex[0]) - 0.06), min(0.92, float(ex[1]) - 0.05)
         if ey and len(ey) == 2:
-            y_lo, y_hi = max(-0.62, float(ey[0]) + 0.02), min(0.42, float(ey[1]) - 0.02)
+            y_lo, y_hi = max(-0.74, float(ey[0]) + 0.02), min(0.45, float(ey[1]) - 0.02)
     if x_hi <= x_lo + 0.05:
         x_lo, x_hi = 0.34, 0.90
     if y_hi <= y_lo + 0.05:
-        y_lo, y_hi = -0.58, 0.38
+        y_lo, y_hi = -0.72, 0.42
 
     xs = np.linspace(x_lo, x_hi, int(nx))
     ys = np.linspace(y_lo, y_hi, int(ny))
@@ -262,7 +267,7 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 11) -> ReachMap | None:
     all_turns = turns_std + [t for t in turns_wide if all(abs(t - s) > 5.0 for s in turns_std)]
     n_std = len(turns_std)
     rise = np.array([0.0, 0.0, float(G.rise_m)])
-    pick_seeds = seeds_all[:7]
+    pick_seeds = seeds_all[:12]
 
     T_lists: list[list[np.ndarray]] = [[] for _ in range(5)]
     R_lists: list[list[np.ndarray]] = [[] for _ in range(5)]
@@ -464,43 +469,61 @@ def render_overlay(
     uv_grid = uv_flat.reshape(nx, ny, 2)
     val_grid = val_flat.reshape(nx, ny)
     green = rmap.green_mask()
+    amber = rmap.amber_mask()
+    any_ok = green | amber
 
-    # Exact non-convex green zone mask via PIL polygon rasterization per reachable quad cell
-    mask_im = Image.new("L", (W, H), 0)
-    mdraw = ImageDraw.Draw(mask_im)
-    edge_segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    # Exact non-convex green (Left/Right straight-on) and amber (Center angled-handle) masks per quad cell
+    mask_g_im = Image.new("L", (W, H), 0)
+    mask_a_im = Image.new("L", (W, H), 0)
+    mg_draw = ImageDraw.Draw(mask_g_im)
+    ma_draw = ImageDraw.Draw(mask_a_im)
+    edge_g: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    edge_a: list[tuple[tuple[float, float], tuple[float, float]]] = []
     cell_green = np.zeros((nx - 1, ny - 1), dtype=bool)
+    cell_amber = np.zeros((nx - 1, ny - 1), dtype=bool)
     for ix in range(nx - 1):
         for iy in range(ny - 1):
-            # Mark cell green if at least 3 of 4 corners are green (smooth exact non-convex boundary)
-            cnt = int(green[ix, iy]) + int(green[ix + 1, iy]) + int(green[ix + 1, iy + 1]) + int(green[ix, iy + 1])
-            if cnt >= 3 and val_grid[ix, iy] and val_grid[ix + 1, iy] and val_grid[ix + 1, iy + 1] and val_grid[ix, iy + 1]:
-                cell_green[ix, iy] = True
-                quad = [
-                    tuple(uv_grid[ix, iy]),
-                    tuple(uv_grid[ix + 1, iy]),
-                    tuple(uv_grid[ix + 1, iy + 1]),
-                    tuple(uv_grid[ix, iy + 1]),
-                ]
-                mdraw.polygon(quad, fill=255)
-
-    # Perimeter edges of cell_green (only boundaries bordering non-green cells)
-    for ix in range(nx - 1):
-        for iy in range(ny - 1):
-            if not cell_green[ix, iy]:
+            if not (val_grid[ix, iy] and val_grid[ix + 1, iy] and val_grid[ix + 1, iy + 1] and val_grid[ix, iy + 1]):
                 continue
-            if ix == 0 or not cell_green[ix - 1, iy]:
-                edge_segs.append((tuple(uv_grid[ix, iy]), tuple(uv_grid[ix, iy + 1])))
-            if ix == nx - 2 or not cell_green[ix + 1, iy]:
-                edge_segs.append((tuple(uv_grid[ix + 1, iy]), tuple(uv_grid[ix + 1, iy + 1])))
-            if iy == 0 or not cell_green[ix, iy - 1]:
-                edge_segs.append((tuple(uv_grid[ix, iy]), tuple(uv_grid[ix + 1, iy])))
-            if iy == ny - 2 or not cell_green[ix, iy + 1]:
-                edge_segs.append((tuple(uv_grid[ix, iy + 1]), tuple(uv_grid[ix + 1, iy + 1])))
+            quad = [
+                tuple(uv_grid[ix, iy]),
+                tuple(uv_grid[ix + 1, iy]),
+                tuple(uv_grid[ix + 1, iy + 1]),
+                tuple(uv_grid[ix, iy + 1]),
+            ]
+            cnt_g = int(green[ix, iy]) + int(green[ix + 1, iy]) + int(green[ix + 1, iy + 1]) + int(green[ix, iy + 1])
+            cnt_any = int(any_ok[ix, iy]) + int(any_ok[ix + 1, iy]) + int(any_ok[ix + 1, iy + 1]) + int(any_ok[ix, iy + 1])
+            if cnt_g >= 3:
+                cell_green[ix, iy] = True
+                mg_draw.polygon(quad, fill=255)
+            elif cnt_any >= 3:
+                cell_amber[ix, iy] = True
+                ma_draw.polygon(quad, fill=255)
 
-    mask_np = np.asarray(mask_im) > 0
-    if np.any(mask_np):
-        im[mask_np] = 0.72 * im[mask_np] + 0.28 * GREEN_FILL
+    # Perimeter edges of green and amber zones
+    def _edges(grid_bool: np.ndarray, out_segs: list):
+        for ix in range(nx - 1):
+            for iy in range(ny - 1):
+                if not grid_bool[ix, iy]:
+                    continue
+                if ix == 0 or not grid_bool[ix - 1, iy]:
+                    out_segs.append((tuple(uv_grid[ix, iy]), tuple(uv_grid[ix, iy + 1])))
+                if ix == nx - 2 or not grid_bool[ix + 1, iy]:
+                    out_segs.append((tuple(uv_grid[ix + 1, iy]), tuple(uv_grid[ix + 1, iy + 1])))
+                if iy == 0 or not grid_bool[ix, iy - 1]:
+                    out_segs.append((tuple(uv_grid[ix, iy]), tuple(uv_grid[ix + 1, iy])))
+                if iy == ny - 2 or not grid_bool[ix, iy + 1]:
+                    out_segs.append((tuple(uv_grid[ix, iy + 1]), tuple(uv_grid[ix + 1, iy + 1])))
+
+    _edges(cell_green, edge_g)
+    _edges(cell_amber, edge_a)
+
+    mask_a_np = (np.asarray(mask_a_im) > 0) & ~(np.asarray(mask_g_im) > 0)
+    mask_g_np = np.asarray(mask_g_im) > 0
+    if np.any(mask_a_np):
+        im[mask_a_np] = 0.76 * im[mask_a_np] + 0.24 * AMBER_FILL
+    if np.any(mask_g_np):
+        im[mask_g_np] = 0.72 * im[mask_g_np] + 0.28 * GREEN_FILL
 
     out = Image.fromarray(np.clip(im, 0, 255).astype(np.uint8)).resize(SIZE, Image.BILINEAR)
     sx, sy = SIZE[0] / float(W), SIZE[1] / float(H)
@@ -509,9 +532,31 @@ def render_overlay(
     def sc(pt):
         return (float(pt[0]) * sx, float(pt[1]) * sy)
 
-    # Crisp green border around exact non-convex zone
-    for a, b in edge_segs:
+    # Crisp borders: amber center zone first, then bright green Left/Right zones on top
+    for a, b in edge_a:
+        draw.line([sc(a), sc(b)], fill=AMBER_DOT, width=2)
+    for a, b in edge_g:
         draw.line([sc(a), sc(b)], fill=GREEN_EDGE, width=3)
+
+    # Clean Left / Center / Right region badges at each zone's centroid
+    def _badge_at(mask2d: np.ndarray, text: str, fg, bg=(18, 22, 26)):
+        if not np.any(mask2d):
+            return
+        ixs, iys = np.nonzero(mask2d)
+        cx_m = float(np.mean(rmap.xs[ixs]))
+        cy_m = float(np.mean(rmap.ys[iys]))
+        uv_l, val_l = proj(np.array([[cx_m, cy_m, rmap.table_z]], float))
+        if not val_l[0]:
+            return
+        px, py = sc(uv_l[0])
+        if not (25 <= px <= SIZE[0] - 25 and 20 <= py <= SIZE[1] - 20):
+            return
+        _draw_pill(draw, (px, py), text, fg=fg, bg=bg)
+
+    y_col = rmap.ys[None, :]
+    _badge_at(green & (y_col > 0.04), "LEFT", GREEN_EDGE)
+    _badge_at(amber & (y_col >= -0.30) & (y_col <= 0.08), "CENTER (turn)", AMBER_DOT)
+    _badge_at(green & (y_col < -0.20), "RIGHT", GREEN_EDGE)
 
     # Arm-mount forward axis (y=0, subtle white dashed line showing shoulder centerline)
     x_start, x_end = float(rmap.xs[0]), float(rmap.xs[-1])
@@ -551,6 +596,7 @@ def render_overlay(
                          fill=BASE_MARK, outline=(255, 255, 255), width=1)
             draw.line([(px - r_out - 5, py), (px + r_out + 5, py)], fill=BASE_MARK, width=2)
             draw.line([(px, py - r_out - 5), (px, py + r_out + 5)], fill=BASE_MARK, width=2)
+            _draw_pill(draw, (px, py + r_out + 14), "BASE", fg=BASE_MARK)
 
     # ~9-12 representative sample dots + short orientation ticks for green points
     for x, y, st, turn_deg, _mg in rmap.anchor_points():
@@ -617,6 +663,21 @@ def render_overlay(
                         draw.ellipse([p1[0] - r2, p1[1] - r2, p1[0] + r2, p1[1] + r2], outline=ARROW_COL, width=3)
 
     return np.asarray(out)
+
+
+def _draw_pill(draw: ImageDraw.ImageDraw, center: tuple[float, float], text: str, fg, bg=(18, 22, 26)):
+    """Draw a compact, readable pill label centered at `center`."""
+    px, py = float(center[0]), float(center[1])
+    try:
+        bb = draw.textbbox((0, 0), text)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    except Exception:  # noqa: BLE001
+        tw, th = 6 * len(text), 10
+    pad_x, pad_y = 5, 3
+    x0, y0 = px - tw / 2 - pad_x, py - th / 2 - pad_y
+    x1, y1 = px + tw / 2 + pad_x, py + th / 2 + pad_y
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=4, fill=bg, outline=fg, width=2)
+    draw.text((px - tw / 2, py - th / 2 - 1), text, fill=fg)
 
 
 def _draw_dashed_ray(draw: ImageDraw.ImageDraw, proj, sc, y_m: float, x0: float, x1: float, z_m: float,
