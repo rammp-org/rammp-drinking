@@ -56,6 +56,9 @@ def patient(plan, robot, retry_s: float = 0.25, clock=time.monotonic, sleep=time
                 if check is not None:
                     check()
                 sleep(retry_s)
+                repush = getattr(robot, "_repush_world", None)
+                if callable(repush):
+                    repush()
                 continue
             if n:
                 from rammp_feeding import record

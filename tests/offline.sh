@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 PY=${PY:-python3}
 fail=0
 echo "== unit tests"; $PY -W ignore tests/unit_test.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_test.py; fail=1; }
+echo "== collision injection fixes"; $PY -W ignore tests/unit_collision_fixes.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_collision_fixes.py; fail=1; }
 echo "== give_sip's own buttons (sip / put the cup down)"; $PY -W ignore tests/unit_sip_choice.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_sip_choice.py; fail=1; }
 echo "== drinking UI parity (wrist view, sip panel, pick retry)"; $PY -W ignore tests/unit_ui_parity.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_ui_parity.py; fail=1; }
 for site in level tilt30; do                    # the force switches: rammp_feeding's force.py, drinking's set-down and sip

@@ -396,25 +396,44 @@ def let_go_in_place(arm: Arm, h: Handle, tz: float, grip, s: dict, e: Exception)
 def carry(arm: Arm, goal, label: str, **kw) -> list:
     """arm.travel carrying the cup, level. With drinking.stand.grow_carried (default off) the planner's world has the
     fork's stand grown by the cup's reach (Mug.push_world); off, the stand as it stands, our own check of the carried
-    cup (Mug.boxes) on every path either way. A plan refused in the grown world is planned once more with the stand as it stands, not grown -- our own check
-    of the carried cup (Mug.boxes) still on every path -- so the growth never takes away a goal the plain world
-    reaches. The planner picks the arm's shape at a level goal's pose, and the arm (not only the cup) keeps out of the
-    grown boxes: Snorlax 2026-12-07 15:34, every arm shape at drink_deliver's pose 40 mm into the grown fork column,
-    IK_FAIL at the goal and the cup left at drink_hold."""
+    cup (Mug.boxes) on every path either way. When grown, a plan refused there steps down through:
+      1. full growth, start & goal arm link spheres cleared (handles Snorlax 2026-12-07 15:34 wrist-in-grown-column
+         IK_FAIL while keeping full cup clearance everywhere else),
+      2. half growth (x0.5), start & goal arm cleared,
+      3. ungrown stand (0.0) -- our own Mug.boxes check still runs on every path."""
     H = arm.held
     try:
         return arm.travel(goal, label, carrying=True, level=True, **kw)
     except PlanError as e:
         if not isinstance(H, Mug) or not H.grow or not bool((D().get("stand", None) or {}).get("use", True)):
             raise
-        log.info("    %-28s planned again, the fork's stand not grown by the cup's reach (refused with it: %s)",
-                 label, e)
-        record.event("carry_ungrown", label=label, why=str(e)[:300])
-        H.grow = False
+        last_err = e
         try:
-            return arm.travel(goal, label, carrying=True, level=True, **kw)
+            for scale, clear_arm in ((1.0, True), (0.5, True), (0.0, False)):
+                if scale > 0.0:
+                    log.info("    %-28s planned again with stand growth x%.1f%s (refused before: %s)",
+                             label, scale, " (start/goal arm cleared)" if clear_arm else "", last_err)
+                    record.event("carry_scaled", label=label, scale=scale, clear_arm=clear_arm,
+                                 why=str(last_err)[:300])
+                    H.grow = True
+                    H.grow_scale = scale
+                    H.clear_arm = clear_arm
+                else:
+                    log.info("    %-28s planned again, the fork's stand not grown by the cup's reach (refused with it: %s)",
+                             label, last_err)
+                    record.event("carry_ungrown", label=label, why=str(last_err)[:300])
+                    H.grow = False
+                    H.grow_scale = 0.0
+                    H.clear_arm = False
+                try:
+                    return arm.travel(goal, label, carrying=True, level=True, **kw)
+                except PlanError as e2:
+                    last_err = e2
+            raise last_err
         finally:
             H.grow = True
+            H.grow_scale = 1.0
+            H.clear_arm = False
 
 
 def at_user(arm: Arm, q=None) -> bool:
@@ -634,10 +653,33 @@ def user_boxes_from_last_mouth(arm: Arm) -> bool:
         log.info("    the last measured mouth is %.0f s old (at most %.0f): the swing plans without the user's boxes",
                  age, float(U.get("max_age_s", 14400.0)))
         return False
-    Te, Re = arm.tool(captured("drink_deliver"))
+    q_del = captured("drink_deliver")
+    Te, Re = arm.tool(q_del)
     ax = m - (Te + Re @ np.asarray(D().mug.tip_in_tool_m, float))
-    scene.measured_mouth(m, [float(ax[0]), float(ax[1]), 0.0])
+    axis_xy = [float(ax[0]), float(ax[1]), 0.0]
+    scene.measured_mouth(m, axis_xy)
     log.info("    the user's boxes for the swing: the last mouth (%.3f %.3f %.3f), %.0f s old", *m, age)
+    obs = scene.user_obstacles(m, axis_xy)
+    if obs:
+        from rammp_drinking.mug import _arm_spheres_at, _boxes
+        from rammp_feeding.geometry import sphere_box_clearance
+        c, r_mat, half, names = _boxes(obs)
+        pad = float(cfg.get("planner.world_padding_m", 0.02) or 0.0)
+        arm_sp = _arm_spheres_at(arm.kin, q_del, world_pad=0.0)
+        pts = [s[0] for s in arm_sp]
+        rads = [s[1] for s in arm_sp]
+        if isinstance(arm.held, Mug):
+            for s in arm.held.spheres(arm, True):
+                pts.append(Te + Re @ np.asarray(s[:3], float))
+                rads.append(float(s[3]))
+        if pts:
+            gaps = sphere_box_clearance(np.asarray(pts, float)[None], np.asarray(rads, float), c, r_mat, half + pad)
+            worst = float(gaps.min())
+            if worst < 0.0:
+                bi = int(np.unravel_index(int(np.argmin(gaps)), gaps.shape)[-1])
+                raise MoveError("cannot swing to drink_deliver: the user's %s (from last_mouth.json, %.0f s old) "
+                                "overlaps drink_deliver by %.0f mm -- look for the mouth again, or re-capture drink_deliver"
+                                % (names[bi], age, -1000.0 * worst))
     return True
 
 
@@ -728,18 +770,34 @@ def _grasp_on(name: str) -> bool:
     return bool(pick_checks.setting(D().grasp, name)["use"])
 
 
+def start_in_cup_mm(message: str) -> float | None:
+    """How deep the planner found the start inside the standing cup (its start-state refusal, "[start collides with
+    cup (8 mm)]"), None for any other refusal. The cup's name as the planner has it either way: "cup" from our world
+    file, "drinking_cup" over update_scene (planner.update_scene.prefix, stripped as rammp_feeding's start_collision
+    strips it), wherever it stands in the list."""
+    from rammp_feeding.arm import start_collision
+    U = cfg.planner.get("update_scene", None) or {}
+    prefix = str(U.get("prefix", "") or "")
+    for name, mm in start_collision(message):
+        if prefix and name.startswith(prefix):
+            name = name[len(prefix):]
+        if name == "cup":
+            return float(mm)
+    return None
+
+
 def rise_off_cup(arm: Arm, e: Exception, cap_m: float = 0.10) -> bool:
     """A plan refused for its start inside the standing cup as the planner pads it ("start collides with cup (N mm)"):
     the empty gripper straight up by N mm + 30 mm (at most cap_m), our checks on, and True (plan once more); any other
     refusal, False. The cup enters the planner's world only once its handle is found, after the arm is at the look
     over it (2026-12-07 campaign, d0048 with the cup and its straw modelled as measured: the gripper at drink_gaze 8 mm
     inside the cup's padded box, every move from there refused, the arm left with no planned way out)."""
-    m = re.search(r"INVALID_START_STATE_WORLD_COLLISION.*start collides with cup \((\d+) mm\)", str(e), re.S)
-    if not m:
+    mm = start_in_cup_mm(str(e))
+    if mm is None:
         return False
-    rise = min(cap_m, (float(m.group(1)) + 30.0) / 1000.0)
+    rise = min(cap_m, (mm + 30.0) / 1000.0)
     T, R = arm.tool()
-    log.info("    the start inside the cup's padded box (%s mm): %.0f mm straight up, then planned again", m.group(1),
+    log.info("    the start inside the cup's padded box (%.0f mm): %.0f mm straight up, then planned again", mm,
              1000 * rise)
     arm.straight(T + np.array([0.0, 0.0, rise]), R, float(D().grasp.lift_mps), "up, clear of the cup", inside=("cup",))
     record.event("rise_off_cup", risen_m=round(rise, 3), why=str(e)[:300])
