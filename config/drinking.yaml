@@ -37,8 +37,10 @@ drinking:
                                 # The handle finder stays the measurement. Every doubt -- no fresh tapped cup, too far
                                 # from where drink_gaze looks, no IK, the planner's refusal, no handle found from there --
                                 # is the captured drink_gaze, in the same action, said in the log
-    use: false                  # OFF until the tracker holds the real cup (2026-12-07: seven "drink cup" tracks, none on
-                                # it, ids re-born within two minutes)
+    use: true                   # ON since 0.2.24 (the owner: object places from the tracker, a fixed look pose only
+                                # the fallback; 2026-12-08 trial 21 ran with it off and every pick went to drink_gaze,
+                                # unsaid). 2026-12-07: seven "drink cup" tracks, none on the real cup, ids re-born
+                                # within two minutes -- each such doubt is drink_gaze, in the log and on the screen
     classes: [drink cup, cup, mug]   # the tracker's perception_class(es) for the cup
     max_age_s: 3.0              # the tapped track last seen (VISIBLE) within this of the activate, else ...
     nearest_m: 0.10             # ... the nearest fresh cup track within this of where it was (ids re-born)
@@ -149,7 +151,15 @@ drinking:
     gripper_open: 0.0           # the fingers opened inside the handle: the hold
     open_speed: 0.2             # the fingers open in the handle slowly (a fraction of the 2F-85's fastest) ...
     open_force: 0.4             # ... at this fraction of its force: they settle on the handle without tipping the cup
-    lock_margin: 0.05           # opened to within this of gripper_open: nothing between them, the handle missed
+    lock_margin: 0.05           # opened to within this of gripper_open: nothing between them, the handle missed --
+                                # unless open_hold finds the handle bearing on them
+    open_hold:                  # the fingers opened fully (within lock_margin) yet the handle on them (the owner,
+      use: true                 # 2026-12-08): the force on the tool's change from the closed fingers before they
+      min_n: 2.0                # opened, at least min_n (any direction) -- held, then the lift's still weight check
+                                # (lift_check's values) run whether lift_check is on or not: not felt, let go where it
+                                # stands and backed out, a miss. Less: missed, as before. 2026-12-08 trial 21: both
+                                # full openings were judged before any force was read; still-arm readings vary up to
+                                # 1.0-1.2 N, the in-band seat read -1.0 N up. false: every full opening a miss
     gripper_speed: 0.2          # every other gripper command (closing, letting go, `rammp-drink gripper`): this speed
     gripper_force: 0.2          # ... and force (fractions; the engine library's own are 0.5): the lowest that does the job
     gripper_timeout_s: 8.0      # a gripper command waits until the fingers stop, at most this long (a slow full stroke)

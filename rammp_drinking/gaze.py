@@ -32,9 +32,20 @@ def _g(key: str, default):
 
 
 def on() -> bool:
-    """drinking.gaze_from_selection.use (off by default: on 2026-12-07 the tracker kept seven "drink cup" tracks, none on
-    the real cup, ids re-born within two minutes)."""
-    return bool(_g("use", False))
+    """drinking.gaze_from_selection.use (on by default since 0.2.24: the owner's direction of 2026-12-07, object places
+    from the orchestrator's tracker, a fixed look pose only the fallback; 2026-12-08 trial 21 ran with it off, absent
+    from the site's file, and every pick went to drink_gaze. Off from 0.2.x until then: on 2026-12-07 the tracker kept
+    seven "drink cup" tracks, none on the real cup -- every such doubt is drink_gaze in the same action, said)."""
+    return bool(_g("use", True))
+
+
+def tapped() -> str:
+    """The instance the last activate kept (rammp_feeding.selection), "" if none: for the log when it is not used."""
+    from rammp_feeding import selection
+    try:
+        return str(selection.kept().get("instance_id") or "")
+    except Exception:  # noqa: BLE001                  (never in the way)
+        return ""
 
 
 def offset() -> np.ndarray:
