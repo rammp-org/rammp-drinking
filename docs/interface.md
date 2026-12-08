@@ -95,9 +95,20 @@ it from the touchscreen: [Drinking from the UI](ui-runbook.md).
 | `put_down_drink` | Put the drink down | the gripper holds the cup | `put_down` |
 | `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down) |
 
-Whether the gripper holds the cup is `drink_state.json` in the state folder: written as the gripper takes the cup,
-removed as it lets go, so a restarted node still knows. An action refuses on it before anything moves
-(`already_holding`, `not_holding`). "Available" above is the gating `availability()` reports from the world state
+What the gripper holds -- the cup, feeding's fork, or nothing -- is the orchestrator's `gripper.holding`, checked
+against the fingers before every action (`rammp_feeding/held_state.py`, its `held_state.*` settings; read-only at
+activate). Nothing is written outside an action (never at activate or registration), and never from the fingers alone:
+the orchestrator auto-selects whatever `gripper.holding` names, and other engines hold things at arbitrary openings.
+Another engine's object in `gripper.holding` is kept whatever the fingers read (a pick refuses, `gripper_holds`). The
+fingers closed or fully open where the orchestrator says our cup or feeding's fork: "holds nothing" written, the
+session's `holding` cleared, and the user told the cup (or the fork) is not in the gripper and where it goes. The
+fingers at the cup's stop (`held_state.cup_stop`), the orchestrator saying nothing (after its restart): re-reported
+once, only where this process itself picked the cup and has not put it down; otherwise nothing is written and the
+action refused (a pick `gripper_unclear`: something may be in the gripper; `give_sip`/`put_down_drink`
+`no_held_record`). The fork in the fingers refuses a pick (`fork_held`); the orchestrator and the fingers disagreeing
+refuses every action (`gripper_unclear`); the cup in the fingers with no session to put it down from, `cup_unplaced`. Feeding's `utensil_state.json` is never read for it.
+`drink_state.json` keeps where the cup was picked up, and its `holding` follows the check (written as the gripper takes
+the cup, cleared as it lets go). An action refuses on it before anything moves (`already_holding`, `not_holding`). "Available" above is the gating `availability()` reports from the world state
 (`gripper.holding`, the held object's `perception_class` one of ours) when the orchestrator's
 `world_state_checking_bypass` is false. With it true (its default), every action is offered.
 

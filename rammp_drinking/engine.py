@@ -11,9 +11,12 @@ orchestrator, it runs an action only when the orchestrator starts one -- nothing
   drink           full drink cycle in one action: pick_up_drink -> give_sip -> put_down_drink (always puts cup down)
 
 The gripper is commanded here (open holds the handle from inside, closed lets go: the old system's grasp), through the
-engine library's self.arm. Each action builds its own ros.Robot on this node (rammp_feeding's): its subscriptions,
-clients and publishers live only while it runs. Our world goes into the shared planner while the action plans and the
-planner's own comes back as it ends. A cancel stops the move in flight and ends the action as cancelled; the next one
+engine library's self.arm. What the gripper holds -- the cup, feeding's fork, nothing -- is the orchestrator's,
+checked against the fingers (rammp_feeding.held_state) before every action, and read-only at activate; never
+feeding's utensil_state.json, and drink_state.json's holding only follows it. Nothing is written outside an action,
+nor from the fingers alone: a cup is re-reported only where this process picked it (self._mine). Each action builds its own
+ros.Robot on this node (rammp_feeding's): its subscriptions, clients and publishers live only while it runs. Our
+world goes into the shared planner while the action plans and the planner's own comes back as it ends. A cancel stops the move in flight and ends the action as cancelled; the next one
 first backs away from the user or out of the handle (actions.recover).
 
     ros2 launch rammp_drinking drinking.launch.py                          # with the orchestrator
@@ -79,6 +82,17 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         self._face = None                                    # MediaPipe, loaded by the first sip and kept
         self._mock_holding = False                           # (mock: no state written)
         self._said_holding = None                            # what this run last wrote to gripper.holding (_sync_held)
+        self._held_orch = self._held_fingers = None          # get_world_state and /gripper_state (held_state)
+        self._told = ""                                      # what the held-state check said on the screen this action
+        self._mine = None                                    # the cup this process picked and holds: its world-state id
+        if not getattr(self, "mock", False):
+            from rammp_feeding import held_state
+            if held_state.on():
+                try:
+                    self._held_orch = held_state.Orchestrator(self, self._group)
+                    self._held_fingers = held_state.Fingers(self, self._group)
+                except Exception as e:  # noqa: BLE001     (the activate's snapshot alone, as before)
+                    log.warning("  held state: not set up on this node (%s: %s)", type(e).__name__, e)
 
     def _holding(self) -> bool:
         return self._mock_holding if self.mock else bool(config.session().get("holding"))
@@ -91,20 +105,80 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         `world_state_checking_bypass` (rammp-orchestrator#15), true by default, skips this gating and
         reports every action available unconditionally. The tapped instance and the world state are kept for the goal
         that follows (rammp_feeding.selection: drinking.gaze_from_selection's look at the tapped cup)."""
-        from rammp_feeding import selection
+        from rammp_feeding import held_state, selection
         selection.keep(instance_id, world_state)
+        unclear = ""
+        fingers = getattr(self, "_held_fingers", None)
+        if fingers is not None and held_state.on():          # (the snapshot checked against the fingers: read-only,
+            mine = getattr(self, "_mine", None)              # nothing written from here)
+            world_state, unclear = held_state.at_activate(world_state, fingers.read,
+                                                          held_state.CUP if mine else None, mine)
         if world_state.get("world_state_checking_bypass", True):
             return [ActionAvailability(action_id=a.action_id, available=True, reason="") for a in self.actions]
         holding = (world_state.get("gripper") or {}).get("holding")
         held_class = ((world_state.get("objects") or {}).get(holding) or {}).get("perception_class")
         holding_drink = held_class in self.perception_classes
-        empty_why = "the gripper already holds the cup" if holding else ""
+        empty_why = unclear or ("the gripper already holds the cup" if holding else "")
         holding_why = "" if holding_drink else ("the gripper holds nothing to drink from" if not holding else
                                                 "the gripper holds something else, not a drink")
-        return [ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
+        return [ActionAvailability(action_id="pick_up_drink", available=not empty_why, reason=empty_why),
                 ActionAvailability(action_id="give_sip", available=holding_drink, reason=holding_why),
                 ActionAvailability(action_id="put_down_drink", available=holding_drink, reason=holding_why),
-                ActionAvailability(action_id="drink", available=not holding, reason=empty_why)]
+                ActionAvailability(action_id="drink", available=not empty_why, reason=empty_why)]
+
+    def _held_gate(self, ctx, action_id: str, holding: bool) -> bool:
+        """held_state's check before the action moves anything: the orchestrator (get_world_state, else the activate's
+        snapshot) against the fingers (self.arm's /gripper_state), its writes through ctx. -> whether the cup is held;
+        drink_state.json's holding made to follow (cleared where the fingers are empty: the user told on the screen,
+        self._told). Refused (_refuse: EngineError, nothing moved): what is in the gripper cannot be told; the fork, or
+        another engine's object, in it for a pick (one gripper: the pick would open it on the fork); the cup in the
+        fingers with no session to put it down from. held_state off: `holding` (the session's) as before."""
+        from rammp_drinking import actions
+        from rammp_feeding import held_state as H
+        self._told = ""
+        if not H.on():
+            return holding
+        orch = getattr(self, "_held_orch", None)
+        mine = getattr(self, "_mine", None)
+        v = H.check(orch.fetch if orch is not None else None, lambda: actions.fingers(self.arm), ctx,
+                    H.kept_snapshot(), mine=H.CUP if mine else None, mine_id=mine,
+                    believed=H.CUP if holding else None, where="before " + action_id)
+        a_pick = action_id in ("pick_up_drink", "drink")
+        if v.kind != H.CUP and v.kind != H.UNKNOWN:
+            self._mine = None
+        if v.refuse and v.no_record and not a_pick:
+            self._refuse(ctx, action_id, EngineError(
+                "no_held_record", "REFUSED, nothing moved: there is no record of this engine holding the cup -- "
+                + v.refuse, recoverable=True))
+        if v.refuse:
+            self._refuse(ctx, action_id, EngineError("gripper_unclear", "REFUSED, nothing moved: " + v.refuse,
+                                                     recoverable=True))
+        if v.kind == H.UNKNOWN:                          # (no orchestrator to ask, no fingers read: the session's)
+            return holding
+        s = config.session()
+        cup = v.kind == H.CUP
+        if cup and not s.get("holding"):
+            if not s.get("handle"):
+                self._refuse(ctx, action_id, EngineError(
+                    "cup_unplaced", "REFUSED, nothing moved: the fingers are at the cup's stop (%s), but where it was "
+                    "picked up is not known -- take it out of the gripper by hand" % v.at, recoverable=True))
+            config.save_session(dict(s, holding=True))
+        elif not cup and s.get("holding"):
+            config.save_session(dict(s, holding=False))     # (the session's handle kept, for recover)
+            log.info("  [%s] the session no longer holds the cup (held state: %s)", action_id, v.kind)
+        self._told = v.tell
+        if a_pick and v.kind == H.FORK:
+            self._refuse(ctx, action_id, EngineError(
+                "fork_held", "REFUSED, nothing moved: the gripper holds the fork (%s) -- put it back first"
+                % v.instance_id, recoverable=True))
+        if a_pick and v.kind == H.OTHER:
+            self._refuse(ctx, action_id, EngineError(
+                "gripper_holds", "REFUSED, nothing moved: the gripper holds %s -- empty it first" % v.instance_id,
+                recoverable=True))
+        if not a_pick and not cup and self._told and action_id == "give_sip":
+            self._refuse(ctx, action_id, EngineError("cup_not_held", "REFUSED, nothing moved: " + self._told,
+                                                     recoverable=True))
+        return cup
 
     def execute(self, action_id, params, ctx):
         if self.mock:                                        # (no hardware: the actions' results, nothing moves)
@@ -122,6 +196,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
             self._refuse(ctx, action_id, EngineError("unknown_action", "unknown action: %s" % action_id,
                                                      recoverable=False))
+        holding = self._held_gate(ctx, action_id, holding)   # (the orchestrator's, against the fingers: never a file)
         if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the cup down)
             return self._already_down(ctx, action_id)
         if action_id in ("pick_up_drink", "drink") and holding and self._choice()["use"]:
@@ -131,11 +206,6 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                      "instead of a second pick", action_id)
             action_id = "give_sip"
         needs_empty = action_id in ("pick_up_drink", "drink")
-        from rammp_feeding import fork
-        if needs_empty and not holding and fork.holding():   # (one gripper: the pick would open it on the fork)
-            self._refuse(ctx, action_id, EngineError(
-                "fork_held", "REFUSED, nothing moved: the gripper holds the fork (utensil_state.json) -- put it back "
-                "first", recoverable=True))
         if needs_empty and holding or not needs_empty and not holding:
             self._refuse(ctx, action_id, EngineError(
                 "already_holding" if holding else "not_holding",
@@ -169,7 +239,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         def do_work():
             nonlocal robot
             robot = self._robot(check)
-            step("setup", 0.0, "Getting the arm ready")
+            step("setup", 0.0, " ".join(w for w in (getattr(self, "_told", ""), "Getting the arm ready") if w))
             from rammp_drinking.mug import Gripper
             arm = Arm(robot, held=Gripper())
             actions.recover(robot, arm)
@@ -239,6 +309,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             raise
         finally:
             self._sync_held(ctx)                             # however it ended: the gripper as the session has it
+            self._mine_after(action_id)
             record.end_session()
             if robot is not None:
                 if getattr(robot, "world_pushed", False):     # the shared planner's own world back, for its other users
@@ -358,8 +429,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         give_sip's own Put the cup down, the orchestrator's put_down_drink is a no-op, not a refusal."""
         log.info("  [%s] the gripper holds no cup: nothing to put down, nothing moved", action_id)
         self._notice_due(ctx, "done")
-        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(ui_text.ALREADY_DOWN)
-        return {"put_down": True, "already_down": True}
+        told = getattr(self, "_told", "")                    # (the fingers empty where the cup was said held)
+        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(
+            told or ui_text.ALREADY_DOWN)
+        return {"put_down": True, "already_down": True, **({"not_in_gripper": True} if told else {})}
 
     def _label(self, action_id: str) -> str:
         return next((a.label for a in self.actions if a.action_id == action_id), action_id)
@@ -414,6 +487,17 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if put.get("put_down"):
             ctx.write_world_state(gripper={"holding": None})
             self._said_holding = False
+
+    def _mine_after(self, action_id: str) -> None:
+        """This process's belief (self._mine), as a run ends: the cup picked here (a pick that got as far as the hold,
+        whether it then succeeded, failed or was stopped) and still held -- the tapped cup's id, else a fresh one;
+        the session not holding: none. The only ground held_state has to re-report the cup to an orchestrator that
+        lost it. In memory only: a fresh process has none."""
+        from rammp_feeding import held_state as H
+        if not self._holding():
+            self._mine = None
+        elif action_id in ("pick_up_drink", "drink") and getattr(self, "_mine", None) is None:
+            self._mine = getattr(self, "instance_id", "") or H._fresh_id(H.CUP)
 
     def _sync_held(self, ctx) -> None:
         """gripper.holding as the session has it (drink_state.json: what execute() itself refuses on), written
