@@ -579,7 +579,7 @@ def user_boxes_from_last_mouth(arm: Arm) -> bool:
             if worst < 0.0:
                 bi = int(np.unravel_index(int(np.argmin(gaps)), gaps.shape)[-1])
                 raise MoveError("cannot swing to drink_deliver: the user's %s (from last_mouth.json, %.0f s old) "
-                                "overlaps drink_deliver by %.0f mm -- delete last_mouth.json, or re-capture drink_deliver"
+                                "overlaps drink_deliver by %.0f mm -- look for the mouth again, or re-capture drink_deliver"
                                 % (names[bi], age, -1000.0 * worst))
     return True
 
@@ -660,18 +660,34 @@ def _grasp_on(name: str) -> bool:
     return bool(pick_checks.setting(D().grasp, name)["use"])
 
 
+def start_in_cup_mm(message: str) -> float | None:
+    """How deep the planner found the start inside the standing cup (its start-state refusal, "[start collides with
+    cup (8 mm)]"), None for any other refusal. The cup's name as the planner has it either way: "cup" from our world
+    file, "drinking_cup" over update_scene (planner.update_scene.prefix, stripped as rammp_feeding's start_collision
+    strips it), wherever it stands in the list."""
+    from rammp_feeding.arm import start_collision
+    U = cfg.planner.get("update_scene", None) or {}
+    prefix = str(U.get("prefix", "") or "")
+    for name, mm in start_collision(message):
+        if prefix and name.startswith(prefix):
+            name = name[len(prefix):]
+        if name == "cup":
+            return float(mm)
+    return None
+
+
 def rise_off_cup(arm: Arm, e: Exception, cap_m: float = 0.10) -> bool:
     """A plan refused for its start inside the standing cup as the planner pads it ("start collides with cup (N mm)"):
     the empty gripper straight up by N mm + 30 mm (at most cap_m), our checks on, and True (plan once more); any other
     refusal, False. The cup enters the planner's world only once its handle is found, after the arm is at the look
     over it (2026-12-07 campaign, d0048 with the cup and its straw modelled as measured: the gripper at drink_gaze 8 mm
     inside the cup's padded box, every move from there refused, the arm left with no planned way out)."""
-    m = re.search(r"INVALID_START_STATE_WORLD_COLLISION.*start collides with cup \((\d+) mm\)", str(e), re.S)
-    if not m:
+    mm = start_in_cup_mm(str(e))
+    if mm is None:
         return False
-    rise = min(cap_m, (float(m.group(1)) + 30.0) / 1000.0)
+    rise = min(cap_m, (mm + 30.0) / 1000.0)
     T, R = arm.tool()
-    log.info("    the start inside the cup's padded box (%s mm): %.0f mm straight up, then planned again", m.group(1),
+    log.info("    the start inside the cup's padded box (%.0f mm): %.0f mm straight up, then planned again", mm,
              1000 * rise)
     arm.straight(T + np.array([0.0, 0.0, rise]), R, float(D().grasp.lift_mps), "up, clear of the cup", inside=("cup",))
     record.event("rise_off_cup", risen_m=round(rise, 3), why=str(e)[:300])

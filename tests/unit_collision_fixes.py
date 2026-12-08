@@ -6,6 +6,7 @@
 - actions.user_boxes_from_last_mouth keeping user boxes and raising MoveError when they overlap drink_deliver
 - stand_obstacles diagonal-above-top sphere trimming (trims u then a so sphere stays clear)
 - planner_wait re-pushing robot._repush_world after a planner "busy" response
+- actions.rise_off_cup reading the standing cup's start refusal under either name (cup, drinking_cup)
 (python3 tests/unit_collision_fixes.py)"""
 
 from __future__ import annotations
@@ -170,8 +171,37 @@ class DrinkingCollisionFixesTests(unittest.TestCase):
         with self.assertRaises(MoveError) as cm:
             actions.user_boxes_from_last_mouth(arm)
         self.assertIn("overlaps drink_deliver", str(cm.exception))
+        self.assertNotIn("delete", str(cm.exception))        # (deleting it plans the next swing with no user boxes)
+        self.assertIn("look for the mouth again", str(cm.exception))
         # Safety invariant: user boxes are KEPT in scene, never silently dropped.
         self.assertIsNotNone(scene.user_mouth())
+
+    def test_rise_off_cup_reads_the_cup_by_either_name(self):
+        """The planner names the standing cup "cup" from our world file and "drinking_cup" over update_scene
+        (planner.update_scene.prefix): the rise off it is taken either way, wherever the cup stands in the list."""
+        class FakeArm:
+            def __init__(self):
+                self.ups = []
+
+            def tool(self, q=None):
+                return np.array([0.5, 0.0, 0.2]), np.eye(3)
+
+            def straight(self, T, R, mps, label, **kw):
+                self.ups.append((round(float(T[2]) - 0.2, 4), kw.get("inside")))
+        msg = ("INVALID_START_STATE_WORLD_COLLISION: the start is in collision [start collides with %s (8 mm)%s]")
+        for name in ("cup", "drinking_cup"):
+            for extra in ("", ", drinking_table (2 mm)"):
+                for text in (msg % (name, extra), msg % ("table (1 mm), " + name, extra)):
+                    self.assertEqual(actions.start_in_cup_mm(text), 8.0, text)
+                    arm = FakeArm()
+                    self.assertTrue(actions.rise_off_cup(arm, PlanError(text)), text)
+                    self.assertEqual(arm.ups, [(0.038, ("cup",))])
+        for text in (msg % ("drinking_table", ""), msg % ("drinking_cupboard", ""), msg % ("teacup", ""),
+                     "IK_FAIL: no arm shape at the goal"):
+            self.assertIsNone(actions.start_in_cup_mm(text), text)
+            arm = FakeArm()
+            self.assertFalse(actions.rise_off_cup(arm, PlanError(text)), text)
+            self.assertEqual(arm.ups, [])
 
     def test_planner_wait_repushes_world_after_busy(self):
         calls = {"plan": 0, "repush": 0}

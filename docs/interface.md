@@ -38,8 +38,8 @@ Only while an action runs (each action's subscriptions are destroyed as it ends)
 | `/set_contact_thresholds` | `rammp_arm_interfaces/srv/SetContactThresholds` | `arm` | Only with `delivery.sensitive_contact`: SENSITIVE for the approach and the sip, DEFAULT after (on an error or a cancel too) |
 | `/rammp_curobo/plan_to_joints` | `rammp_curobo_interfaces/action/PlanToJoints` | `planner` | Free-space paths with the gripper empty |
 | `/rammp_curobo/plan_to_pose` | `rammp_curobo_interfaces/action/PlanToPose` | `planner` | Every path that carries the cup, `HOLD_LEVEL` |
-| `/rammp_curobo/set_world` | `rammp_curobo_interfaces/srv/SetWorld` | `planner` | Fallback world push when `planner.world_via: file`: `/config/drink_world.yaml`, read by the planner at `/feeding/drink_world.yaml` |
-| `/rammp_curobo/update_scene` | `rammp_curobo_interfaces/srv/UpdateScene` (RAMMP-CuRobo 2.1) | `planner` | Default (`planner.world_via: update_scene`, rammp-deployments #271): pushes our boxes directly as a full list each push, names prefixed `drinking_` except `pedestal`; no file or mount; `/reset` clears them |
+| `/rammp_curobo/set_world` | `rammp_curobo_interfaces/srv/SetWorld` | `planner` | Our world while an action plans: `/config/drink_world.yaml`, read by the planner at `/feeding/drink_world.yaml`. With `planner.world_via: file`, the default |
+| `/rammp_curobo/update_scene` | `rammp_curobo_interfaces/srv/UpdateScene` (RAMMP-CuRobo 2.1) | `planner` | The same boxes with rammp_feeding's `planner.world_via: update_scene`: the whole list each push, names prefixed `drinking_` but `pedestal`; no file, no mount; `/reset` clears them |
 | `/perception/sam3/detect` | `rammp_perception_interfaces/srv/Detect` | `sam3` | The cup's handle (boxes and masks) |
 
 ## Force switches
