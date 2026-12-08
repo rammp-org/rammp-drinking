@@ -10,6 +10,7 @@ import json
 import os
 import time
 import unittest
+from unittest import mock
 
 os.environ["RAMMP_TEST_VESSEL"] = "can"
 os.environ["RAMMP_TEST_SITE"] = "snorlax"
@@ -71,6 +72,33 @@ class Reach(unittest.TestCase):
                                              g.ik_seeds_deg, float(A["min_margin_deg"]), float(g.min_limit_margin_deg),
                                              n_random=int(A["seeds"]), spread_deg=float(A["spread_deg"]))
             self.assertIsNotNone(qs, info)
+
+    def test_the_look_backed_out_from_pre_is_reachable(self):
+        # can.centre's look: pre moved back along the way in (look_extra; 86 mm on the tilt30 OAK-D mount -- at least
+        # that here), for the two cans of the first test and the second test's can, first seen and measured from pre
+        g = vessel.G()
+        A = pick_checks.setting(g, "arm_shape")
+        for xy in ((0.659, 0.075), (0.690, 0.242), (0.7766, 0.0993), (0.8087, 0.0820)):
+            arm, q = self.look(xy)
+            _, arm2 = arm_at(q)
+            turn, _ = can.choose_turn(arm2, xy, TABLE)
+            h = can.grip_at(xy, TABLE, turn)
+            P = grasp_poses(h)
+            qs, info = pick_checks.arm_shape(arm2, P, float(g.rise_m), q, g.ik_seeds_deg, float(A["min_margin_deg"]),
+                                             float(g.min_limit_margin_deg), n_random=int(A["seeds"]),
+                                             spread_deg=float(A["spread_deg"]))
+            self.assertIsNotNone(qs, "%s: %s" % (xy, info))
+            q_pre = arm2.ik(*P["pre"], qs)
+            self.assertIsNotNone(q_pre, xy)
+            want = can.look_extra(arm2, h)[0]
+            e, how = can.look_back(arm2, h, q_pre)
+            self.assertGreater(e, 0.04, "%s: %s" % (xy, how))
+            self.assertLessEqual(e, want + 1e-9)
+            print("  %s turn %+.0f: back %.0f mm of %.0f (%s)" % (xy, turn, 1000 * e, 1000 * want, how))
+            with mock.patch.object(can, "look_extra", lambda arm, h: (0.09, "90 mm (the tilt30 mount's ~86)")):
+                e, how = can.look_back(arm2, h, q_pre)                 # (Snorlax-like: cut to what reaches)
+            self.assertGreater(e, 0.04, "%s: %s" % (xy, how))
+            print("  %s turn %+.0f: back %.0f mm of 90 (%s)" % (xy, turn, 1000 * e, how))
 
     def test_unreachable_can_refused_fast_in_can_words(self):
         xy = (0.55, 0.0)                                     # (Snorlax's model: no way in at 0, +-15, +-30 deg)

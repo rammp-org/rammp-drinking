@@ -278,6 +278,25 @@ def look_extra(arm, h: Handle) -> tuple[float, str]:
         1000 * d0, 1000 * want)
 
 
+def look_back(arm, h: Handle, q0=None) -> tuple[float, str]:
+    """look_extra, cut in 10 mm steps to what a straight line out from pre reaches with every joint at least
+    grasp.min_limit_margin_deg from its limit (arm.line from q0, the arm's joints at pre; None: now) -- 0 where none:
+    the looks from pre, their depth flagged (inside_min)."""
+    e, how = look_extra(arm, h)
+    pos, R = grasp_poses(h)["pre"]
+    q0 = list(arm.q() if q0 is None else q0)
+    least = float(G().min_limit_margin_deg)
+    want = e
+    while e > 0.001:
+        path, err, _ = arm.line(q0, pos + h.R[:, 2] * e, R)
+        if path is not None and min(arm.margin(q) for q in path) >= least:
+            break
+        e = round(e - 0.01, 3) if e > 0.01 else 0.0
+    if e < want - 1e-6:
+        how += "; %.0f mm out reachable (%.0f wanted, every joint %.0f deg from its limit)" % (1000 * e, 1000 * want, least)
+    return float(max(0.0, e)), how
+
+
 def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None) -> Handle:
     """can.centre_check, the arm at pre: the tool back out to the look (look_extra: the camera beyond its depth's
     minimum), the can measured again there (near where it was last seen). Within agree_m of the last place (the find's
@@ -291,7 +310,7 @@ def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None) -
     tol, agree, big = float(K.tol_m), float(K.get("agree_m", 0.008)), float(K.max_m)
     rounds = max(1, int(K.get("max_rounds", 3)))
     near = max(float(K.near_m), big)
-    extra, why_out = look_extra(arm, h)
+    extra, why_out = look_back(arm, h)
     back = h.R[:, 2] * extra
 
     def look_at(hh: Handle):
@@ -308,7 +327,10 @@ def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None) -
     def to(pose, what: str):
         T, _ = arm.tool()
         if np.linalg.norm(np.asarray(pose[0]) - np.asarray(T)) > 0.001:
-            arm.straight(*pose, float(g.approach_mps), what, inside=("cup",))
+            try:
+                arm.straight(*pose, float(g.approach_mps), what, inside=("cup",))
+            except MoveError as e:                           # (refused before moving: up from here, not gone in)
+                up_and_refuse("the move %s refused (%s)" % (what, e))
 
     if extra > 0.001:
         log.info("    back %.0f mm for the look (%s)", 1000 * extra, why_out)
