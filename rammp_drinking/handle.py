@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from rammp_drinking.config import D
+from rammp_drinking.ui_text import at as raised_by  # (a failure's source: the failure panel's Source line)
 from rammp_feeding import record
 
 log = logging.getLogger("rammp")
@@ -61,7 +62,7 @@ def frame_from_points(pts: np.ndarray, camera_at: np.ndarray) -> tuple[np.ndarra
     up = np.array([0.0, 0.0, 1.0])
     x = up - (up @ n) * n
     if np.linalg.norm(x) < 1e-3:
-        raise ValueError("the handle's face is level -- not a cup standing on the table")
+        raise raised_by("camera", ValueError)("the handle's face is level -- not a cup standing on the table")
     x /= np.linalg.norm(x)
     y = np.cross(n, x)
     uv = np.stack([(pts - c) @ x, (pts - c) @ y], 1).astype(np.float32)
@@ -100,7 +101,7 @@ def front_face(pts: np.ndarray, camera_at: np.ndarray) -> tuple[np.ndarray, np.n
     points, and their spread along the normal (std, 5-95% width, mm)."""
     look = np.asarray(camera_at, float) - np.median(pts, 0)
     if np.linalg.norm(look[:2]) < 1e-3:
-        raise ValueError("the camera straight above the handle -- its face not seen")
+        raise raised_by("camera", ValueError)("the camera straight above the handle -- its face not seen")
     yaw0 = np.arctan2(look[1], look[0])
     best = None
     for yaw in yaw0 + np.radians(np.arange(-FACE_SWEEP_DEG, FACE_SWEEP_DEG + 0.25, 0.5)):
@@ -138,7 +139,7 @@ def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m) -> np
     hh, ww = (float(v) for v in size_m)
     o, Rc = scene.camera_pose(arm, q)
     if abs(float(Rc[:, 2] @ R[:, 2])) < 0.3:
-        raise ValueError("the handle's face is nearly edge-on to the camera")
+        raise raised_by("camera", ValueError)("the handle's face is nearly edge-on to the camera")
     holes = _holes(mask)
     c = arm.cam.colour
     seen = []
@@ -155,7 +156,7 @@ def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m) -> np
         side = np.where((o - p) @ R[:, :2] >= 0, 1.0, -1.0)    # the camera's side of the plane's centre, each way
         edge = np.where(side > 0, hi, lo)
         return p + R[:, :2] @ (edge - side * np.array([hh, ww]) / 2)
-    raise ValueError("no opening like the handle's %.0f x %.0f mm window in its mask (%s) -- the mask took the window "
+    raise raised_by("camera", ValueError)("no opening like the handle's %.0f x %.0f mm window in its mask (%s) -- the mask took the window "
                      "in, or the handle is hidden" % (1000 * hh, 1000 * ww, ", ".join(seen) or "none"))
 
 
@@ -282,7 +283,7 @@ def find(robot, arm, out: Path | None = None) -> Handle:
                                               front_face=face if best is not None else None,
                                               detections=[dict(label=d.label, score=d.score, box=d.box) for d in dets]))
     if best is None:
-        raise RuntimeError(why)
+        raise raised_by("camera", RuntimeError)(why)
     log.info("  the handle at (%.3f %.3f %.3f), its face %.0f deg off level toward the camera; %d points, SAM3 %.2f",
              *best.p, np.degrees(np.arcsin(abs(best.R[2, 2]))), best.points, best.score)
     if bool(H.get("z_from_table", False)):
@@ -296,11 +297,11 @@ def on_table(h: Handle) -> Handle:
     from rammp_drinking.mug import cup_table
     th = cup_table()[0]
     if th is None:
-        raise RuntimeError("drinking.handle.z_from_table needs the table's height (drinking.table.height_m, else "
+        raise raised_by("site_config", RuntimeError)("drinking.handle.z_from_table needs the table's height (drinking.table.height_m, else "
                            "workspace.table_height_m: rammp kit calc touch-off)")
     x = h.R[:, 0]
     if abs(x[2]) < 0.5:
-        raise RuntimeError("drinking.handle.z_from_table: the handle's up %.0f deg off vertical -- the cup not standing?"
+        raise raised_by("camera", RuntimeError)("drinking.handle.z_from_table: the handle's up %.0f deg off vertical -- the cup not standing?"
                            % np.degrees(np.arccos(min(1.0, abs(x[2])))))
     dz = float(th) + float(D().mug.handle_centre_above_bottom_m) - float(h.p[2])
     log.info("  the handle's height from the table: moved %+.0f mm up its face", 1000 * dz / x[2])

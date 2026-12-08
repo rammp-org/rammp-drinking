@@ -109,9 +109,23 @@ World state: `gripper.holding` is the tapped cup's `instance_id` after a pick an
 written as the session changes in an action that fails or is stopped part way (the cup taken, or let go or lost),
 so the orchestrator surfaces the held cup, or stops surfacing one that is on the table.
 
-UI: each action shows a progress panel with Stop. It ends with a Done panel in plain words (`rammp_drinking/ui_text.py`:
-what happened, whether the cup is still in the gripper, what to do). The raw error goes to the node's log (`[<action>]
-failed at <step> (<code>): ...`) and to the run record (event `action_failed`). A sip takes `drinking.sip_s` at the mouth; the wait for an open
+UI: each action shows a progress panel with Stop. It ends with a Done panel in plain words (`rammp_drinking/ui_text.py`).
+From 0.2.25 every failure, refusal, Stop and pick-up or sip retry question has five lines:
+
+```
+I missed the cup handle.
+Source: gripper
+During: gripping the cup handle. The gripper is empty and the arm backed clear of the cup.
+Details: fingers at 0.00; code pickup_failed
+Try picking up the cup again, or cancel?
+```
+
+The first and last lines are for the user; Source (a fixed list, `ui_text.SOURCES`, set where the error is raised:
+`ui_text.at`/`tag`, else by its class, code or stage, never by reading the message), During (the step, nothing moved,
+the cup held, near the face) and Details (the key numbers and their limits, the setting, the planner's status, the
+code) are for the team. The raw error is whole in the node's log (`[<action>] failed at <step> (<code>, source:
+<source>): ...`), the run record (events `action_failed`, `pick_retry_prompt`, `sip_failed`, each with `source`) and the
+failed result's payload (`{"source", "stage", "detail"}`). A sip takes `drinking.sip_s` at the mouth; the wait for an open
 mouth is bounded (`node.open_mouth_timeout_s`). Error codes: `cup_not_found`, `cup_placement` (the cup too close to the fork's holder
 to lift: refused before the fingers go in, or let go where it stands if the lift is refused in the handle; the
 message says which way and how far to move the cup), `pickup_failed`, `delivery_failed`,

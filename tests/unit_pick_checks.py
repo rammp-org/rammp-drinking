@@ -174,9 +174,11 @@ class Seat(unittest.TestCase):
         for kind, words in pick_checks.SEAT_WORDS.items():
             raw = "not seated in the handle (%s): the fingers stopped at 0.8 (%s) -- closed again and backed out" % (
                 kind.replace("_", " "), words)
-            text = ui_text.failure("pickup_failed", raw)
+            lines = ui_text.failure("pickup_failed", raw).split("\n")
+            text = lines[0] + " " + lines[4]                            # (the user's lines: the numbers are the team's)
             self.assertNotIn("0.8", text)
             self.assertNotIn("seated is", text)
+            self.assertIn("fingers at 0.8", lines[3])
             seen.add(text)
         self.assertEqual(len(seen), 4)
 
