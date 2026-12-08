@@ -81,9 +81,11 @@ def main() -> int:
     threading.Thread(target=ex.spin, daemon=True).start()
     act = ActionClient(client, ExecuteAction, "/drinking/execute_action")
     from rammp_curobo_interfaces.action import PlanToPose
-    from rammp_curobo_interfaces.srv import SetWorld
-    plan, world = ActionClient(client, PlanToPose, "/rammp_curobo/plan_to_pose"), client.create_client(SetWorld,
-                                                                                                       "/rammp_curobo/set_world")
+    from rammp_curobo_interfaces.srv import SetWorld, UpdateScene
+    from rammp_feeding.scene import world_via
+    plan = ActionClient(client, PlanToPose, "/rammp_curobo/plan_to_pose")
+    world = (client.create_client(UpdateScene, "/rammp_curobo/update_scene") if world_via() == "update_scene"
+             else client.create_client(SetWorld, "/rammp_curobo/set_world"))
     t_end = time.time() + 600                           # the planner compiles its kernels on a first run
     while not (act.wait_for_server(timeout_sec=5.0) and plan.wait_for_server(timeout_sec=5.0)
                and world.wait_for_service(timeout_sec=5.0)):

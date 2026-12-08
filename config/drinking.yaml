@@ -222,9 +222,9 @@ drinking:
                                 # planner keeps the arm, not the cup, out of its boxes -- but never over where the move
                                 # starts or where the cup stood (a way down kept), so a path it returns is one our check
                                 # of the carried cup takes (Snorlax 2026-12-07: five paths 8-74 mm into the column)
-                                # A carry the grown world refuses is planned once more with the stand not grown (our
-                                # check still on): the arm keeps out of the grown boxes too, and at 15:34 every arm
-                                # shape at drink_deliver's pose was 40 mm into the grown column (actions.carry)
+                                # A carry the grown world refuses falls back in three steps (our check still on):
+                                # (1) full growth trimmed for start/goal arm spheres, (2) half growth with arm
+                                # clearance, (3) stand ungrown -- preventing drink_deliver IK_FAIL (actions.carry)
     grow_carried: false         # the growth above for the planner's copies while the cup is carried. Off: the
                                 # trajectory campaign (2026-12-07, 63 drink layouts on the robot's cuRobo): grown,
                                 # 61 of 108 carry plans refused and planned again ungrown; the 47 ungrown carries
@@ -313,3 +313,8 @@ planner:
   update_scene:
     prefix: drinking_                           # our boxes' names in the planner (rammp_feeding's own_names, the
                                                 # pedestal, keep theirs: the planner leaves that one unpadded)
+
+motion:
+  free_space:
+    max_joint_travel_level_deg: 200.0           # level (HOLD_LEVEL) cup carries: as every other path (rammp_feeding's
+                                                # max_joint_travel_deg); no carry refused at 200 on record
