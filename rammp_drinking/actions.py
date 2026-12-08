@@ -43,6 +43,7 @@ from typing import Callable
 
 import numpy as np
 
+from rammp_drinking.ui_text import at as raised_by  # (a failure's source: the failure panel's Source line)
 from rammp_drinking.config import D, captured, cfg, save_session, session
 from rammp_drinking.handle import Handle, find, grasp_poses
 from rammp_drinking.mug import Gripper, Mug, cup_axis, table_z
@@ -140,7 +141,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
     run = _slice(PICK_STEPS, start_at, stop_after)
     s = dict(session())
     if "gaze" in run and s.get("holding"):
-        raise MoveError("the gripper already holds the cup -- put it down first")
+        raise raised_by("held_record", MoveError)("the gripper already holds the cup -- put it down first")
     if not s.get("holding"):
         arm.hold(Gripper())
     if "gaze" in run:
@@ -193,7 +194,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             q_pre = (min(roomy, key=lambda q: max_step(arm.q(), q)) if roomy
                      else max(sols, key=arm.margin, default=None))
             if q_pre is None or arm.margin(q_pre) < float(G.min_limit_margin_deg):
-                raise MoveError("in front of the handle is out of the arm's reach%s -- %s" % (
+                raise raised_by("engine_check", MoveError)("in front of the handle is out of the arm's reach%s -- %s" % (
                     "" if q_pre is None else " (a joint %.1f deg from its limit, at least %.0f)"
                     % (arm.margin(q_pre), float(G.min_limit_margin_deg)), turn_or_move(h)))
         try:
@@ -387,7 +388,7 @@ def lift_clear(arm: Arm, h: Handle, tz: float) -> None:
         tell = _away_from_stand(h, short) if what.startswith("fork_") else "Move the cup further from %s." % (
             what or "what it stands beside")
         record.event("lift_precheck", outcome="refused", why=str(e)[:300], tell=tell)
-        raise MoveError("the cup cannot be lifted where it stands (%s) -- nothing near the cup moved. %s" % (e, tell))
+        raise raised_by("engine_check", MoveError)("the cup cannot be lifted where it stands (%s) -- nothing near the cup moved. %s" % (e, tell))
     finally:
         arm.hold(was)
 
@@ -406,7 +407,7 @@ def let_go_in_place(arm: Arm, h: Handle, tz: float, grip, s: dict, e: Exception)
     record.event("lift_refused_let_go", why=str(e)[:300])
     arm.hold(Gripper(tz, h))
     out_of_handle(arm, h)
-    raise MoveError("%s -- the cup let go where it stands and the fingers backed out of its handle. %s"
+    raise raised_by("engine_check", MoveError)("%s -- the cup let go where it stands and the fingers backed out of its handle. %s"
                     % (e, _away_from_stand(h, 0.03)))
 
 
@@ -558,7 +559,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     run = _slice(SIP_STEPS, start_at, stop_after)
     s = dict(session())
     if not s.get("holding"):
-        raise MoveError("no cup in the gripper -- pick it up first")
+        raise raised_by("held_record", MoveError)("no cup in the gripper -- pick it up first")
     arm.hold(Mug(*_held(s), kin=arm.kin))
     dl = D().delivery
     use_wait_open = bool(dl.get("wait_open", True)) if wait_open is None else bool(wait_open)
@@ -694,7 +695,7 @@ def user_boxes_from_last_mouth(arm: Arm) -> bool:
             worst = float(gaps.min())
             if worst < 0.0:
                 bi = int(np.unravel_index(int(np.argmin(gaps)), gaps.shape)[-1])
-                raise MoveError("cannot swing to drink_deliver: the user's %s (from last_mouth.json, %.0f s old) "
+                raise raised_by("face", MoveError)("cannot swing to drink_deliver: the user's %s (from last_mouth.json, %.0f s old) "
                                 "overlaps drink_deliver by %.0f mm -- look for the mouth again, or re-capture drink_deliver"
                                 % (names[bi], age, -1000.0 * worst))
     return True
@@ -727,10 +728,10 @@ def _sip(robot, arm: Arm, pressed: Callable[[], str | None] | None = None) -> st
                 why = hold.check() if hold is not None else None
                 if why:
                     hold.end()
-                    raise MoveError("the sip STOPPED: %s -- the hold ended there" % why)
+                    raise raised_by("force_guard", MoveError)("the sip STOPPED: %s -- the hold ended there" % why)
                 why = guard(arm.q()) if guard is not None else None
                 if why:
-                    raise MoveError("the sip STOPPED: %s -- taking the cup back" % why)
+                    raise raised_by("force_guard", MoveError)("the sip STOPPED: %s -- taking the cup back" % why)
                 time.sleep(0.05)
     finally:
         if hold is not None:
@@ -771,7 +772,7 @@ def _let_go(robot, s: dict) -> None:
     d = float(np.linalg.norm(force.zero(robot, "the fingers out of the handle")[:3] - np.asarray(ref, float)))
     record.event("release_check", diff_n=d, max_n=float(C.max_n), ok=d <= float(C.max_n))
     if d > float(C.max_n):
-        raise MoveError("the cup still on the fingers? %.1f N on the tool in front of the handle against the empty "
+        raise raised_by("force_guard", MoveError)("the cup still on the fingers? %.1f N on the tool in front of the handle against the empty "
                         "fingers there before the pick (at most %.1f) -- stopped there; look at the cup" % (d, float(C.max_n)))
     log.info("    the cup left the fingers: %.1f N from the empty fingers' reading here", d)
 
@@ -858,7 +859,7 @@ def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
                                     spread_deg=float(A["spread_deg"]))
     record.event("arm_shape", seconds=round(time.time() - t0, 2), **info)
     if q is None:
-        raise MoveError("in front of the handle is out of the arm's reach: no arm shape keeps %.0f deg from every joint "
+        raise raised_by("engine_check", MoveError)("in front of the handle is out of the arm's reach: no arm shape keeps %.0f deg from every joint "
                         "limit from above the handle down, in and up (%d shapes; the best %s) -- %s" % (
                             float(G.min_limit_margin_deg), info["solutions"],
                             "none" if info["margin"] is None else "%.1f deg" % info["margin"],
@@ -890,7 +891,7 @@ def _centre(robot, arm: Arm, h: Handle, s: dict, out: Path | None = None) -> Han
         P = grasp_poses(h)
         arm.straight(P["pre"][0] + np.array([0.0, 0.0, float(G.rise_m)]), P["pre"][1], float(G.lift_mps),
                      "up from the cup", inside=("cup",))
-        raise MoveError("the fingers not lined up with the handle's window: %s -- not gone in; the arm moved up "
+        raise raised_by("engine_check", MoveError)("the fingers not lined up with the handle's window: %s -- not gone in; the arm moved up "
                         "out of the way" % why)
     for k in range(most + 1):
         q = arm.q()
@@ -947,7 +948,7 @@ def _insert(robot, arm: Arm, h: Handle, P) -> None:
         felt = g.hit["along_n"] if g.hit["kind"] == "along" else g.hit["across_n"]
         went = float(np.linalg.norm(arm.tool()[0] - P["pre"][0]))
         out_of_handle(arm, h, down=False)
-        raise MoveError("the fingers met the handle on the way in: %.1f N %s %.0f mm in (at most %.1f, drinking.grasp."
+        raise raised_by("force_guard", MoveError)("the fingers met the handle on the way in: %.1f N %s %.0f mm in (at most %.1f, drinking.grasp."
                         "insert_guard_n) -- backed straight out and up; the cup may have moved" % (
                             felt, "back along the way in" if g.hit["kind"] == "along" else "across the way in",
                             1000 * went, float(lim))) from e
@@ -973,7 +974,7 @@ def _open_in_handle(robot, arm: Arm, h: Handle, grip, felt: bool):
         if not still:                                        # creeping open: the cup slipping off them, not held
             grip(float(G.gripper_closed))
             out_of_handle(arm, h)
-            raise MoveError("missed the handle: the fingers still moving %.1f s after they first stopped (%.2f, now "
+            raise raised_by("gripper", MoveError)("missed the handle: the fingers still moving %.1f s after they first stopped (%.2f, now "
                             "%.2f) -- the cup slipping off them; closed again and backed out"
                             % (float(HS.timeout_s), first, at))
     if at is None:
@@ -987,7 +988,7 @@ def _open_in_handle(robot, arm: Arm, h: Handle, grip, felt: bool):
         if not held:
             grip(float(G.gripper_closed))                    # nothing stopped them: not in the handle -- back out, empty
             out_of_handle(arm, h)
-            raise MoveError("missed the handle: the fingers opened fully (%.2f), %s -- closed again and backed out"
+            raise raised_by("gripper", MoveError)("missed the handle: the fingers opened fully (%.2f), %s -- closed again and backed out"
                             % (at, words))
         log.info("    the fingers opened fully (%.2f) with %s: held if the lift feels the cup", at, words)
         return at, float(df[2]), before, True
@@ -1061,7 +1062,7 @@ def _reseat(robot, arm: Arm, h: Handle, d: float) -> Handle:
         if g is None or g.hit is None:
             raise
         out_of_handle(arm, h2, down=False)
-        raise MoveError("the fingers met the handle on the way in, re-seating %.0f mm %s: %.1f N (at most %.1f) -- "
+        raise raised_by("force_guard", MoveError)("the fingers met the handle on the way in, re-seating %.0f mm %s: %.1f N (at most %.1f) -- "
                         "backed straight out and up; the cup may have moved" % (
                             1000 * abs(d), "deeper" if d > 0 else "shallower", max(g.hit["along_n"] or 0,
                                                                                     g.hit["across_n"] or 0), lim)) from e
@@ -1081,8 +1082,8 @@ def _seat_fail(arm: Arm, h: Handle, grip, kind: str, at, push, tries: int) -> No
     out_of_handle(arm, h)
     after = "" if tries <= 1 else " after %d openings" % tries
     if kind == "missed":
-        raise MoveError("missed the handle%s: %s -- closed again and backed out" % (after, words))
-    raise MoveError("not seated in the handle (%s)%s: %s -- closed again and backed out, not lifted" % (
+        raise raised_by("gripper", MoveError)("missed the handle%s: %s -- closed again and backed out" % (after, words))
+    raise raised_by("gripper", MoveError)("not seated in the handle (%s)%s: %s -- closed again and backed out, not lifted" % (
         kind.replace("_", " "), after, words))
 
 
@@ -1163,7 +1164,7 @@ def _touch_bar(arm: Arm, h: Handle, s: dict) -> Handle:
                     along_n=_weight_n(TB, float(TB.along_n)), min_travel_m=max(0.0, dist - float(TB.within_m)),
                     back_off_m=float(TB.back_off_m), inside=("cup",))
     if t is None:
-        raise MoveError("up against the handle: nothing met %.0f mm up from the handle's bottom (inside_top %.0f mm) -- "
+        raise raised_by("force_guard", MoveError)("up against the handle: nothing met %.0f mm up from the handle's bottom (inside_top %.0f mm) -- "
                         "the fingers not under its top bar? Still closed, in front of the cup: rammp-drink recover"
                         % (1000 * (dist + float(TB.extra_m)), 1000 * dist))
     x = h.R[:, 0]
@@ -1204,7 +1205,7 @@ def _lift_still(robot, arm: Arm, way, s: dict) -> float:
     record.event("lift_check", weight_n=w, least_n=least, probe_m=probe, reference="closed" if s.get("closed_f")
                  else "here")
     if w < least:
-        raise MoveError("the cup did not rise with the fingers: %.1f N more down on them %.0f mm up than closed before "
+        raise raised_by("force_guard", MoveError)("the cup did not rise with the fingers: %.1f N more down on them %.0f mm up than closed before "
                         "the hold, at least %.1f -- the fingers stopped on something else? Still held as far as we "
                         "know: rammp-drink put-down" % (w, 1000 * probe, least))
     log.info("    the cup on the fingers: %.1f N more down %.0f mm up than the closed fingers before the hold (at least "
@@ -1231,7 +1232,7 @@ def _lift_open_hold(robot, arm: Arm, h: Handle, tz: float, grip, s: dict, P) -> 
         record.event("open_hold_not_carried", why=str(e)[:300])
         arm.hold(Gripper(tz, h))
         out_of_handle(arm, h)
-        raise MoveError("missed the handle: the fingers opened fully and %s -- closed again and backed out" % (
+        raise raised_by("gripper", MoveError)("missed the handle: the fingers opened fully and %s -- closed again and backed out" % (
             str(e).split(" -- ")[0])) from e
 
 
@@ -1255,10 +1256,10 @@ def _hang(arm: Arm, way) -> float:
                     carrying=True, baseline_s=S.get("baseline_s", None))
     if t is None:
         if _on("lift_check"):
-            raise MoveError("the cup did not rise with the fingers: its weight (%.1f N) not felt in %.0f mm up -- the "
+            raise raised_by("force_guard", MoveError)("the cup did not rise with the fingers: its weight (%.1f N) not felt in %.0f mm up -- the "
                             "fingers stopped on something else? Still held as far as we know: rammp-drink put-down"
                             % (least, 1000 * most))
-        raise MoveError("the cup onto the fingers: its weight not felt in %.0f mm up -- the fingers not under the "
+        raise raised_by("force_guard", MoveError)("the cup onto the fingers: its weight not felt in %.0f mm up -- the fingers not under the "
                         "handle's top bar? Still in the handle, the fingers open: rammp-drink put-down" % (1000 * most))
     log.info("    the cup hangs %.0f mm under where the fingers held it", 1000 * t.travelled_m)
     record.event("hang", hang_m=t.travelled_m)
@@ -1302,7 +1303,7 @@ def _set_down_touch(arm: Arm, h: Handle, tz, s: dict) -> tuple[Handle, float | N
     except MoveError as e:
         if g.hit is None:
             raise
-        raise MoveError("%s STOPPED: %.1f N on the way down, %.0f mm above where it should land -- something under or "
+        raise raised_by("force_guard", MoveError)("%s STOPPED: %.1f N on the way down, %.0f mm above where it should land -- something under or "
                         "beside the cup? still held, nothing pushed" % (
                             label, g.hit["along_n"] if g.hit["kind"] == "along" else g.hit["across_n"],
                             1000 * float((arm.tool()[0] - E) @ up))) from e
@@ -1312,7 +1313,7 @@ def _set_down_touch(arm: Arm, h: Handle, tz, s: dict) -> tuple[Handle, float | N
                     along_n=_weight_n(S, float(S.along_n)), across_n=float(S.across_n),
                     min_travel_m=max(0.0, above - win), inside=("table",), carrying=True)
     if t is None:
-        raise MoveError("%s: nothing took the cup's weight by %.0f mm under where it should land -- no table there? "
+        raise raised_by("force_guard", MoveError)("%s: nothing took the cup's weight by %.0f mm under where it should land -- no table there? "
                         "still held" % (label, 1000 * win))
     landed = float((np.asarray(t.tool_at) - T) @ up)         # above where the fingers held it at the pick
     off = landed - float(hang or 0.0)
@@ -1366,10 +1367,10 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
     run = _slice(PUT_STEPS, start_at, stop_after)
     s = dict(session())
     if "place" in run and not s.get("holding"):
-        raise MoveError("no cup in the gripper")
+        raise raised_by("held_record", MoveError)("no cup in the gripper")
     h, tz = _held(s)
     if h is None:
-        raise MoveError("where the cup was picked up is not known -- put it down by hand (rammp-drink gripper close)")
+        raise raised_by("held_record", MoveError)("where the cup was picked up is not known -- put it down by hand (rammp-drink gripper close)")
     P = grasp_poses(h)
     if s.get("holding"):
         arm.hold(Mug(h, tz, kin=arm.kin))
@@ -1383,7 +1384,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
                             "on a cup already standing or tipped under them)")
         q_lift = s.get("lifted_joints") or arm.ik(*P["lifted"], arm.q())
         if q_lift is None:
-            raise MoveError("over where the cup stood is out of the arm's reach")
+            raise raised_by("engine_check", MoveError)("over where the cup stood is out of the arm's reach")
         up_to_lifted(arm, P)                                 # (Stop mid-lift or mid-set-down: up first)
         if not arm.retrace(s.get("to_hold"), "over where the cup stood"):
             try:

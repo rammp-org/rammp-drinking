@@ -343,7 +343,7 @@ class TextAndGoalTests(unittest.TestCase):
         self.assertNotIn("near your face", msg_away)
         self.assertIn("Put the drink down", msg_away)
         self.assertNotIn("docs/porting.md", ui_text.failure("not_set_up", "missing pose", moved=False))
-        self.assertIsNone(ui_text.stopped_note(False))
+        self.assertNotIn(ui_text.HELD, ui_text.stopped_note(False))   # (0.2.25: a Stop's five lines, no cup)
         self.assertIn("near your face", ui_text.stopped_note(True, near_user=True))
         self.assertIn("Put the drink down", ui_text.stopped_note(True, near_user=False))
         # drink Done wording distinguishes timeout (declined) from Not now / Cancel sip / failed sip

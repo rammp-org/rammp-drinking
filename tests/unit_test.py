@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import math
+import re
 import types
 import unittest
 from dataclasses import dataclass, field
@@ -837,58 +838,161 @@ class WorldStateSync(unittest.TestCase):
 
 
 class UiText(unittest.TestCase):
-    """The final notices' plain words (rammp_drinking.ui_text): drinking's own failures by their raw message, the code's
-    words otherwise, where the cup is, and never the raw message's parameter names or commands."""
+    """The panels' five lines (rammp_drinking.ui_text, 0.2.25): what happened, Source (a fixed list, from where the
+    error was raised), During (the step, nothing moved, the cup held, near the face), Details (the key numbers), what
+    to do. Every code the engine can return; the raw message whole in the log, the event and the result's payload."""
+
+    # every code (engine.CODES, execute's own, the refusals, "exception": a bug), with a raw message as the engine
+    # writes it (from the 2026-12-08 robot runs where there is one)
+    SAMPLES = {
+        "not_set_up": ("no /state/drink_hold.json -- pose the arm and rammp-drink capture drink_hold (docs/porting.md)",
+                       False),
+        "no_session_token": ("no session token in the goal: the screen would not show this drink; press Start again",
+                             False),
+        "unknown_action": ("unknown action: sip_twice", False),
+        "already_holding": ("the gripper already holds the cup", False),
+        "not_holding": ("the gripper holds no cup", False),
+        "fork_held": ("REFUSED, nothing moved: the gripper holds the fork (utensil_state.json) -- put it back first",
+                      False),
+        "cup_not_found": ("SAM3 found no handle (blue handle, blue cup handle, blue mug handle, cup handle, mug "
+                          "handle)", True),
+        "cup_placement": ("the cup cannot be lifted where it stands (lift: cuRobo found no collision-free path) -- "
+                          "nothing near the cup moved. Move the cup about 5 cm toward the arm.", True),
+        "pickup_failed": ("not seated: the fingers stopped at 0.70 (seated is 0.49-0.545): on a flank of the handle, "
+                          "off its middle (opening 2/3) -- not seated in the handle (flank) -- closed again and backed "
+                          "out, not lifted", True),
+        "delivery_failed": ("the sip STOPPED: 6.0 N on the tool (at most 5.0) -- taking the cup back", True),
+        "presentation_refused": ("no mouth seen at drink_deliver in 10 s", True),
+        "putdown_failed": ("lower STOPPED: 7.1 N up the way down, 31 mm above where it stood -- something under or "
+                           "beside the cup", True),
+        "move_failed": ("to home: the arm driver ended it (-11 CONTACT_STOP) -- its own contact stop tripped", True),
+        "robot_unavailable": ("the planner (/curobo/plan) is not up", True),
+        "exception": ("'NoneType' object has no attribute 'xyz'", True),
+    }
+    STAGES = {"cup_not_found": "find", "pickup_failed": "grasp", "delivery_failed": "sip", "putdown_failed": "place",
+              "presentation_refused": "look", "move_failed": "home"}
 
     def setUp(self):
         from rammp_drinking import ui_text
         self.T = ui_text
 
-    def test_a_missed_handle(self):
-        text = self.T.failure("pickup_failed", "missed the handle: the fingers opened fully (0.02) -- closed again and "
-                              "backed out")
-        self.assertTrue(text.startswith("The fingers missed the cup's handle."), text)
-        self.assertNotIn("0.02", text)
+    def check(self, code, text, held=False, near=False, moved=True):
+        lines = text.split("\n")
+        self.assertEqual(len(lines), 5, (code, text))
+        happened, source, during, details, todo = lines
+        self.assertTrue(happened.endswith((".", "?")) and len(happened) > 5, (code, happened))
+        self.assertTrue(source.startswith("Source: "), (code, source))
+        self.assertIn(source[len("Source: "):], set(self.T.SOURCES.values()), (code, source))
+        self.assertTrue(during.startswith("During: "), (code, during))
+        self.assertTrue(details.startswith("Details: ") and len(details) > 9, (code, details))
+        self.assertTrue(todo.endswith((".", "?")) and len(todo) > 5, (code, todo))
+        self.assertNotIn(" -- ", details, code)
+        if held:
+            self.assertIn(self.T.HELD, during, code)                      # (safety: always said)
+        if near:
+            self.assertIn("near your face", during, code)
+        if not moved:
+            self.assertIn("Nothing moved.", during, code)
 
-    def test_the_cup_lost_at_the_put_down_says_where_to_look(self):
+    def test_every_code_has_the_five_lines(self):
+        import ast as _ast
+        src = ENGINE_PY.read_text()
+        codes = {c for c, _ in eval(compile(_ast.Expression(next(
+            n.value for n in _ast.parse(src).body if isinstance(n, _ast.Assign) and getattr(n.targets[0], "id", "")
+            == "CODES")), "CODES", "eval")).values()}
+        codes |= set(re.findall(r'EngineError\(\s*"([a-z_]+)"', src)) | set(re.findall(r'code, recoverable = "([a-z_]+)"',
+                                                                                      src))
+        self.assertEqual(codes - set(self.SAMPLES), set(), "a code the engine returns without a sample here")
+        self.assertEqual(set(self.T.WORDS) - set(self.SAMPLES), set())
+        for code, (raw, moved) in self.SAMPLES.items():
+            error = AttributeError(raw) if code == "exception" else None
+            for held, near in ((False, None), (True, True), (True, False)):
+                if held and not moved:
+                    continue
+                text = self.T.failure(code, raw, held=held, moved=moved, near_user=near,
+                                      stage=self.STAGES.get(code, "starting" if not moved else "grasp"), error=error)
+                self.check(code, text, held=held, near=bool(near), moved=moved)
+            self.check(code, self.T.pick_retry(code, raw, tries=3, stage="grasp"))
+            self.check(code, self.T.unexpected(RuntimeError(raw), held=True, near_user=True, stage="sip"), held=True,
+                       near=True)
+
+    def test_the_source_comes_from_where_it_was_raised(self):
+        from rammp_drinking import actions
+        from rammp_feeding.arm import MoveError, PlanError
+        self.assertEqual(self.T.source_of("pickup_failed", self.T.at("gripper", MoveError)("anything")), "gripper")
+        self.assertEqual(self.T.source_of("delivery_failed", PlanError("x")), "planner")
+        self.assertEqual(self.T.source_of("pickup_failed", actions.CupLost("x")), "gripper")
+        self.assertEqual(self.T.source_of("fork_held"), "held_record")
+        self.assertEqual(self.T.source_of("move_failed", RuntimeError("cuRobo IK_FAIL")), "unknown")
+        try:
+            try:
+                raise self.T.at("force_guard", MoveError)("the sip STOPPED")
+            except MoveError as e:
+                raise MoveError("the sip STOPPED; then taking it back: x") from e
+        except MoveError as wrapped:
+            self.assertEqual(self.T.source_of("delivery_failed", wrapped), "force_guard")
+
+    def test_the_trial_messages(self):
+        """2026-12-08 trial 21: the three pick-up retries as the panel now says them."""
+        raw = "missed the handle: the fingers opened fully (0.00) -- closed again and backed out"
+        from rammp_feeding.arm import MoveError
+        lines = self.T.pick_retry("pickup_failed", raw, tries=1, stage="grasp",
+                                  error=self.T.at("gripper", MoveError)(raw)).split("\n")
+        self.assertEqual(lines[0], "I missed the cup handle.")
+        self.assertEqual(lines[1], "Source: gripper")
+        self.assertIn("fingers at 0.00", lines[3])
+        self.assertEqual(lines[4], self.T.PICK_AGAIN)
+        raw = ("in front of the handle is out of the arm's reach: no arm shape keeps 8 deg from every joint limit from "
+               "above the handle down, in and up (23 shapes; the best none) -- Move the cup nearer the front of the arm.")
+        lines = self.T.pick_retry("pickup_failed", raw, stage="grasp",
+                                  error=self.T.at("engine_check", MoveError)(raw)).split("\n")
+        self.assertEqual(lines[1], "Source: drinking engine check")
+        self.assertIn("no arm shape keeps 8 deg from every joint limit", lines[3])
+        raw = ("not seated in the handle (flank): the fingers stopped at 0.70 (seated is 0.49-0.545): on a flank of the "
+               "handle, off its middle (opening 2/3) -- closed again and backed out, not lifted")
+        lines = self.T.failure("pickup_failed", raw, stage="grasp").split("\n")
+        self.assertEqual(lines[0], "The fingers caught the side of the cup handle.")
+        self.assertIn("fingers at 0.70 (seated is 0.49-0.545)", lines[3])
+
+    def test_the_cup_lost_says_where_to_look(self):
         raw = ("before the set-down: the fingers are at 0.0200, held at 0.7400 after the pick (at most 0.05 off, "
                "drinking.grasp.held_check.tol): the cup is not held -- the put-down REFUSED, nothing moved")
-        text = self.T.failure("putdown_failed", raw, held=False)
-        self.assertIn("slipped", text)
-        self.assertIn("Check where the cup is", text)
-        self.assertNotIn("held_check", text)
+        lines = self.T.failure("putdown_failed", raw, held=False, stage="place").split("\n")
+        self.assertIn("slipped", lines[0])
+        self.assertEqual(lines[4], self.T.CHECK_CUP)
+        self.assertIn("setting drinking.grasp.held_check.tol", lines[3])
 
     def test_the_cup_still_held_is_said(self):
-        text = self.T.failure("delivery_failed", "to drink_deliver: something odd", held=True)
-        self.assertEqual(text, "The arm couldn't bring the drink to you. The cup is still in the gripper. Try again.")
+        lines = self.T.failure("delivery_failed", "to drink_deliver: something odd", held=True, stage="swing",
+                               near_user=True).split("\n")
+        self.assertIn(self.T.HELD, lines[2])
+        self.assertIn("near your face", lines[2])
+        self.assertEqual(lines[4], self.T.CUP_HELD_NEAR)
 
     def test_a_refusal_says_nothing_moved(self):
-        text = self.T.failure("not_holding", "the gripper holds no cup", moved=False)
-        self.assertEqual(text, "The gripper isn't holding the cup. Nothing moved. Use Pick up the drink first.")
+        lines = self.T.failure("fork_held", self.SAMPLES["fork_held"][0], moved=False, stage="starting").split("\n")
+        self.assertEqual(lines[0], "The arm is holding the fork.")
+        self.assertEqual(lines[1], "Source: held-object record")
+        self.assertEqual(lines[2], "During: starting. Nothing moved.")
+        self.assertIn("record utensil_state.json", lines[3])
 
-    def test_the_fork_held_says_put_it_back(self):
-        text = self.T.failure("fork_held", "REFUSED, nothing moved: the gripper holds the fork (utensil_state.json) -- "
-                              "put it back first", moved=False)
-        self.assertEqual(text, "The arm is holding the fork. Nothing moved. Tap Done eating to put the fork back, then "
-                               "pick up the drink.")
+    def test_stopped_note(self):
+        note = self.T.stopped_note(True, near_user=True, stage="sip")
+        lines = ("Stopped. The arm is holding still where it was. " + note).strip().split("\n")
+        self.assertEqual(len(lines), 5, lines)
+        self.assertEqual(lines[1], "Source: Stop button (on the screen)")
+        self.assertIn("near your face", lines[2])
+        self.assertIn(self.T.HELD, lines[2])
+        self.assertEqual(lines[4], self.T.CUP_HELD_NEAR)
 
-    def test_not_set_up_names_no_parameter(self):
-        text = self.T.failure("not_set_up", "not measured: drinking.mug.radius_m", moved=False)
-        self.assertNotIn("radius_m", text)
-        self.assertIn("isn't set up", text)
-
-    def test_an_unknown_code_keeps_the_message(self):
-        self.assertEqual(self.T.failure("odd_code", "something new"), "Something new.")
-
-    def test_the_shared_rules_are_used_for_the_arm_and_planner(self):
-        from unittest import mock
-        W = types.SimpleNamespace(
-            explain=lambda raw: (("The emergency stop is pressed, so the arm can't move.", "Release it.")
-                                 if "e-stop" in raw else (raw, None)),
-            clean=lambda raw: raw, failure_text=lambda r, s=None, t=None: " ".join(p for p in (r, s, t) if p))
-        with mock.patch.object(self.T, "W", W):
-            text = self.T.failure("move_failed", "home: e-stop pressed")
-        self.assertEqual(text, "The emergency stop is pressed, so the arm can't move. Release it.")
+    def test_the_failed_sip_question(self):
+        lines = self.T.sip_choice("failed", "the sip STOPPED: 6.0 N on the tool (at most 5.0) -- taking the cup back",
+                                  source="force_guard", stage="sip").split("\n")
+        self.assertEqual(len(lines), 5, lines)
+        self.assertEqual(lines[1], "Source: force guard (/ee_state observer)")
+        self.assertIn(self.T.HELD, lines[2])
+        self.assertIn("force 6.0 N", lines[3])
+        self.assertTrue(lines[4].endswith("?"))
 
     def test_done(self):
         self.assertIn("in the gripper", self.T.done("pick_up_drink", {"holding": True}))

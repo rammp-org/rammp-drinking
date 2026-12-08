@@ -273,8 +273,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
     def _require_session(self, action_id: str) -> None:
         """Orchestrated with an all-zero session token: panels would be skipped, so fail fast before moving."""
         if getattr(self, "orchestrated", False) and bytes(getattr(self, "_assigned_token", bytes(16))) == bytes(16):
-            log.error("  [%s] %s", action_id, NO_SESSION_TOKEN)
-            raise EngineError("no_session_token", NO_SESSION_TOKEN, recoverable=True)
+            log.error("  [%s] %s (source: orchestrator)", action_id, NO_SESSION_TOKEN)
+            error = EngineError("no_session_token", NO_SESSION_TOKEN, recoverable=True)
+            error.payload = {"source": "orchestrator", "stage": "starting", "detail": NO_SESSION_TOKEN}
+            raise error                                      # (no panel: without the token none would show)
 
     @staticmethod
     def _returned(action_id: str, t0: float, outcome: str) -> None:
@@ -468,11 +470,12 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         try:
             result = ui.motion(f"{label}: the arm is moving.", do_work,
                                stopped_note=lambda: ui_text.stopped_note(self._holding(),
-                                                                         self._near_user(arm, stage[0])))
+                                                                         self._near_user(arm, stage[0]),
+                                                                         stage=stage[0]))
         except Cancelled:
             raise
         except EngineError as error:
-            self._failed(ctx, ui, action_id, stage[0], error, arm=arm)
+            self._failed(ctx, ui, action_id, stage[0], error, arm=arm, cause=error.__cause__)
             raise
         except (MoveError, RobotError, RuntimeError, OSError, ValueError) as e:
             code, recoverable = CODES.get(stage[0], ("move_failed", False))
@@ -485,7 +488,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             elif stage[0] in ("present", "look", "approach") and "mouth" in str(e):
                 code, recoverable = "presentation_refused", True
             error = EngineError(code, str(e), recoverable=recoverable)
-            self._failed(ctx, ui, action_id, stage[0], error, arm=arm)
+            self._failed(ctx, ui, action_id, stage[0], error, arm=arm, cause=e)
             raise error
         except Exception as e:                               # (a bug: the engine library reports it as "exception")
             self._failed(ctx, ui, action_id, stage[0], e, arm=arm)
@@ -572,13 +575,16 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     raise
                 tries += 1
                 code, _ = CODES.get(stage(), ("pickup_failed", False))
-                log.warning("  [pick] clean miss (%d): %s -- asking user to retry or cancel", tries, e)
+                source = ui_text.source_of(code, e, stage())
+                log.warning("  [pick] clean miss (%d) at %s (source: %s): %s -- asking user to retry or cancel",
+                            tries, stage(), source, e)
                 try:
                     from rammp_feeding import record
-                    record.event("pick_retry_prompt", tries=tries, stage=stage(), message=str(e)[:500])
+                    record.event("pick_retry_prompt", tries=tries, stage=stage(), source=source, message=str(e)[:2000])
                 except Exception:  # noqa: BLE001
                     pass
-                text = ui_text.pick_retry(code, str(e), tries=tries, repeat_at=REPEAT_AT)
+                text = ui_text.pick_retry(code, str(e), tries=tries, repeat_at=REPEAT_AT, stage=stage(), error=e,
+                                          source=source)
                 tapped = self._ask_choice(ctx, ui, text, [TRY_PICK_BUTTON, CANCEL_PICK_BUTTON], C,
                                           phase="pick_retry", high_pct=high_pct)
                 if tapped != "retry":
@@ -619,11 +625,12 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         finish_put_down=True (used by `drink`): always ends with put_down() even when choice is off or no UI."""
         C = self._choice()
         sips, last, failed = 0, None, None                   # last: None, "sip", "declined", "cancelled", "failed"
+        failed_at = (None, None)                             # (the failed sip's source and stage: its question says them)
         while True:
             if last is None and first_immediate:
                 choice = "sip"
             elif C["use"]:
-                choice = self._ask_sip(ctx, ui, last, C, failed, high_pct=high_pct)
+                choice = self._ask_sip(ctx, ui, last, C, failed, high_pct=high_pct, failed_at=failed_at)
             else:
                 choice = "sip" if last is None else ("put_down" if finish_put_down else None)
             if choice is None and finish_put_down:
@@ -647,10 +654,12 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Exception as e:  # noqa: BLE001  (only a failure with the cup back at drink_hold is kept)
                 if not (C["use"] and ui.connected and self._back_at_hold(e, stage())):
                     raise
-                log.warning("  [give_sip] the sip failed, the cup back at drink_hold: %s -- asking again", e)
+                failed_at = (ui_text.source_of("delivery_failed", e, stage()), stage())
+                log.warning("  [give_sip] the sip failed at %s (source: %s), the cup back at drink_hold: %s -- asking "
+                            "again", failed_at[1], failed_at[0], e)
                 try:
                     from rammp_feeding import record
-                    record.event("sip_failed", stage=stage(), message=str(e)[:500])
+                    record.event("sip_failed", stage=stage(), source=failed_at[0], message=str(e)[:2000])
                 except Exception:  # noqa: BLE001
                     pass
                 last, failed = "failed", str(e)
@@ -676,7 +685,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         return (stage == "back" and "then taking it back" not in str(error)
                 and type(error).__name__ not in ("CupLost", "RobotError", "EngineError") and self._holding())
 
-    def _ask_sip(self, ctx, ui, last, C: dict, failed: str | None = None, high_pct: list | None = None) -> str | None:
+    def _ask_sip(self, ctx, ui, last, C: dict, failed: str | None = None, high_pct: list | None = None,
+                 failed_at: tuple = (None, None)) -> str | None:
         """"sip" or "put_down", as tapped on the engine's own panel (rammp_feeding's start_meal way: re-asked every
         poll_s, each after a progress heartbeat, under the orchestrator's 120 s silence watchdog; the first wait
         RESEND_S, then the question sent again, once: an update just after its goal's accept is refused). Nothing
@@ -685,7 +695,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         buttons = [RETRY_BUTTON if last == "failed" else ANOTHER_BUTTON if last else SIP_BUTTON, PUT_DOWN_BUTTON]
         if not self._panels():                               # (the "default" key: with #37's panels only)
             buttons = [{k: v for k, v in b.items() if k != "default"} for b in buttons]
-        text = ui_text.sip_choice(last, failed)
+        text = ui_text.sip_choice(last, failed, source=failed_at[0], stage=failed_at[1])
         wait, start = RESEND_S, time.monotonic()
         pct = high_pct[0] if high_pct is not None else (0.05 if last is None else 0.95)
         while True:
@@ -730,21 +740,34 @@ class Drinking(UiGoalRetry, CapabilityEngine):
     def _refuse(self, ctx, action_id: str, error: EngineError) -> None:
         """A refusal before anything moved: logged with its raw message, said on the UI in plain words
         (ui_text), raised."""
-        log.error("  [%s] refused (%s): %s", action_id, error.error_code, error)
+        source = ui_text.source_of(error.error_code, error, "starting")
+        log.error("  [%s] refused (%s, source: %s): %s", action_id, error.error_code, source, error)
+        if getattr(error, "payload", None) is None:          # (the result's machine fields)
+            error.payload = {"source": source, "stage": "starting", "detail": str(error)}
+        try:
+            from rammp_feeding import record
+            record.event("action_failed", action=action_id, stage="starting", source=source,
+                         error_code=error.error_code, message=str(error)[:2000])
+        except Exception:  # noqa: BLE001
+            pass
         self._notice_due(ctx, "refused")
         RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).refuse(
-            ui_text.failure(error.error_code, str(error), moved=False))
+            ui_text.failure(error.error_code, str(error), moved=False, stage="starting", error=error, source=source))
         raise error
 
-    def _failed(self, ctx, ui, action_id: str, stage: str, error: Exception, arm=None) -> None:
+    def _failed(self, ctx, ui, action_id: str, stage: str, error: Exception, arm=None, cause=None) -> None:
         """A run that failed: the raw error in the log and the run record (event action_failed), the plain words on
         the UI (ui_text: what happened, whether the cup is still in the gripper, what to do). After the person's own
         Stop, RunUI.motion has already said Stopped."""
         code = getattr(error, "error_code", "exception")
-        log.error("  [%s] failed at %s (%s): %s", action_id, stage, code, error)
+        source = ui_text.source_of(code, cause if cause is not None else error, stage)
+        log.error("  [%s] failed at %s (%s, source: %s): %s", action_id, stage, code, source, error)
+        if isinstance(error, EngineError) and getattr(error, "payload", None) is None:   # (the result's machine fields)
+            error.payload = {"source": source, "stage": stage, "detail": str(error)}
         try:
             from rammp_feeding import record
-            record.event("action_failed", action=action_id, stage=stage, error_code=code, message=str(error)[:500])
+            record.event("action_failed", action=action_id, stage=stage, source=source, error_code=code,
+                         message=str(error)[:2000])
         except Exception:  # noqa: BLE001  (never in the way of the result)
             pass
         if ui.user_stopped:
@@ -752,8 +775,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         held = self._holding()
         near = self._near_user(arm, stage) if held else None
         self._notice_due(ctx, "failed")
-        ui.error(ui_text.failure(code, str(error), held=held, near_user=near) if isinstance(error, EngineError)
-                 else ui_text.unexpected(error, held=held, near_user=near))
+        ui.error(ui_text.failure(code, str(error), held=held, near_user=near, stage=stage,
+                                 error=cause if cause is not None else error, source=source)
+                 if isinstance(error, EngineError)
+                 else ui_text.unexpected(error, held=held, near_user=near, stage=stage))
 
     @staticmethod
     def _notice_due(ctx, phase: str) -> None:
@@ -874,7 +899,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         from rammp_feeding.arm import MoveError
         speed, force = config.grip_args(speed, force)
         if not self.arm.gripper(float(position), float(config.D().grasp.gripper_timeout_s), force=force, speed=speed):
-            raise MoveError("the gripper: %s" % (self.arm.last_error or "refused"))
+            raise ui_text.at("gripper", MoveError)("the gripper: %s" % (self.arm.last_error or "refused"))
         return actions.fingers(self.arm)
 
     def _robot(self, check):
