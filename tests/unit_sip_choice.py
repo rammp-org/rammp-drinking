@@ -25,7 +25,8 @@ class Cancelled(Exception):
     """capability_engine's Cancelled."""
 
 
-def _load(methods=("_sips", "_ask_sip", "_choice", "_back_at_hold", "_already_down", "_label", "_notice_due")):
+def _load(methods=("_sips", "_ask_sip", "_choice", "_back_at_hold", "_already_down", "_label", "_notice_due",
+                   "_panels")):
     """Drinking with only `methods` and its class-level assigns, plus engine.py's module-level button constants."""
     tree = ast.parse(ENGINE_PY.read_text())
     consts = [n for n in tree.body if isinstance(n, ast.Assign)
