@@ -523,6 +523,22 @@ class CancelSipBackTests(unittest.TestCase):
             self.sip(arm)()
         self.assertIsNone(self.scene.user_mouth())
 
+    def test_a_user_box_check_refusing_the_next_swing_does_not_stop_the_way_back(self):
+        from rammp_feeding.arm import MoveError
+        arm = SwingArm(self.hold, cancel_at=20, cancel_with=self.CancelSip)
+        calls = []
+
+        def refuses(a):                                      # (#38's check: the last mouth's boxes over drink_deliver)
+            calls.append(1)
+            if len(calls) > 1:
+                raise MoveError("cannot swing to drink_deliver: the user's head overlaps drink_deliver by 5 mm")
+            return False
+        with mock.patch.object(self.actions, "user_boxes_from_last_mouth", side_effect=refuses), \
+                mock.patch.object(self.actions, "back", side_effect=self.fake_back):
+            self.assertEqual(self.sip(arm)(), 8)
+        self.assertEqual((len(arm.retraced), self.backs), (1, []))
+        self.assertLess(max(abs(a - b) for a, b in zip(arm.qv, self.hold)), 1e-6)
+
     def test_a_failed_way_back_is_not_read_as_back_at_drink_hold(self):
         from rammp_feeding.arm import MoveError
         arm = SwingArm(self.hold, cancel_at=20, cancel_with=self.CancelSip)

@@ -519,7 +519,11 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         from rammp_feeding import scene
         from rammp_feeding.arm import MoveError
         try:
-            has_boxes = actions.user_boxes_from_last_mouth(arm) or scene.user_mouth() is not None
+            try:
+                has_boxes = actions.user_boxes_from_last_mouth(arm) or scene.user_mouth() is not None
+            except MoveError as e:                           # (a check of the boxes against drink_deliver refusing
+                log.warning("  [give_sip] Cancel sip: %s -- taken back all the same", e)   # the next swing: not
+                has_boxes = scene.user_mouth() is not None   # this way back)
             swung = actions.back_along_swing(arm)
             if swung:
                 return
