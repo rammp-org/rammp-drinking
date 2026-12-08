@@ -498,6 +498,14 @@ class Jiggle(unittest.TestCase):
         with self.assertRaisesRegex(MoveError, "not seated in the handle \\(flank\\) after 12 openings"):
             actions.pick_up(robot, arm, openings(0.62), stop_after="hold")
 
+    def test_stall_tol_skips_redundant_in_place_jiggles(self):
+        with setting({"drinking.grasp.seat.retry.stall_tol": 0.015}):
+            sc, robot, arm = fresh()
+            grip = openings(0.64, 0.64, 0.53)
+            actions.pick_up(robot, arm, grip, stop_after="hold")
+            self.assertAlmostEqual(config.session()["seat_shift_m"], 0.004)
+            self.assertEqual(grip.calls.count(float(cfg.drinking.grasp.gripper_open)), 3)
+
     def test_pushing_is_not_jiggled(self):
         with setting({"drinking.grasp.seat.max_up_n": 2.0}):
             sc, robot, arm = fresh()

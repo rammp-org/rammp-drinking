@@ -32,7 +32,8 @@ DEFAULTS = {
     "centre_check": dict(use=False, camera_offset_m=0.006, tol_m=0.002, max_corrections=2, hsv_min=[95, 120, 60],
                          hsv_max=[125, 255, 255]),
     "seat": dict(use=True, stop_min=0.49, stop_max=0.545, max_up_n=None, shallow_min=0.72, deep_min=0.79,
-                 retry=dict(use=True, jiggle_tries=3, step_m=0.004, fine_step_m=0.002, max_tries=3, max_shift_m=0.008)),
+                 retry=dict(use=True, jiggle_tries=3, step_m=0.004, fine_step_m=0.002, max_tries=3, max_shift_m=0.008,
+                            stall_tol=0.0)),
     "open_hold": dict(use=True, min_n=2.0),
 }
 INSERT_GUARD_N = 2.5

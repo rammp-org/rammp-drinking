@@ -334,30 +334,48 @@ def joints(arm, p, scale: float = 1.0, yaw_deg: float = 0.0) -> tuple[list[float
     """IK for the tool looking at p (optical-axis standoff_m when set, else p + offset_m x scale, turned yaw_deg about
     the vertical through p) in the captured drink_gaze's orientation (turned the same): seeded from drink_gaze, the
     arm's own joints and grasp.ik_seeds_deg (the IK is local: one seed missed a 10-15 cm move on 2026-12-07), the
-    solution with every joint grasp.min_limit_margin_deg from its limit nearest drink_gaze's joints. (joints, how) or
-    (None, why)."""
+    solution with every joint grasp.min_limit_margin_deg from its limit nearest drink_gaze's joints. When yaw_deg is 0
+    and straight-ahead IK fails on an off-center cup (|y| > 0.15 m), falls back to panning yaw toward atan2(y, x).
+    (joints, how) or (None, why)."""
     G = D().grasp
     q0 = captured("drink_gaze")
-    _, R = arm.tool(q0)
-    Z = _rz(yaw_deg)
-    R = Z @ R
-    T = _look_tool_pos(p, R, Z, scale)
+    _, R0 = arm.tool(q0)
     seeds = [q0, arm.q(), *[list(s) for s in (G.get("ik_seeds_deg", None) or [])]]
     from rammp_drinking import batch_ik
     bk = None if "ik" in getattr(arm, "__dict__", {}) else batch_ik.for_arm(arm)
-    if bk is not None:
-        q_arr, ok_arr = bk.ik_batch(T, R, np.array(seeds, float))
-        sols = [[float(v) for v in q_arr[i]] for i in np.nonzero(ok_arr)[0]]
-    else:
-        sols = [q for q in (arm.ik(T, R, s) for s in seeds) if q is not None]
-    roomy = [q for q in sols if arm.margin(q) >= float(G.min_limit_margin_deg)]
+    floor = float(G.min_limit_margin_deg)
+
+    def _solve_yaw(yd: float):
+        Z = _rz(yd)
+        R = Z @ R0
+        T = _look_tool_pos(p, R, Z, scale)
+        if bk is not None:
+            q_arr, ok_arr = bk.ik_batch(T, R, np.array(seeds, float))
+            sols = [[float(v) for v in q_arr[i]] for i in np.nonzero(ok_arr)[0]]
+        else:
+            sols = [q for q in (arm.ik(T, R, s) for s in seeds) if q is not None]
+        roomy = [q for q in sols if arm.margin(q) >= floor]
+        return T, sols, roomy
+
+    T, sols, roomy = _solve_yaw(yaw_deg)
+    used_yaw = float(yaw_deg)
+    if not roomy and abs(float(yaw_deg)) < 1e-6 and len(p) >= 2 and abs(float(p[1])) > 0.15:
+        aim_yaw = float(np.clip(np.degrees(np.arctan2(float(p[1]), max(0.20, float(p[0])))), -45.0, 45.0))
+        sign = 1.0 if float(p[1]) >= 0.0 else -1.0
+        for cand_yaw in (aim_yaw, sign * 25.0, sign * 40.0):
+            if abs(cand_yaw) < 5.0:
+                continue
+            T2, sols2, roomy2 = _solve_yaw(cand_yaw)
+            if roomy2:
+                T, sols, roomy, used_yaw = T2, sols2, roomy2, cand_yaw
+                break
     if not roomy:
         return None, ("no IK for the look at (%.3f, %.3f, %.3f) from %d seeds%s" % (
             *T, len(seeds), "" if not sols else " with every joint %.0f deg from its limit (best %.1f)" % (
-                float(G.min_limit_margin_deg), max(arm.margin(q) for q in sols))))
+                floor, max(arm.margin(q) for q in sols))))
     q = min(roomy, key=lambda q: max_step(q0, q))
     return [float(v) for v in q], "the tool at (%.3f, %.3f, %.3f), drink_gaze's orientation%s; %.0f deg from its " \
-        "joints" % (*T, "" if not yaw_deg else " turned %+.0f deg" % yaw_deg, max_step(q0, q))
+        "joints" % (*T, "" if not used_yaw else " turned %+.0f deg" % used_yaw, max_step(q0, q))
 
 
 # ------------------------------------------------------------------ the pick's reach, before anything moves

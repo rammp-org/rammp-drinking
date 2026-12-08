@@ -385,7 +385,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
     if "hold" in run:
         step("grasp", 0.62, "Gripping the handle")
         felt = _on("touch_bar") or _on("lift_check") or _grasp_on("seat") or _grasp_on("open_hold")
-        h0, tries, depths, jiggles, last, shift = h, 0, 1, 0, None, 0.0
+        h0, tries, depths, jiggles, last, shift, prev_at = h, 0, 1, 0, None, 0.0, None
         RT = None
         while True:
             at, push, before, opened = _open_in_handle(robot, arm, h, grip, felt)
@@ -397,8 +397,12 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
                 break
             from rammp_drinking import pick_checks
             RT = pick_checks.setting(G, "seat")["retry"]
-            if RT["use"] and kind in pick_checks.DEPTH_KINDS and jiggles < int(RT["jiggle_tries"]):
+            stall_tol = float(RT.get("stall_tol", 0.0) or 0.0)
+            stalled = (stall_tol > 0.0 and prev_at is not None and at is not None
+                       and abs(float(at) - float(prev_at)) < stall_tol)
+            if RT["use"] and kind in pick_checks.DEPTH_KINDS and jiggles < int(RT["jiggle_tries"]) and not stalled:
                 jiggles += 1                                 # (on the frame: closed and opened again in place -- the
+                prev_at = at
                 step("grasp", 0.66, "Adjusting grip on the handle")
                 log.info("    closed and opened again in place (%d of %d)", jiggles, int(RT["jiggle_tries"]))
                 grip(float(G.gripper_closed))                # flanks draw the cup onto the fingers)
@@ -409,7 +413,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             step("grasp", 0.66, "Adjusting grip on the handle")
             grip(float(G.gripper_closed))
             h = _reseat(robot, arm, h, d)
-            shift, last, depths, jiggles = shift + d, kind, depths + 1, 0
+            shift, last, depths, jiggles, prev_at = shift + d, kind, depths + 1, 0, None
             tz = table_z(h)
             P = grasp_poses(h)
             if on_handle is not None:

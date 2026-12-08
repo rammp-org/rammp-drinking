@@ -173,6 +173,7 @@ drinking:
         fine_step_m: 0.002      # depth that seats kept in the session (the lift, the put-down). Snorlax 2026-12-07: the
         max_tries: 3            # seated depth 0.022 at x 0.58, about 0.017 at x 0.63 (two flanks at 0.61-0.62)
         max_shift_m: 0.008
+        stall_tol: 0.0          # when > 0, skip further in-place jiggles once two openings stop within this of each other
     gripper_closed: 0.9         # the fingers closed to go into the handle, and to let go of it. 0.9: the foam grip pads
                                 # just meet without loading the gripper fingers; 1.0 squeezes the pads into the fingers
                                 # and a finger broke in testing (the arm panel's 90% slider is this)

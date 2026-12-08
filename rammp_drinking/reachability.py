@@ -48,6 +48,8 @@ AMBER_DOT = (255, 195, 25)
 RED_MARK = (240, 65, 65)
 ARROW_COL = (255, 230, 50)
 CYAN_MARK = (40, 225, 255)
+BASE_MARK = (255, 70, 220)   # magenta robot-base center & forward centerline
+ARM_AXIS = (225, 235, 245)   # subtle white arm-mount (y=0) centerline
 
 
 def _static_boxes() -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
@@ -183,8 +185,8 @@ class ReachMap:
         }
 
 
-def compute_reach_map(arm, nx: int = 7, ny: int = 9) -> ReachMap | None:
-    """Compute a full-cycle 2D reachability map on the cup's table in ~0.8-1.2 s using batch_ik."""
+def compute_reach_map(arm, nx: int = 8, ny: int = 11) -> ReachMap | None:
+    """Compute a full-cycle 2D reachability map on the cup's table in ~1-1.6 s using batch_ik."""
     from rammp_drinking import gaze
     from rammp_drinking.handle import grasp_poses
     from rammp_drinking.mug import cup_table
@@ -200,19 +202,19 @@ def compute_reach_map(arm, nx: int = 7, ny: int = 9) -> ReachMap | None:
     tz, ext = cup_table()
     table_z = 0.0 if tz is None else float(tz)
     has_table_z = tz is not None
-    x_lo, x_hi = (0.45, 0.90)
-    y_lo, y_hi = (-0.35, 0.35)
+    x_lo, x_hi = (0.34, 0.90)
+    y_lo, y_hi = (-0.58, 0.38)
     if isinstance(ext, dict):
         ex = ext.get("x")
         ey = ext.get("y")
         if ex and len(ex) == 2:
-            x_lo, x_hi = max(0.40, float(ex[0]) + 0.03), min(0.92, float(ex[1]) - 0.05)
+            x_lo, x_hi = max(0.32, float(ex[0]) - 0.06), min(0.92, float(ex[1]) - 0.05)
         if ey and len(ey) == 2:
-            y_lo, y_hi = max(-0.40, float(ey[0]) + 0.05), min(0.40, float(ey[1]) - 0.05)
+            y_lo, y_hi = max(-0.62, float(ey[0]) + 0.02), min(0.42, float(ey[1]) - 0.02)
     if x_hi <= x_lo + 0.05:
-        x_lo, x_hi = 0.45, 0.90
+        x_lo, x_hi = 0.34, 0.90
     if y_hi <= y_lo + 0.05:
-        y_lo, y_hi = -0.35, 0.35
+        y_lo, y_hi = -0.58, 0.38
 
     xs = np.linspace(x_lo, x_hi, int(nx))
     ys = np.linspace(y_lo, y_hi, int(ny))
@@ -224,23 +226,33 @@ def compute_reach_map(arm, nx: int = 7, ny: int = 9) -> ReachMap | None:
     rad = np.hypot(pts_xy[:, 0], pts_xy[:, 1])
     gaze_ok = (rad >= r_lo) & (rad <= r_hi)
 
-    # 1. Batched gaze hover reachability (optical-axis look at cup)
+    # 1. Batched gaze hover reachability (optical-axis look at cup; yaw-panning fallback matches gaze.joints)
     seeds_all = diverse_seeds(arm)
     gaze_seeds = seeds_all[:4]
     try:
         q_gaze = captured("drink_gaze")
         _, R_gaze = arm.tool(q_gaze)
         aim_z = table_z + float(M.get("handle_centre_above_bottom_m", 0.075) or 0.075)
-        gaze_T, gaze_R, gaze_S = [], [], []
-        for x, y in pts_xy:
-            T_lk = gaze._look_tool_pos(np.array([x, y, aim_z]), R_gaze, np.eye(3), 1.0)
-            for sd in gaze_seeds:
-                gaze_T.append(T_lk)
-                gaze_R.append(R_gaze)
-                gaze_S.append(sd)
+        gaze_T, gaze_R, gaze_S, gaze_idx = [], [], [], []
+        for i, (x, y) in enumerate(pts_xy):
+            yaws = [0.0]
+            if abs(float(y)) > 0.15:
+                yaws.append(float(np.clip(np.degrees(np.arctan2(float(y), max(0.20, float(x)))), -45.0, 45.0)))
+            for yd in yaws:
+                Z = gaze._rz(yd)
+                R_y = Z @ R_gaze
+                T_lk = gaze._look_tool_pos(np.array([x, y, aim_z]), R_y, Z, 1.0)
+                for sd in gaze_seeds:
+                    gaze_T.append(T_lk)
+                    gaze_R.append(R_y)
+                    gaze_S.append(sd)
+                    gaze_idx.append(i)
         qg_sol, qg_ok = bk.ik_batch(np.array(gaze_T), np.array(gaze_R), np.array(gaze_S), iters=40)
         qg_ok &= bk.margins(qg_sol) >= floor_deg
-        gaze_ok &= qg_ok.reshape(N, len(gaze_seeds)).any(axis=1)
+        ok_by_pt = np.zeros(N, dtype=bool)
+        for k_g in np.nonzero(qg_ok)[0]:
+            ok_by_pt[gaze_idx[k_g]] = True
+        gaze_ok &= ok_by_pt
     except Exception as e:  # noqa: BLE001
         log.debug("reachability: gaze hover check skipped (%s)", e)
 
@@ -419,14 +431,16 @@ def render_overlay(
     T_sc_arm: np.ndarray,
     intr,
     tapped_xy=None,
+    base_xy=None,
 ) -> np.ndarray:
     """Render an 800x500 RGB reachability overlay onto a scene-camera frame.
 
     Shows:
       - Exact non-convex green shaded zone on the cup table plane (quad-by-quad, never bridging dead zones)
       - ~9-12 clean anchor dots (green = full-cycle reachable facing you, amber = turned handle, red x = unreachable)
+      - Robot base centerline + base-center crosshair (magenta, from base_link TF) & arm mount axis (y=0, thin white)
       - Cyan sweet-spot target (+ arm home-tip marker if visible in frame)
-      - Red ring on tapped_xy + bold yellow arrow to the nearest green reachable spot (when tapped_xy is provided)
+      - Red ring on tapped_xy + bold yellow arrow to the nearest green spot (when tapped_xy is provided)
     """
     H, W = rgb.shape[:2]
     im = np.array(rgb, np.float32, copy=True)
@@ -499,6 +513,45 @@ def render_overlay(
     for a, b in edge_segs:
         draw.line([sc(a), sc(b)], fill=GREEN_EDGE, width=3)
 
+    # Arm-mount forward axis (y=0, subtle white dashed line showing shoulder centerline)
+    x_start, x_end = float(rmap.xs[0]), float(rmap.xs[-1])
+    _draw_dashed_ray(draw, proj, sc, y_m=0.0, x0=max(0.25, x_start), x1=x_end,
+                     z_m=rmap.table_z, color=ARM_AXIS, width=2, dashes=9)
+
+    # Robot base center & forward centerline (from base_link TF, magenta bullseye + dashed line)
+    if base_xy is not None:
+        bx, by = float(base_xy[0]), float(base_xy[1])
+        _draw_dashed_ray(draw, proj, sc, y_m=by, x0=max(0.25, x_start), x1=x_end,
+                         z_m=rmap.table_z, color=BASE_MARK, width=3, dashes=10)
+        # Draw forward tip arrow on the robot base centerline
+        uv_a0, v_a0 = proj(np.array([[x_end - 0.12, by, rmap.table_z]], float))
+        uv_a1, v_a1 = proj(np.array([[x_end, by, rmap.table_z]], float))
+        if v_a0[0] and v_a1[0]:
+            _draw_arrow(draw, sc(uv_a0[0]), sc(uv_a1[0]), BASE_MARK, width=3)
+        # Draw robot base center marker (either actual base_link projection if in frame, or near-table base center)
+        uv_b0, v_b0 = proj(np.array([[bx, by, rmap.table_z]], float))
+        if v_b0[0]:
+            px, py = sc(uv_b0[0])
+            in_view = 12 <= px <= SIZE[0] - 12 and 12 <= py <= SIZE[1] - 12
+        else:
+            in_view = False
+        if not in_view:
+            # Project robot base centerline anchor on the near table edge (x = 0.50 m, y = by)
+            uv_b0, v_b0 = proj(np.array([[max(x_start + 0.12, 0.50), by, rmap.table_z]], float))
+            if v_b0[0]:
+                px, py = sc(uv_b0[0])
+                in_view = -10 <= px <= SIZE[0] + 10 and -10 <= py <= SIZE[1] + 10
+        if in_view:
+            r_out, r_in = 12.0, 5.0
+            draw.ellipse([px - r_out, py - r_out, px + r_out, py + r_out],
+                         outline=(255, 255, 255), width=4)
+            draw.ellipse([px - r_out, py - r_out, px + r_out, py + r_out],
+                         outline=BASE_MARK, width=2)
+            draw.ellipse([px - r_in, py - r_in, px + r_in, py + r_in],
+                         fill=BASE_MARK, outline=(255, 255, 255), width=1)
+            draw.line([(px - r_out - 5, py), (px + r_out + 5, py)], fill=BASE_MARK, width=2)
+            draw.line([(px, py - r_out - 5), (px, py + r_out + 5)], fill=BASE_MARK, width=2)
+
     # ~9-12 representative sample dots + short orientation ticks for green points
     for x, y, st, turn_deg, _mg in rmap.anchor_points():
         uv, val = proj(np.array([[x, y, rmap.table_z]], float))
@@ -564,6 +617,17 @@ def render_overlay(
                         draw.ellipse([p1[0] - r2, p1[1] - r2, p1[0] + r2, p1[1] + r2], outline=ARROW_COL, width=3)
 
     return np.asarray(out)
+
+
+def _draw_dashed_ray(draw: ImageDraw.ImageDraw, proj, sc, y_m: float, x0: float, x1: float, z_m: float,
+                     color, width: int = 2, dashes: int = 8):
+    """Draw a dashed world-space ray along +x at (y_m, z_m) projected onto the overlay."""
+    xs = np.linspace(float(x0), float(x1), int(dashes) * 2 + 1)
+    pts = np.stack([xs, np.full_like(xs, float(y_m)), np.full_like(xs, float(z_m))], axis=1)
+    uv, val = proj(pts)
+    for k in range(0, len(xs) - 1, 2):
+        if val[k] and val[k + 1]:
+            draw.line([sc(uv[k]), sc(uv[k + 1])], fill=color, width=width)
 
 
 def _draw_arrow(draw: ImageDraw.ImageDraw, p0: tuple[float, float], p1: tuple[float, float], color, width: int = 4):
@@ -682,9 +746,10 @@ class ReachView:
         while not self._quit.is_set():
             t0 = time.time()
             try:
-                rgb, intr, T_sc_arm = self._snapshot()
+                rgb, intr, T_sc_arm, base_xy = self._snapshot()
                 if rgb is not None and intr is not None and T_sc_arm is not None and self._rmap is not None:
-                    frame = render_overlay(rgb, self._rmap, T_sc_arm, intr, tapped_xy=self.tapped_xy)
+                    frame = render_overlay(rgb, self._rmap, T_sc_arm, intr,
+                                           tapped_xy=self.tapped_xy, base_xy=base_xy)
                     if self.ui.publish_overlay_image(image_msg(frame)):
                         self.frames += 1
                         if not self._is_shown:
@@ -704,13 +769,18 @@ class ReachView:
             intr = self._intr
             fid = self._frame_id
             T_sc_arm = self._T_sc_arm
+            base_xy = None
+            base = getattr(getattr(self.arm, "kin", None), "base", "arm_mount")
             if T_sc_arm is None and fid and self._tf_edges:
-                base = getattr(getattr(self.arm, "kin", None), "base", "arm_mount")
                 T_arm_sc = _lookup_tf(self._tf_edges, base, fid)
                 if T_arm_sc is not None:
                     T_sc_arm = np.linalg.inv(T_arm_sc)
                     self._T_sc_arm = T_sc_arm
-        return rgb, intr, T_sc_arm
+            if self._tf_edges:
+                T_arm_base = _lookup_tf(self._tf_edges, base, "base_link")
+                if T_arm_base is not None:
+                    base_xy = T_arm_base[:2, 3].copy()
+        return rgb, intr, T_sc_arm, base_xy
 
     def close(self) -> None:
         self._quit.set()
@@ -843,16 +913,21 @@ class LiveTopicOverlay:
                 intr = self._intr
                 fid = self._frame_id
                 T_sc_arm = self._T_sc_arm
+                base_xy = None
+                base = getattr(getattr(arm, "kin", None), "base", "arm_mount")
                 if T_sc_arm is None and fid and self._tf_edges:
-                    base = getattr(getattr(arm, "kin", None), "base", "arm_mount")
                     T_arm_sc = _lookup_tf(self._tf_edges, base, fid)
                     if T_arm_sc is not None:
                         T_sc_arm = np.linalg.inv(T_arm_sc)
                         self._T_sc_arm = T_sc_arm
+                if self._tf_edges:
+                    T_arm_base = _lookup_tf(self._tf_edges, base, "base_link")
+                    if T_arm_base is not None:
+                        base_xy = T_arm_base[:2, 3].copy()
             if rgb is None or intr is None or T_sc_arm is None:
                 return
             from rammp_drinking import gaze
-            frame = render_overlay(rgb, rmap, T_sc_arm, intr, tapped_xy=gaze.last_cup_xy())
+            frame = render_overlay(rgb, rmap, T_sc_arm, intr, tapped_xy=gaze.last_cup_xy(), base_xy=base_xy)
             self.pub.publish(image_msg(frame))
         except Exception as e:  # noqa: BLE001
             log.debug("reach topic overlay tick skipped: %s", e)

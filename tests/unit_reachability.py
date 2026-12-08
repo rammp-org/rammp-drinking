@@ -100,11 +100,14 @@ class ReachabilityTests(unittest.TestCase):
         T_arm_sc[:3, :3] = np.column_stack([x_cam, y_cam, z_cam])
         T_sc_arm = np.linalg.inv(T_arm_sc)
 
-        out = reachability.render_overlay(rgb, rmap, T_sc_arm, intr, tapped_xy=(0.55, -0.20))
+        out = reachability.render_overlay(rgb, rmap, T_sc_arm, intr, tapped_xy=(0.55, -0.20),
+                                          base_xy=np.array([-0.60, -0.28]))
         self.assertEqual(out.shape, (500, 800, 3))
         self.assertEqual(out.dtype, np.uint8)
-        # Overlay actually drew colored pixels over the grey background
+        # Overlay actually drew colored pixels over the grey background, including magenta robot-base markers
         self.assertFalse(np.all(out == 120))
+        magenta = (out[:, :, 0] > 200) & (out[:, :, 1] < 120) & (out[:, :, 2] > 180)
+        self.assertTrue(bool(magenta.any()))
 
 
 if __name__ == "__main__":
