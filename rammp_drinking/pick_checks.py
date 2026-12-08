@@ -120,6 +120,32 @@ def arm_shape(arm, P, rise_m: float, q0, seeds_deg, min_margin_deg: float, floor
     return (sols[i] if m >= float(floor_deg) else None), info
 
 
+def reachable(arm, P, rise_m: float, q0, seeds_deg, floor_deg: float, n_random: int = 80, spread_deg: float = 35.0,
+              rng_seed: int = 1, distinct_deg: float = 5.0, deadline: float | None = None) -> bool | None:
+    """Whether arm_shape would find a shape (not None) for these poses -- the same seeds in the same order (n_random of
+    the same fixed draw: fewer is a prefix of it, so True here is True for arm_shape with as many or more) -- stopping
+    at the first shape whose whole chain keeps floor_deg. True / False (every seed tried) / None (deadline, a
+    time.time(), passed first: not decided)."""
+    import time
+    above = (P["pre"][0] + np.array([0.0, 0.0, float(rise_m)]), P["pre"][1])
+    rng = np.random.default_rng(int(rng_seed))
+    q0 = [float(v) for v in q0]
+    seeds = [q0, *[list(map(float, s)) for s in seeds_deg]] + \
+        [list(np.asarray(q0) + rng.normal(0.0, float(spread_deg), 7)) for _ in range(int(n_random))]
+    seen: list[list[float]] = []
+    for sd in seeds:
+        if deadline is not None and time.time() > deadline:
+            return None
+        q = arm.ik(*above, sd)
+        if q is None or arm.margin(q) < float(floor_deg) or any(max_step(q, s) < distinct_deg for s in seen):
+            continue
+        seen.append(q)
+        m = chain_margin(arm, q, P, rise_m)
+        if m is not None and m >= float(floor_deg):
+            return True
+    return False
+
+
 # ------------------------------------------------------------------ centre_check
 def _px(p, o, Rc, intr) -> tuple[float, float, float]:
     v = Rc.T @ (np.asarray(p, float) - o)

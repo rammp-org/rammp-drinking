@@ -40,6 +40,8 @@ MUG = dict(tip_in_tool_m=[0.07, 0.10, 0.18], radius_m=0.04, height_m=0.10, handl
            handle_to_axis_m=0.06)
 os.environ.update(RAMMP_NO_LOCAL="1", RAMMP_STATE_DIR=str(STATE),
                   RAMMP_SET=SITE_SET + ",".join("drinking.mug.%s=%s" % kv for kv in MUG.items()) + ","
+                            "drinking.vessel=%s," % os.environ.get("RAMMP_TEST_VESSEL", "mug") +
+                            # (the mug's tests: the cup with a handle; tests/unit_can.py sets can)
                             "drinking.sip_s=0.5,drinking.delivery.pre_approach_wait_s=0.05,"
                             # (the fake wrist camera is placed exactly: none of Snorlax's 6 mm projection error)
                             "drinking.grasp.centre_check.camera_offset_m=0.0,"

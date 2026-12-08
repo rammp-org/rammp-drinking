@@ -165,7 +165,7 @@ class Gaze(unittest.TestCase):
             (lambda: keep("drink_cup_1", record("drink_cup_1", cup_xy(), seen=30.0),
                           record("drink_cup_9", cup_xy() + 0.3, seen=0.1)), r"nearest drink_cup_9 at"),
             (lambda: keep("food_container_1", record("food_container_1", cup_xy(), cls="food container")),
-             r"'food container', not a cup or drink cup or mug"),
+             r"'food container', not a can or cup or drink can or drink cup or mug or soda can"),
             (lambda: keep("drink_cup_2", record("drink_cup_1", cup_xy())), r"not in the orchestrator's world state"),
             (lambda: selection.forget(), r"no selection kept"),
         )

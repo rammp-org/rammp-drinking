@@ -17,6 +17,8 @@ done
 echo "== the pick's checks (arm shape, centre, insert guard, seat)"; $PY -W ignore tests/unit_pick_checks.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_pick_checks.py; fail=1; }
 echo "== the look at the tapped cup (drinking.gaze_from_selection)"; $PY -W ignore tests/unit_gaze.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_gaze.py; fail=1; }
 echo "== fully open on the handle (drinking.grasp.open_hold)"; $PY -W ignore tests/unit_open_hold.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_open_hold.py; fail=1; }
+echo "== the soda can (drinking.vessel can: found, squeezed, missed, put down; the mug's settings untouched)"; $PY -W ignore tests/unit_can.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_can.py; fail=1; }
+echo "== the can's reach before the look, Snorlax's arm (the two cans refused on 2026-12-08 pass; a far one refused fast)"; $PY -W ignore tests/unit_can_reach.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_can_reach.py; fail=1; }
 echo "== C4 quintic B-spline trajectories (motion.spline.use)"; $PY -W ignore tests/unit_spline.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_spline.py; fail=1; }
 printf "== drink "; $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || { $PY tests/test_drink.py; fail=1; }
 printf "== tilt30 drink "                       # rammp_feeding's tilt30 site: the arm leaning 30 deg, the user to its right

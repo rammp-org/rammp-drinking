@@ -19,6 +19,14 @@ rammp-feeding's source at the Dockerfile's `FEEDING_REF` vendored in, for the ar
 (kinova-gen3-ros2 2.0.0, rammp-curobo 2.1.0's interfaces). CI tags each merge to main with package.xml's version, so every PR that
 changes the image bumps it (package.xml and setup.py), or the merge overwrites the previous version's tag.
 
+**The vessel (0.2.28):** `drinking.vessel` picks what the drink is in. `can` (the default) is a standard 12 oz soda can
+standing upright: SAM3 finds it in the wrist camera, its axis comes from the seen front and the known 66 mm diameter,
+and the grip is 75% of its height above the table. The fully open fingers come in level round its side, close toward a
+55 mm gap under the gripper's lowest force (whichever comes first), and open again to set it down
+(`rammp_drinking/can.py`, `drinking.can`). `mug` is the cup with a handle as before: the closed fingers go into its
+loop and open to hold it. On a robot, `drinking: {vessel: can}` in `local.yaml` is all the can needs; the mug's
+measured values stay in the file for `vessel: mug`.
+
 ## How a drink goes
 Run the entire drinking flow one sub-part at a time (verify each step, then run the next):
 
@@ -60,6 +68,7 @@ The [deployment checklist](docs/porting.md) has the details.
 ```
 rammp_drinking/  engine.py (the node)  cli.py (the rammp-drink command)  actions.py (pick_up, give_sip, put_down)
                  handle.py (the handle and the grasp)  mug.py (the cup and the planner's world)  config.py
+                 vessel.py (drinking.vessel: can | mug)  can.py (the soda can: found, squeezed, let go)
 config/          drinking.yaml (every tuned value), machines/template.yaml
 launch/  tests/
 tools/drink-op/  the hand-run Snorlax pick's bench scripts (2026-12-07; replaced by the engine's pick since #30)
