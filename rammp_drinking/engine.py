@@ -192,7 +192,8 @@ class _SipPress:
 
 class Drinking(UiGoalRetry, CapabilityEngine):
     display_name = "Drinking"
-    perception_classes = ["drink cup", "cup", "mug"]           # "drink cup": perception's label for a cup or mug
+    perception_classes = ["drink cup", "cup", "mug", "can", "soda can", "drink can"]   # "drink cup": perception's
+    #                         label for a cup or mug -- and a soda can (Snorlax's classes_tracking.yaml has no can class)
     required_resources = ["arm", "gripper"]                  # the gripper holds the cup: commanded here, through self.arm
     actions = [
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
@@ -402,6 +403,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         ui = RunUI(ctx, label, cancel=lambda: cancel_own_run(self), logger=log)
 
         def step(name, pct, message):
+            message = ui_text.vessel_words(message)          # ("can" for the cup with drinking.vessel can)
             stage[0] = name
             pct = max(high_pct[0], min(1.0, float(pct)))
             high_pct[0] = pct
@@ -419,6 +421,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         def grip(position: float, speed: float | None = None, force: float | None = None) -> float | None:
             return self._grip(position, speed, force)
         grip.position = lambda: actions.fingers(self.arm)    # (re-read: the hold judged where the fingers come to rest)
+        grip.state = lambda: actions.finger_state(self.arm)  # (position and current: the can's squeeze traces its close)
         robot = arm = None
         from rammp_feeding import record
         record.end_session()
@@ -602,6 +605,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             "not lined up with the handle's window", "handle's face is", "no opening like the handle",
             "SAM3 found no", "no handle", "no usable handle", "out of the arm's reach",
             "not enough depth", "too few depth points", "handle mask is filled",
+            "missed the can", "the can not lined up", "the can's mask", "mm can (drinking.can.size_tol",
         ))
 
     def _pick_loop(self, ctx, ui, pick_fn, stage=lambda: "", high_pct: list | None = None) -> dict:
@@ -777,7 +781,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         give_sip's own Put the cup down, the orchestrator's put_down_drink is a no-op, not a refusal."""
         log.info("  [%s] the gripper holds no cup: nothing to put down, nothing moved", action_id)
         self._notice_due(ctx, "done")
-        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(ui_text.ALREADY_DOWN)
+        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(ui_text.vessel_words(ui_text.ALREADY_DOWN))
         return {"put_down": True, "already_down": True}
 
     def _label(self, action_id: str) -> str:

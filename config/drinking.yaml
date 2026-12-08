@@ -10,6 +10,74 @@ drinking:
                                 # drink_gaze  the wrist camera looking at the cup where the operator puts it
                                 # drink_hold  holding the cup upright, clear of the table and of the user
                                 # drink_deliver  holding the cup upright facing the user, the camera on their face
+  vessel: can                   # what the drink is in (rammp_drinking/vessel.py): can -- a soda can, the open fingers level
+                                # round its side and CLOSING on it (rammp_drinking/can.py, drinking.can below); mug -- the
+                                # cup with a handle, the closed fingers in its loop OPENING to hold it (drinking.mug,
+                                # drinking.handle, drinking.grasp). The can since 0.2.28 (the owner, 2026-12-08)
+  can:                          # a standard 12 oz soda can, standing upright on the table (drinking.table / workspace's)
+    radius_m: 0.033             # 66 mm across
+    height_m: 0.122             # its base to its lid's rim; the shoulder's taper starts ~105-110 mm up
+    grip_frac: 0.75             # the grip this x its height above the table (~92 mm): just under the taper, the fingers
+                                # level, one each side
+    weight_n: null              # (null: not known -- an empty can 0.15 N, a full one 3.8 N: the lift's still check,
+                                # lift_check, cannot feel an empty one; leave lift_check off for it)
+    max_tilt_deg: 15.0          # its axis at most this off vertical on every move that holds it
+    padding_m: 0.01             # grown this much for our checks of each planned path
+    mouth_above_top_m: 0.0      # the point that goes to the mouth (delivery.stop_m short of it, upright, no tilt): the
+    mouth_off_axis_m: [0.0, 0.0]  # centre of its top, this much higher (a straw's tip above the lid: its height there;
+                                # the carried cylinder grows to it) and [across, out toward the gripper] off the axis
+    prompts: [soda can, can, drink can, aluminum can]   # SAM3's words for it in the wrist camera
+    score_threshold: 0.3
+    min_points: 80              # depth points on it at least (inside its inlier cylinder, above the table)
+    size_tol: [0.5, 1.35]       # its mask's seen width across the view and height: between these x its 66 x 122 mm
+                                # (low: part of it may be hidden by the fingers or the lid seen from above), its top
+                                # at most top_over_m over its height: else not the can (the next mask)
+    top_over_m: 0.03
+    fit_max_m: 0.015            # the axis from the seen front: the known-radius circle fitted to its points, at most this
+                                # from the front's median moved back by the radius along the view, else that
+    approach_turns_deg: [0.0, -15.0, 15.0, -30.0, 30.0]   # the way in, level: the can's grip frame facing the chair
+                                # (-x; the gripper comes along +x from the arm's side of the table) turned this far
+                                # (anticlockwise from above), the first with an arm shape all the way down, in and up
+                                # (grasp.arm_shape's check) taken -- the mug's 63-layout campaign reached every handle
+                                # facing straight back
+    grasp:                      # over drinking.grasp while the vessel is the can (the mug's site offsets stay the mug's)
+      inside_m: [0.0, 0.0, 0.025]   # the tool frame at the grip, in the can's grip frame [up, across (+ the can's left seen
+                                # from the gripper), out toward the gripper]: its axis 25 mm past the tool frame, 23 mm
+                                # behind the fingertips (grasp.fingertip_m 0.048) -- the pads' middle on the 2F-85
+      pre_out_m: 0.12           # in front of it: the tool this much further out (the fingertips ~64 mm off its side)
+      lift_m: 0.15              # the lift straight up with it
+      rise_m: 0.20              # the planner's path ends this far above in front of it; straight down from there (Snorlax's mug: 0.2)
+      slow_within_m: 0.030      # the way in fast until the fingertips are this close to its near side, then approach_mps
+                                # under insert_guard_n (fingertip_m from the tool frame)
+    grip:                       # the squeeze. The 2F-85 with its foam pads: position 0 open .. 1 closed, the pads
+      open: 0.0                 # meeting at pads_meet_at: the pads' gap = stroke_m x (pads_meet_at - position) -- fully
+      pads_meet_at: 0.93        # open 79 mm, 6.6 mm each side of a 66 mm can; first touch ~0.154; 55 mm 0.283
+      stroke_m: 0.085
+      target_gap_m: 0.055       # the owner's "squeeze to 5.5 cm OR a reasonable newtons": the fingers commanded to this
+                                # gap (never past it) ...
+      force: 0.0                # ... under this current ceiling (0..1; the 2F-85 spec's 20-235 N: 0.0 its lowest, ~20 N),
+                                # stopped by whichever comes first. 0.0 for the empty can; 0.05 (~31 N) holds a full one
+                                # (3.8 N) with margin. Never the maximum (the owner's rule)
+      speed: 0.2
+      wide_m: 0.004             # stopped with the pads more than the can's width + this apart: on something else, a miss
+      limit_band: 0.02          # within this (position) of the target: at the limit -- held only with contact seen on
+                                # the way (contact below), else nothing was between the pads: a miss
+      contact:                  # the close's own trace (/gripper_state's position and current while it closes): the
+        use: true               # free-running close before first touch (gaps over the can's width + wide_m) against the
+        slow_frac: 0.5          # stretch from first touch to the limit: the fingers at under slow_frac of their free
+        current_rise_a: 0.08    # speed, or the current up current_rise_a over the free close's 95th percentile -- contact
+        min_free: 3             # (at least min_free free samples, else the camera's check below)
+      camera_check: true        # no usable trace: the wrist camera instead -- SAM3's can mask over where the can should
+                                # be between the fingers (its grip point projected), the fingers at the limit
+      limit_recheck:            # held at the limit (the position cannot show a slip: the fingers are already at the
+        use: true               # target): the wrist camera's check again at the end of the lift; not seen: logged and
+        fail: false             # an event (fail: true -- the can not held, CupLost)
+    centre_check:               # at pre (the fingers still closed), the wrist camera again: the can's axis measured from
+      use: true                 # there; more than tol_m off, the grip moved to it and the arm back to pre; more than
+      tol_m: 0.002              # max_m: up out of the way, refused (the can not where it was seen). Not seen from there:
+      max_m: 0.02               # the first measurement kept, logged (required: true -- refused)
+      near_m: 0.05
+      required: false
   mug:                          # SITE: the cup in use (a ruler; docs/porting.md)
     tip_in_tool_m: null         # REQUIRED [x, y, z]: the point that goes to the mouth (the straw's end, or the rim nearest
                                 # the user), tool frame, the cup held as picked (the old system's cup: [0.070, 0.100, 0.180])
@@ -41,7 +109,9 @@ drinking:
                                 # the fallback; 2026-12-08 trial 21 ran with it off and every pick went to drink_gaze,
                                 # unsaid). 2026-12-07: seven "drink cup" tracks, none on the real cup, ids re-born
                                 # within two minutes -- each such doubt is drink_gaze, in the log and on the screen
-    classes: [drink cup, cup, mug]   # the tracker's perception_class(es) for the cup
+    classes: [drink cup, cup, mug, can, soda can, drink can]   # the tracker's perception_class(es) for the drink
+                                # (Snorlax 2026-12-08: the tracker's classes_tracking.yaml has no can class -- a can is
+                                # "drink cup" (prompts cup, mug, drink cup, glass; COCO cup) or not tracked at all)
     max_age_s: 3.0              # the tapped track last seen (VISIBLE) within this of now, else ...
     nearest_m: 0.10             # ... the nearest fresh cup track within this of where it was (ids re-born), else ...
     moved_m: 0.25               # ... the only fresh cup track within this (moved when the retry asked to move it)

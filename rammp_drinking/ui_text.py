@@ -107,6 +107,15 @@ WORDS = {
 # Drinking's own failures, by what the raw message says (actions.py, handle.py): (pattern, what happened, what to do).
 # The first match wins; more exact than the code's words. (The words only: the source never comes from the message.)
 OWN = (
+    # the soda can's own (rammp_drinking/can.py: drinking.vessel can)
+    (r"missed the can: .*wider than the can", "The fingers stopped on something wider than the can.",
+     "Check the can stands upright on its own, clear of other things, then try again."),
+    (r"missed the can", "I missed the can.", "Check the can stands upright where it was, then try again."),
+    (r"the can not lined up", "I couldn't line the fingers up with the can.",
+     "Check the can stands upright where it was, then try again."),
+    (r"SAM3 found no can|not a \d+ x \d+ mm can|the can's mask", "I couldn't make out the can.",
+     "Check the can stands upright on the table in view of the arm's camera, then try again."),
+    (r"the can is not held", "The can slipped in the gripper or fell out of it.", None),
     (r"the tracker gave no place for the tapped cup", "I couldn't find the cup you tapped: the object tracker had no "
      "place for it, and it wasn't at its usual place either.", "Tap the cup on the screen again, then try again."),
     (r"no handle seen from \d+ views round the tapped cup", "I couldn't see the cup's handle from {n} views around the "
@@ -451,3 +460,39 @@ def done(action_id, result, choice=False):
             return "No sip was given."
         return "Done."
     return "Done."
+
+
+# ------------------------------------------------------------------ the vessel's word (drinking.vessel)
+_CAN_WORDS = ((r"\b[Tt]urn the cup so its (blue )?handle faces the arm", "Check the can stands upright in view of the arm"),
+              (r"\bcup handle\b", "can"), (r"\bcup's handle\b", "can"), (r"\bblue handle\b", "can"),
+              (r"\bhandles\b", "cans"), (r"\bhandle\b", "can"), (r"\bcups\b", "cans"), (r"\bcup\b", "can"),
+              (r"\bCup\b", "Can"), (r"\bthe can's can\b", "the can"), (r"\bits can\b", "it"))
+
+
+def vessel_words(text):
+    """`text` as the user hears it for the vessel in use: with drinking.vessel can, "can" for the cup and its handle
+    (the panels' fixed words were written for the mug). Never in the way: as it is where the setting cannot be read."""
+    if not isinstance(text, str):
+        return text
+    try:
+        from rammp_drinking import vessel
+        if not vessel.is_can():
+            return text
+    except Exception:  # noqa: BLE001
+        return text
+    for p, r in _CAN_WORDS:
+        text = re.sub(p, r, text)
+    return text
+
+
+def _said_for_vessel(f):
+    import functools
+
+    @functools.wraps(f)
+    def g(*a, **kw):
+        return vessel_words(f(*a, **kw))
+    return g
+
+
+for _name in ("failure", "unexpected", "pick_retry", "sip_choice", "done", "stopped_note", "sip_failed"):
+    globals()[_name] = _said_for_vessel(globals()[_name])

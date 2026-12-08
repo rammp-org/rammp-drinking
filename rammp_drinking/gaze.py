@@ -39,6 +39,7 @@ import time
 
 import numpy as np
 
+from rammp_drinking import vessel
 from rammp_drinking.config import D, captured, cfg
 from rammp_feeding import record
 from rammp_feeding.geometry import max_step
@@ -61,6 +62,8 @@ def _g(key: str, default):
 def _retry() -> dict:
     d = dict(RETRY)
     d.update({k: v for k, v in dict(_g("retry", {}) or {}).items() if v is not None})
+    if vessel.is_can():                                  # (the can's body: its own words, drinking.can.prompts)
+        d["cup_prompts"] = vessel.body_prompts()
     return d
 
 
@@ -115,7 +118,7 @@ def offset() -> np.ndarray:
 def _aim_z() -> float | None:
     from rammp_drinking.mug import cup_table
     tz = cup_table()[0]
-    up = D().mug.get("handle_centre_above_bottom_m", None)
+    up = vessel.M().get("handle_centre_above_bottom_m", None)
     return None if tz is None or up is None else float(tz) + float(up)
 
 
@@ -251,7 +254,7 @@ def not_the_cup(got: dict) -> str:
     handle; 2026-12-08 the tracker labelled it "drink cup" and "food container"). 2026-12-08's five taps: boxes 62-106
     mm high against the 226 mm cup, one 66 mm from the holder."""
     from rammp_drinking.handle import fork_stand_xy
-    M = D().mug
+    M = vessel.M()
     frac = _g("min_height_frac", 0.4)
     h, cup_h = got.get("height_m"), M.get("height_m", None)
     if frac and h is not None and cup_h:
@@ -310,7 +313,7 @@ def joints(arm, p, scale: float = 1.0, yaw_deg: float = 0.0) -> tuple[list[float
     drink_gaze's orientation (turned the same): seeded from drink_gaze, the arm's own joints and grasp.ik_seeds_deg (the
     IK is local: one seed missed a 10-15 cm move on 2026-12-07), the solution with every joint
     grasp.min_limit_margin_deg from its limit nearest drink_gaze's joints. (joints, how) or (None, why)."""
-    G = D().grasp
+    G = vessel.G()
     q0 = captured("drink_gaze")
     _, R = arm.tool(q0)
     Z = _rz(yaw_deg)
@@ -334,7 +337,7 @@ def nominal_handle(xy, turn_deg: float = 0.0):
     at the handle's height over the cup's table: the pick's reach is checked for it before the look."""
     from rammp_drinking.handle import Handle
     from rammp_drinking.mug import cup_table
-    M = D().mug
+    M = vessel.M()
     R = _rz(turn_deg) @ np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]]).T
     tz = cup_table()[0]
     a = np.array([float(xy[0]), float(xy[1]), (0.0 if tz is None else float(tz)) +
@@ -350,7 +353,7 @@ def pickable(arm, xy, q0=None) -> bool:
     would refuse after the look ("in front of the handle is out of the arm's reach")."""
     from rammp_drinking import pick_checks
     from rammp_drinking.handle import grasp_poses
-    G = D().grasp
+    G = vessel.G()
     A = pick_checks.setting(G, "arm_shape")
     P = grasp_poses(nominal_handle(xy))
     q, _ = pick_checks.arm_shape(arm, P, float(G.rise_m), list(q0) if q0 is not None else captured("drink_gaze"),
@@ -449,7 +452,7 @@ def cup_body_xy(robot, arm, near_xy) -> tuple[np.ndarray | None, str]:
     W, uv, _ = world_points(arm.cam, arm, Dm, q)
     o, _ = scene.camera_pose(arm, q)
     tz = cup_table()[0]
-    r = float(D().mug.get("radius_m", 0.04) or 0.04)
+    r = float(vessel.M().get("radius_m", 0.04) or 0.04)
     seen = []
     for d in sorted(dets, key=lambda d: -d.score):
         pts = W[_in(d.mask, uv)]
@@ -514,7 +517,7 @@ def found(h, g: dict) -> None:
     if g.get("source") != "selection" or not g.get("cup_xy"):
         return
     d = float(np.hypot(*(np.asarray(h.p[:2], float) - np.asarray(g["cup_xy"], float))))
-    ax = D().mug.get("handle_to_axis_m", None)
+    ax = vessel.M().get("handle_to_axis_m", None)
     ax = float(np.linalg.norm(ax)) if isinstance(ax, (list, tuple)) else (None if ax is None else float(ax))
     log.info("  the handle %.0f mm from the tracker's cup (%s)%s", 1000 * d, g.get("instance_id"),
              "" if ax is None else "; the handle is %.0f mm off the cup's axis, so the tracker %.0f-%.0f mm off" % (

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+from rammp_drinking import vessel
 from rammp_drinking.config import D
 from rammp_drinking.ui_text import at as raised_by  # (a failure's source: the failure panel's Source line)
 from rammp_feeding import record
@@ -316,7 +317,7 @@ def on_table(h: Handle) -> Handle:
     if abs(x[2]) < 0.5:
         raise raised_by("camera", RuntimeError)("drinking.handle.z_from_table: the handle's up %.0f deg off vertical -- the cup not standing?"
                            % np.degrees(np.arccos(min(1.0, abs(x[2])))))
-    dz = float(th) + float(D().mug.handle_centre_above_bottom_m) - float(h.p[2])
+    dz = float(th) + float(vessel.M().handle_centre_above_bottom_m) - float(h.p[2])
     log.info("  the handle's height from the table: moved %+.0f mm up its face", 1000 * dz / x[2])
     record.event("handle_z_from_table", found_z=float(h.p[2]), moved_m=dz / float(x[2]))
     out = Handle(h.p + x * dz / x[2], h.R, h.points, h.score, h.size_m)
@@ -329,19 +330,19 @@ def _level(R: np.ndarray) -> np.ndarray:
     """R with its roll and pitch replaced (xyz Euler, the old system's): roll level_roll_deg, pitch 0, its yaw kept."""
     from scipy.spatial.transform import Rotation
     yaw = Rotation.from_matrix(R).as_euler("xyz")[2]
-    return Rotation.from_euler("xyz", [np.radians(float(D().grasp.level_roll_deg)), 0.0, yaw]).as_matrix()
+    return Rotation.from_euler("xyz", [np.radians(float(vessel.G().level_roll_deg)), 0.0, yaw]).as_matrix()
 
 
 def grasp_pose(h: Handle, offset_m) -> tuple[np.ndarray, np.ndarray]:
     """A tool pose (position, R) in the base frame: offset_m in the handle's frame, its orientation levelled."""
     from scipy.spatial.transform import Rotation
-    G = D().grasp
+    G = vessel.G()
     R0 = h.R @ Rotation.from_euler("xyz", np.radians(np.asarray(G.rpy_deg, float))).as_matrix()
     return h.p + h.R @ np.asarray(offset_m, float), _level(R0)
 
 
 def grasp_poses(h: Handle) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    G = D().grasp
+    G = vessel.G()
     return {k: grasp_pose(h, G[k + "_m"]) for k in ("pre", "inside_bottom", "inside_top", "lifted")}
 
 
@@ -353,7 +354,7 @@ def nominal() -> Handle:
 
 def handle_in_tool(h: Handle) -> np.ndarray:
     """4 x 4 tool <- handle at the grasp (inside_top): where the cup sits in the gripper."""
-    T, R = grasp_pose(h, D().grasp.inside_top_m)
+    T, R = grasp_pose(h, vessel.G().inside_top_m)
     G = np.eye(4)
     G[:3, :3], G[:3, 3] = R, T
     return np.linalg.inv(G) @ h.matrix()

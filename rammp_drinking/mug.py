@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from rammp_drinking import vessel
 from rammp_drinking.config import D, cfg
 from rammp_drinking.handle import Handle, handle_in_tool, nominal
 from rammp_feeding.arm import Held
@@ -63,12 +64,12 @@ def _table_boxes(top: float | None, raise_m: float, every: bool = True, clear_ba
 def table_z(h: Handle) -> float:
     """The cup's table's top (cup_table()), else the bottom of the cup standing on it, from its handle."""
     th = cup_table()[0]
-    return float(h.p[2] - float(D().mug.handle_centre_above_bottom_m) if th is None else th)
+    return float(h.p[2] - float(vessel.M().handle_centre_above_bottom_m) if th is None else th)
 
 
 def cup_axis(h: Handle) -> tuple[np.ndarray, np.ndarray]:
     """(the cup's bottom centre, its up axis) in the handle's frame's parent, from its handle."""
-    M = D().mug
+    M = vessel.M()
     v = M.handle_to_axis_m                                      # behind its face (a number), or [x, y, z] in its frame
     a = h.p + h.R @ np.asarray(v, float) if isinstance(v, (list, tuple)) else h.p - h.R[:, 2] * float(v)
     up = h.R[:, 0]
@@ -232,7 +233,7 @@ def world(table: float | None, cup: Handle | None, raise_m: float, stand_grow: t
     obs = [dict(name="pedestal", position=[0.0, 0.0, -0.05], dims=[0.14, 0.14, 0.04])]   # (the planner's own: unpadded)
     obs += _table_boxes(table, raise_m, every=False, clear_base=True)
     if cup is not None:
-        M = D().mug
+        M = vessel.M()
         b, up = cup_axis(cup)
         r, h = float(M.radius_m), float(M.height_m)
         obs.append(dict(name="cup", position=[float(v) for v in b + up * h / 2], dims=[2 * r, 2 * r, h]))
@@ -274,7 +275,7 @@ def straw_spheres(b: np.ndarray, up: np.ndarray, tip: np.ndarray, r: float, pad:
     straw_radius_m or less, each straw_radius_m + pad. None where the tip is inside the cylinder, or
     drinking.mug.straw_radius_m is null. (2026-12-07: the site's tip is 0.123 m from the cup's axis, a bent straw
     toward the user, 0.07 m outside the cylinder the planner and our checks saw.)"""
-    sr = D().mug.get("straw_radius_m", None)
+    sr = vessel.M().get("straw_radius_m", None)
     if sr is None:
         return []
     sr = float(sr)
@@ -309,9 +310,9 @@ class Gripper(Held):
         """Contact-zone exemptions for Arm.check_world: 'cup' around the handle/cup, 'user' around the mouth."""
         cols = []
         if "cup" in inside and self.cup is not None:
-            M = D().mug
+            M = vessel.M()
             b, _ = cup_axis(self.cup)
-            pre = float(np.linalg.norm(D().grasp.pre_m))
+            pre = float(np.linalg.norm(vessel.G().pre_m))
             cols.append((float(b[0]), float(b[1]), float(M.radius_m) + pre + 0.05))
             cols.append((float(self.cup.p[0]), float(self.cup.p[1]), pre + 0.05))
         skip = tuple({"cup": "cup", "user": "user_"}[k] for k in inside if k in ("cup", "user"))
@@ -323,7 +324,7 @@ class Mug(Held):
     name = "the drink"
 
     def __init__(self, h: Handle | None, table: float | None, kin=None):
-        M = D().mug
+        M = vessel.M()
         self.table = table
         self.h, self.kin = h, kin                                # (kin: the arm's model, for where a move starts)
         self.grow = bool((D().get("stand", None) or {}).get("grow_carried", False))   # (drinking.stand.grow_carried)

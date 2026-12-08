@@ -86,6 +86,7 @@ def gripper(robot):
             raise MoveError("the gripper: %s" % (a.last_error or "refused"))
         return actions.fingers(a)
     grip.position = lambda: actions.fingers(a)               # (re-read: the hold judged where the fingers come to rest)
+    grip.state = lambda: actions.finger_state(a)             # (position and current: the can's squeeze traces its close)
     return grip, a.end_action
 
 

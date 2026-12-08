@@ -59,7 +59,10 @@ def D():
 
 
 def unmeasured() -> list[str]:
-    return [k for k in MEASURED if cfg.get(k, None) is None]
+    """The site's values still null -- the cup's (drinking.mug.*) only while the vessel is the mug: the can's are known
+    (drinking.can, a standard 12 oz can)."""
+    can = str(cfg.get("drinking.vessel", "can") or "can").strip().lower() == "can"
+    return [k for k in MEASURED if cfg.get(k, None) is None and not (can and k.startswith("drinking.mug."))]
 
 
 def uncaptured() -> list[str]:
