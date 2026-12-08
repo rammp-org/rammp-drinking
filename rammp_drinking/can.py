@@ -175,21 +175,41 @@ def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | N
     return (best, None) if best is not None else (None, why)
 
 
-def choose_turn(arm, xy, tz: float) -> tuple[float, str]:
-    """The way in: the first of can.approach_turns_deg with an arm shape from above, down, in and up
-    (pick_checks.arm_shape, as the pick's own check); none -- the first, the pick's own check then refuses."""
+def reach(arm, xy, tz: float, q0=None, deadline: float | None = None) -> tuple[float | None, bool | None, str]:
+    """The way in to a can standing at xy: the first of can.approach_turns_deg with an arm shape from above, down, in
+    and up -- the pick's own criterion (pick_checks.arm_shape finds one: pick_checks.reachable). Quick first: every turn
+    with can.reach.quick_seeds of the pick's random seeds (a prefix of its fixed draw: a shape found here the pick finds
+    too); then every turn with all of them. -> (turn, True, how), (None, False, why): none of the turns -- the pick
+    would refuse --, or (None, None, why): the deadline (time.time()) passed first, not decided. q0: the arm's joints
+    there (the look's; None: the arm's now). The pre-look check (gaze.pickable) and the pick's way in (find) both."""
     from rammp_drinking import pick_checks
     g = G()
     A = pick_checks.setting(g, "arm_shape")
     turns = [float(v) for v in (C().get("approach_turns_deg", None) or [0.0])]
-    for t in turns:
-        P = grasp_poses(grip_at(xy, tz, t))
-        q, _ = pick_checks.arm_shape(arm, P, float(g.rise_m), arm.q(), g.ik_seeds_deg, float(A["min_margin_deg"]),
-                                     float(g.min_limit_margin_deg), n_random=int(A["seeds"]),
-                                     spread_deg=float(A["spread_deg"]))
-        if q is not None:
-            return t, "the way in turned %+.0f deg from facing the chair (an arm shape reaches it)" % t
-    return turns[0], "no arm shape for any way in (%s deg): the first" % ", ".join("%+.0f" % t for t in turns)
+    q0 = list(arm.q() if q0 is None else q0)
+    quick = int((C().get("reach", None) or {}).get("quick_seeds", 6))
+    t0 = time.time()
+    for n in ([min(quick, int(A["seeds"]))] if quick < int(A["seeds"]) else []) + [int(A["seeds"])]:
+        for t in turns:
+            P = grasp_poses(grip_at(xy, tz, t))
+            ok = pick_checks.reachable(arm, P, float(g.rise_m), q0, g.ik_seeds_deg, float(g.min_limit_margin_deg),
+                                       n_random=n, spread_deg=float(A["spread_deg"]), deadline=deadline)
+            if ok:
+                return t, True, "the way in turned %+.0f deg from facing the chair (an arm shape reaches it; %d seeds, " \
+                    "%.1f s)" % (t, n, time.time() - t0)
+            if ok is None:
+                return None, None, "not decided in %.1f s (%d seeds, turn %+.0f deg)" % (time.time() - t0, n, t)
+    return None, False, "no arm shape reaches the can from any way in (%s deg from facing the chair; %.1f s)" % (
+        ", ".join("%+.0f" % t for t in turns), time.time() - t0)
+
+
+def choose_turn(arm, xy, tz: float) -> tuple[float, str]:
+    """The way in (reach, from where the arm is); none: the first turn -- the pick's own check then refuses."""
+    t, ok, how = reach(arm, xy, tz)
+    if ok:
+        return t, how
+    turns = [float(v) for v in (C().get("approach_turns_deg", None) or [0.0])]
+    return turns[0], how + ": the first"
 
 
 def find(robot, arm, out: Path | None = None) -> Handle:

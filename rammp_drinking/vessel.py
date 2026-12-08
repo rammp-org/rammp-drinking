@@ -62,8 +62,9 @@ def G():
     cg = dict(C().grasp)
     inside = [float(v) for v in cg.pop("inside_m")]
     pre_out, lift = float(cg.pop("pre_out_m")), float(cg.pop("lift_m"))
-    for k, v in cg.items():
-        g[k] = copy.deepcopy(v)
+    for k, v in cg.items():                              # (a section -- arm_shape -- merged key by key)
+        g[k] = dict(copy.deepcopy(dict(g.get(k) or {})), **copy.deepcopy(dict(v))) if isinstance(v, dict) else \
+            copy.deepcopy(v)
     g["inside_bottom_m"] = list(inside)
     g["inside_top_m"] = list(inside)
     g["pre_m"] = [inside[0], inside[1], inside[2] + pre_out]

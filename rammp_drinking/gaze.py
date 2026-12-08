@@ -291,9 +291,9 @@ def aim(robot, arm) -> dict:
         lo, hi = (float(v) for v in _g("reach_m", [0.30, 0.95]))
         r = float(np.hypot(*p[:2]))
         if not lo <= r <= hi:
-            return dict(refuse="the tapped cup (%s) is at (%.3f, %.3f), %.0f mm from the arm's base, out of the arm's "
+            return dict(refuse="the tapped %s (%s) is at (%.3f, %.3f), %.0f mm from the arm's base, out of the arm's "
                                "reach (drinking.gaze_from_selection.reach_m %.0f-%.0f mm) -- %s" % (
-                                   got["instance_id"], *p[:2], 1000 * r, 1000 * lo, 1000 * hi,
+                                   vessel.word(), got["instance_id"], *p[:2], 1000 * r, 1000 * lo, 1000 * hi,
                                    _move_words(p[:2], captured_aim(arm)[:2], None)), cup=got)
         d = float(np.hypot(*(p - captured_aim(arm))[:2]))
         return dict(aim=[float(v) for v in p], cup=got, from_captured_m=d)
@@ -347,10 +347,20 @@ def nominal_handle(xy, turn_deg: float = 0.0):
     return Handle(p, R)
 
 
-def pickable(arm, xy, q0=None) -> bool:
+def pickable(arm, xy, q0=None, deadline: float | None = None) -> bool | None:
     """An arm shape reaches in front of a handle at a cup standing at xy, facing the chair (nominal_handle): the pick's
     own check (pick_checks.arm_shape, the roomiest at least grasp.min_limit_margin_deg) -- where it finds none the pick
-    would refuse after the look ("in front of the handle is out of the arm's reach")."""
+    would refuse after the look ("in front of the handle is out of the arm's reach"). The can: its own ways in, the
+    function its pick takes them by (can.reach: True, False, or None where the deadline passed first)."""
+    if vessel.is_can():
+        from rammp_drinking import can
+        from rammp_drinking.mug import cup_table
+        tz = cup_table()[0]
+        if tz is None:
+            return None
+        t, ok, how = can.reach(arm, xy, float(tz), list(q0) if q0 is not None else captured("drink_gaze"), deadline)
+        log.info("    the can's reach at (%.3f, %.3f): %s", float(xy[0]), float(xy[1]), how)
+        return ok
     from rammp_drinking import pick_checks
     from rammp_drinking.handle import grasp_poses
     G = vessel.G()
@@ -365,11 +375,15 @@ def pickable(arm, xy, q0=None) -> bool:
 def _move_words(xy, toward, arm, q0=None, step_m: float = 0.05, steps: int = 8) -> str:
     """"Move the cup about N cm <which way>." -- toward `toward` (where drink_gaze looks: pickable) in step_m steps to
     the first pickable place (arm None: the whole way, for a cup off the arm's reach_m)."""
+    w = vessel.word()
     xy, toward = np.asarray(xy, float), np.asarray(toward, float)
     d = toward - xy
     n = float(np.linalg.norm(d))
     if n < 1e-3:
-        return "Move the cup nearer the front of the arm."
+        return "Move the %s nearer the front of the arm." % w
+    deadline = None                                      # (the can: at most can.reach.move_words_s on it -- then the
+    if vessel.is_can():                                  # whole way toward where drink_gaze looks)
+        deadline = time.time() + float((vessel.C().get("reach", None) or {}).get("move_words_s", 2.0))
     move = d
     if arm is None:                                      # (off the arm's reach_m: just inside it, along the way)
         lo, hi = (float(v) for v in _g("reach_m", [0.30, 0.95]))
@@ -380,8 +394,13 @@ def _move_words(xy, toward, arm, q0=None, step_m: float = 0.05, steps: int = 8) 
     else:
         for k in range(1, steps + 1):
             f = min(1.0, k * step_m / n)
-            if pickable(arm, xy + f * d, q0):
+            ok = pickable(arm, xy + f * d, q0) if deadline is None else pickable(arm, xy + f * d, q0, deadline)
+            if ok:
                 move = f * d
+                break
+            if ok is None:
+                log.info("    which way to move it: no reachable place found in %.1f s -- toward where drink_gaze looks",
+                         float((vessel.C().get("reach", None) or {}).get("move_words_s", 2.0)))
                 break
             if f >= 1.0:
                 break
@@ -392,9 +411,9 @@ def _move_words(xy, toward, arm, q0=None, step_m: float = 0.05, steps: int = 8) 
             parts.append((abs(v), "%d cm %s" % (max(1, int(round(100 * abs(v) / 5.0)) * 5) if abs(v) >= 0.05
                                                else int(round(100 * abs(v))), W[plus if v > 0 else minus])))
     if not parts:
-        return "Move the cup nearer the front of the arm."
+        return "Move the %s nearer the front of the arm." % w
     parts.sort(key=lambda t: -t[0])
-    return "Move the cup about %s." % " and ".join(t[1] for t in parts)
+    return "Move the %s about %s." % (w, " and ".join(t[1] for t in parts))
 
 
 def plan(robot, arm) -> dict:
@@ -419,11 +438,25 @@ def plan(robot, arm) -> dict:
         record.event("gaze_source", source="captured", why=how, cup=a["cup"])
         return dict(none=how, cup=a["cup"])
     c = a["cup"]
-    if bool(_g("reach_check", True)) and not pickable(arm, a["aim"][:2], q):
-        why = ("the tapped cup (%s) at (%.3f, %.3f) is out of the arm's reach for a pick: no arm shape reaches in "
-               "front of its handle facing you (drinking.gaze_from_selection.reach_check) -- %s" % (
-                   c["instance_id"], *a["aim"][:2], _move_words(a["aim"][:2], captured_aim(arm)[:2], arm, q)))
-        log.info("  the look at the cup: refused before moving -- %s", why)
+    ok = True
+    if bool(_g("reach_check", True)):
+        deadline = None                                  # (the can: decided within can.reach.check_s, else the pick's
+        if vessel.is_can():                              # own check decides after the look)
+            deadline = time.time() + float((vessel.C().get("reach", None) or {}).get("check_s", 4.0))
+        ok = pickable(arm, a["aim"][:2], q) if deadline is None else pickable(arm, a["aim"][:2], q, deadline)
+    if ok is None:
+        log.info("  the reach for a pick not decided in %.1f s before the look: the pick's own check decides",
+                 float((vessel.C().get("reach", None) or {}).get("check_s", 4.0)))
+        record.event("gaze_reach_undecided", aim=a["aim"], cup=c)
+    elif not ok:
+        where = ("no arm shape reaches it level from the chair's side, turned up to %.0f deg either way" % max(
+            abs(float(v)) for v in (vessel.C().get("approach_turns_deg", None) or [0.0]))) if vessel.is_can() else \
+            "no arm shape reaches in front of its handle facing you"
+        why = ("the tapped %s (%s) at (%.3f, %.3f) is out of the arm's reach for a pick: %s "
+               "(drinking.gaze_from_selection.reach_check) -- %s" % (
+                   vessel.word(), c["instance_id"], *a["aim"][:2], where,
+                   _move_words(a["aim"][:2], captured_aim(arm)[:2], arm, q)))
+        log.info("  the look at the %s: refused before moving -- %s", vessel.word(), why)
         record.event("gaze_source", source="refused", why=why, cup=c)
         return dict(refuse=why, cup=c)
     log.info("  the look at the cup from the tapped cup (%s): the tracker's centre (%.3f, %.3f, z %.3f), moved %.0f mm "

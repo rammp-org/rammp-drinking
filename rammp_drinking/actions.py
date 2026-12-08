@@ -192,6 +192,8 @@ def _to_gaze(robot, arm: Arm, step: Step | None = None) -> dict:
     from rammp_drinking import gaze
     tracker = False
     if gaze.on():
+        if step is not None:                             # (said before the reach check: it may take a few seconds)
+            step("gaze", 0.04, "Checking the arm can reach the %s" % vessel.word())
         g = gaze.plan(robot, arm)
         if "not_cup" in g:
             raise raised_by("orchestrator", MoveError)("REFUSED, nothing moved: %s" % g["not_cup"])

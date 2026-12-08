@@ -335,7 +335,7 @@ def failure(error_code, message, held=False, moved=True, near_user=None, stage=N
     if own:
         reason, todo = own[0], own[1] or todo
     src = source if source in SOURCES else source_of(error_code, error, stage)
-    told = re.search(r"((?:Move|Turn) the cup about [^.]*\.)", raw)   # (which way and how far, as the engine worked it
+    told = re.search(r"((?:Move|Turn) the (?:cup|can) about [^.]*\.)", raw)   # (which way and how far, as the engine worked it
     if told:                                                           # out)
         todo = told.group(1)[:-1] + ", then try again."
     reason = reason or GENERIC
@@ -386,7 +386,7 @@ def pick_retry(error_code, message, tries: int = 1, repeat_at: int = 3, stage=No
         reason = _sentence(reason) + " " + REPEAT_HINT % tries
     src = source if source in SOURCES else source_of(error_code, error, stage)
     during = state_line(stage or "grasp", "The gripper is empty and the arm backed clear of the cup.")
-    told = re.search(r"((?:Move|Turn) the cup about [^.]*\.)", raw)
+    told = re.search(r"((?:Move|Turn) the (?:cup|can) about [^.]*\.)", raw)
     ask = (told.group(1) + " " + PICK_AGAIN) if told else PICK_AGAIN
     return panel(reason, src, during, facts(raw, error_code, error), ask)
 
