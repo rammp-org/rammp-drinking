@@ -182,9 +182,20 @@ drinking:
     back_off_m: 0.003           # the cup (its weight, as above) is the hang, kept for the set-down; nothing carried
     hang_max_m: 0.040           # in hang_max_m: stopped there, an error (the fingers not under the bar)
     baseline_s: null            # the touches' moving baseline (null: force.touch.baseline_s; lift_check's, above)
-  sip_s: 5.0                    # the cup held at the mouth this long (5 s to drink), then back: there is no sip detector
+  wrist_view:                   # live wrist camera stream on the touchscreen during cup pick-up (rammp_drinking/wrist_view.py)
+    use: false                  # 800 x 500 rgb8 via RunUI.publish_overlay_image: green handle mask + yellow target window
+                                # (off by default until rehearsed: switched on in a robot's own config)
+    rate_hz: 4.0
+    crop: true
+    crop_margin: 0.45
+  sip_s: 5.0                    # the cup held at the mouth this long (5 s to drink, or ended early by Done sipping)
   sip:
-    choice:                     # give_sip's own buttons (rammp_feeding's start_meal way, inside the action): before the
+    panel:                      # single in-place carry/mouth panel (_SipPress): Cancel sip during carry, Done sipping /
+      use: false                # Not now beside Stop at the mouth; with it, the pick's Try again / Cancel, `drink` as
+                                # several sips with the choice between them, and drink/pick_up_drink hidden while the
+                                # gripper holds something (engine.Drinking._panels). Off by default until rehearsed:
+                                # switched on in a robot's own config; off, the touchscreen flow as before #37
+    choice:                     # give_sip's and drink's own buttons (rammp_feeding's start_meal way, inside the action):
       use: true                 # cup goes to the user, Give me a sip / Put the cup down; after each sip, Another sip /
       poll_s: 30.0              # Put the cup down. Put the cup down sets it back where it stood and goes home, in this
       timeout_s: 120.0          # action. Re-asked (with a progress heartbeat) every poll_s; nothing tapped for

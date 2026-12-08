@@ -770,7 +770,7 @@ class Sip(unittest.TestCase):
             nearest[0] = min(nearest[0], d)
             return CUP_N + noise() + (np.r_[0, 6.0, 0, 0, 0, 0] if d > nearest[0] + 0.005 and nearest[0] < 0.2 else 0)
         robot.wrench_fn = felt
-        with setting({"delivery.guard_back_off": True, "delivery.back_off_wait_s": 0.5}):
+        with setting({"delivery.guard_back_off": True, "delivery.back_off_wait_s": 0.5, "delivery.back_off_settle_s": 0.5}):
             with self.assertRaisesRegex(MoveError, "back to drink_deliver STOPPED: the drink is held .* stays here"):
                 actions.give_sip(robot, arm, FakeFace(robot))
 
