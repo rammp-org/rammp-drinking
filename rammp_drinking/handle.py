@@ -275,6 +275,8 @@ def find(robot, arm, out: Path | None = None) -> Handle:
                      1000 * hole[1][0], 1000 * hole[1][1], 1000 * np.linalg.norm(hole[0] - p))
             p = hole[0]
         best = Handle(p, R, len(pts), float(d.score), size)
+        from types import SimpleNamespace
+        best._view = SimpleNamespace(mask=d.mask, q=q, window_m=H.get("window_m", None))
         break
     record.save_json(out, "handle.json", dict(handle=None if best is None else best.to_json(), why=None if best else why,
                                               front_face=face if best is not None else None,
@@ -303,7 +305,10 @@ def on_table(h: Handle) -> Handle:
     dz = float(th) + float(D().mug.handle_centre_above_bottom_m) - float(h.p[2])
     log.info("  the handle's height from the table: moved %+.0f mm up its face", 1000 * dz / x[2])
     record.event("handle_z_from_table", found_z=float(h.p[2]), moved_m=dz / float(x[2]))
-    return Handle(h.p + x * dz / x[2], h.R, h.points, h.score, h.size_m)
+    out = Handle(h.p + x * dz / x[2], h.R, h.points, h.score, h.size_m)
+    if hasattr(h, "_view"):
+        out._view = h._view
+    return out
 
 
 def _level(R: np.ndarray) -> np.ndarray:
