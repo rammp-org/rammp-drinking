@@ -558,6 +558,81 @@ class Session(unittest.TestCase):
         self.assertEqual(config.uncaptured(), [])
 
 
+class UpFirst(unittest.TestCase):
+    """put_down_drink after a Stop mid-lift or mid-set-down (the 2026-12-07 Stop campaign: "over where the cup stood"
+    refused, "start collides with table (7 mm)" and "(41 mm)", the cup left held): straight up to the lift's top."""
+
+    class _Arm:
+        def __init__(self, T):
+            self.T, self.moves = np.asarray(T, float), []
+
+        def tool(self):
+            return self.T, np.eye(3)
+
+        def straight(self, T, R, v, label, **kw):
+            self.moves.append((np.asarray(T, float), label, kw))
+
+    P = {"lifted": (np.array([0.55, 0.35, 0.20]), np.eye(3))}
+
+    def test_under_the_lifts_top_goes_straight_up(self):
+        from rammp_drinking.actions import up_to_lifted
+        for below in (0.007, 0.041):
+            arm = self._Arm([0.551, 0.349, 0.20 - below])
+            self.assertTrue(up_to_lifted(arm, self.P))
+            (T, _, kw), = arm.moves
+            np.testing.assert_allclose(T, self.P["lifted"][0])
+            self.assertTrue(kw["carrying"])
+            self.assertEqual(kw["inside"], ("table",))
+
+    def test_at_the_top_or_elsewhere_nothing_moves(self):
+        from rammp_drinking.actions import up_to_lifted
+        for T in ([0.55, 0.35, 0.20], [0.55, 0.35, 0.25], [0.50, 0.35, 0.15]):
+            arm = self._Arm(T)
+            self.assertFalse(up_to_lifted(arm, self.P))
+            self.assertEqual(arm.moves, [])
+
+
+class ByHold(unittest.TestCase):
+    """put_down_drink after a Stop mid "back to drink_deliver" (the 2026-12-07 Stop campaign: the plan over where the
+    cup stood took the cup 18-49 mm into the fork's stand, refused): by drink_hold, then back the way the pick came."""
+
+    class _Arm:
+        held = None
+
+        def __init__(self, retrace_ok=True):
+            self.moves, self.retrace_ok = [], retrace_ok
+
+        def travel(self, goal, label, **kw):
+            self.moves.append(("travel", label))
+
+        def retrace(self, way, label):
+            self.moves.append(("retrace", label))
+            return self.retrace_ok
+
+    def _run(self, s, retrace_ok=True):
+        from unittest import mock
+        from rammp_drinking import actions
+        arm = self._Arm(retrace_ok)
+        with mock.patch.object(actions, "captured", lambda name: [0.0] * 7):
+            ok = actions.by_hold(arm, s, [0.1] * 7, actions.PlanError("within -48 mm of fork_standing"))
+        return ok, arm.moves
+
+    def test_by_drink_hold_then_back_the_way_the_pick_came(self):
+        ok, moves = self._run({"to_hold": [[[0.0] * 7], [0.1]]})
+        self.assertTrue(ok)
+        self.assertEqual(moves, [("travel", "to drink_hold"), ("retrace", "over where the cup stood")])
+
+    def test_planned_from_drink_hold_when_the_way_back_is_refused(self):
+        ok, moves = self._run({"to_hold": [[[0.0] * 7], [0.1]]}, retrace_ok=False)
+        self.assertTrue(ok)
+        self.assertEqual(moves[-1], ("travel", "over where the cup stood"))
+
+    def test_no_way_kept_nothing_moves(self):
+        ok, moves = self._run({})
+        self.assertFalse(ok)
+        self.assertEqual(moves, [])
+
+
 class NotTheHandle(unittest.TestCase):
     """Snorlax: the fork's stand is blue like the cup's handle, on the same table -- a mask on it is passed over."""
 
