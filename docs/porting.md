@@ -116,7 +116,7 @@ first with the cup empty, then with water.
 | Change | Redo |
 | --- | --- |
 | A different cup | `drinking.mug.*`, then `rammp-drink check` |
-| Where the cup is put | `rammp-drink capture drink_gaze` (with `drinking.gaze_from_selection.use`, off by default: the look computed from the tapped cup, `drink_gaze` its orientation and the fallback) |
+| Where the cup is put | `rammp-drink capture drink_gaze` (with `drinking.gaze_from_selection.use`, on by default since 0.2.24: the look computed from the tapped cup, `drink_gaze` its orientation and the fallback, said in the log and on the screen when used) |
 | The user's seat | `rammp-drink capture drink_deliver` |
 | The table | `workspace.*` (shared with feeding) |
 | The wrist camera moved | rammp-feeding's `rammp calibrate-wrist` (with the fork) |

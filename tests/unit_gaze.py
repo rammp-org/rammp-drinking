@@ -4,7 +4,7 @@ orchestrator sends them (rammp-orchestrator's ObjectRecord) and Snorlax's scene 
   - on, a fresh tapped cup moved 12 cm from where drink_gaze looks: the arm goes to the computed look (the tool at the aim
     + offset_m in drink_gaze's orientation), the handle found as well as from drink_gaze, the session says which and how
     far the handle is from the tracker's cup
-  - off (the default): drink_gaze, as before
+  - on by default (0.2.24); off: drink_gaze, said in the log and on the screen (2026-12-08 trial 21: nothing said)
   - each doubt is drink_gaze in the same action, with why: a stale tapped cup with no fresh one near (its re-born id near
     is taken), a wrong class, a missing id, no snapshot, an old snapshot, a cup far from where drink_gaze looks, no IK,
     the planner's refusal, no handle found from the computed look
@@ -118,12 +118,42 @@ class Gaze(unittest.TestCase):
         self.assertRegex(out, r"the handle (5\d|6\d) mm from the tracker's cup \(drink_cup_1\); the handle is 60 mm off")
         self.assertAlmostEqual(s["gaze"]["handle_from_cup_m"], AXIS, delta=0.01)
 
-    def test_off_by_default_drink_gaze_as_before(self):
-        self.assertFalse(gaze.on())
+    def test_on_by_default(self):
+        self.assertTrue(gaze.on())                         # (0.2.24: the tracker's place first, drink_gaze the fallback)
+
+    def test_off_drink_gaze_said_in_the_log_and_on_the_screen(self):
+        # 2026-12-08 trial 21: the switch absent from the site, off, every pick to drink_gaze with nothing said
+        sc, robot, arm = self.robot()
+        keep("drink_cup_8091", record("drink_cup_8091", cup_xy()))
+        said = []
+        with setting({"drinking.gaze_from_selection.use": False}), self.assertLogs("rammp", "INFO") as logs:
+            actions.pick_up(robot, arm, lambda *a, **k: 0.5 if a[0] == 0.0 else 1.0,
+                            step=lambda n, f, m: said.append(m), stop_after="find")
+        s, out = config.session(), "\n".join(logs.output)
+        self.assertEqual(s["gaze"], dict(source="captured", why="drinking.gaze_from_selection.use false"))
+        self.assertIn("the look at the cup: the captured drink_gaze -- drinking.gaze_from_selection.use false (the "
+                      "tapped drink_cup_8091 not looked up)", out)
+        self.assertIn(actions.GAZE_FALLBACK_SAID, said)
+
+    def test_no_usable_position_is_drink_gaze_on_the_screen_too(self):
+        sc, robot, arm = self.robot()
+        said = []
+        with self.on(), self.assertLogs("rammp", "INFO") as logs:   # (no activate: nothing kept)
+            actions.pick_up(robot, arm, lambda *a, **k: 0.5 if a[0] == 0.0 else 1.0,
+                            step=lambda n, f, m: said.append(m), stop_after="find")
+        self.assertEqual(config.session()["gaze"]["source"], "captured")
+        self.assertIn("the captured drink_gaze -- no selection kept", "\n".join(logs.output))
+        self.assertIn(actions.GAZE_FALLBACK_SAID, said)
+
+    def test_from_the_tapped_cup_nothing_said_of_drink_gaze(self):
         sc, robot, arm = self.robot()
         keep("drink_cup_1", record("drink_cup_1", cup_xy()))
-        s, out = self.pick(robot, arm)
-        self.assertEqual(s["gaze"], dict(source="captured", why="drinking.gaze_from_selection.use false"))
+        said = []
+        with self.on():
+            actions.pick_up(robot, arm, lambda *a, **k: 0.5 if a[0] == 0.0 else 1.0,
+                            step=lambda n, f, m: said.append(m), stop_after="find")
+        self.assertEqual(config.session()["gaze"]["source"], "selection")
+        self.assertNotIn(actions.GAZE_FALLBACK_SAID, said)
 
     def test_each_doubt_is_drink_gaze_in_the_same_action(self):
         far = cup_xy() + np.array([0.0, 0.40])

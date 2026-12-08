@@ -7,6 +7,8 @@
                 fingers' line where it meets the handle's face, the fingers' offset across from their middle
   seat          where the fingers stopped as they opened in the handle, sorted: seated, too deep, too shallow, on a
                 flank, missed
+  open_hold     the fingers opened fully: held only where the force on the tool shows the handle bearing on them
+                (the lift's weight check then decides)
 
 Pure numpy / OpenCV: no ROS (the offline tests load it). actions.pick_up calls them.
 """
@@ -31,6 +33,7 @@ DEFAULTS = {
                          hsv_max=[125, 255, 255]),
     "seat": dict(use=True, stop_min=0.49, stop_max=0.545, max_up_n=None, shallow_min=0.72, deep_min=0.79,
                  retry=dict(use=True, jiggle_tries=3, step_m=0.004, fine_step_m=0.002, max_tries=3, max_shift_m=0.008)),
+    "open_hold": dict(use=True, min_n=2.0),
 }
 INSERT_GUARD_N = 2.5
 FAST = dict(approach_fast_mps=0.04, slow_within_m=0.030, fingertip_m=0.048)   # (the fast way in and the way out)
@@ -38,7 +41,7 @@ DEPTH_KINDS = ("flank", "too_shallow", "too_deep")    # (seat kinds a depth chan
 
 
 def setting(G, name: str) -> dict:
-    """drinking.grasp.<name> (arm_shape, centre_check, seat) over DEFAULTS[name]."""
+    """drinking.grasp.<name> (arm_shape, centre_check, seat, open_hold) over DEFAULTS[name]."""
     d = dict(DEFAULTS[name])
     for k, v in dict(G.get(name, None) or {}).items():
         d[k] = dict(d[k], **dict(v)) if isinstance(d.get(k), dict) and v is not None else v   # (one level down: retry)
@@ -191,3 +194,24 @@ def seat_verdict(at: float | None, push_n: float | None, S) -> tuple[bool, str, 
         return False, "missed", "the fingers opened to %.2f, wider than the handle (%s)" % (at, band)
     kind = "too_deep" if at >= deep else "too_shallow" if at >= shallow else "flank"
     return False, kind, "the fingers stopped at %.2f (%s): %s" % (at, band, SEAT_WORDS[kind])
+
+
+# ------------------------------------------------------------------ open hold
+def open_hold(at: float, df, S) -> tuple[bool, float | None, str]:
+    """The fingers opened fully (at, within grasp.lock_margin of gripper_open) and the force on the tool's change from
+    the closed fingers before they opened to now (df: [fx fy fz] N, the arm driver's /ee_state estimate at the same
+    pose; None: not read) against drinking.grasp.open_hold: (held?, |df| or None, words). Held where open_hold.use and
+    |df| >= min_n: the handle bearing on the opened fingers (the owner's rule, 2026-12-08: fully open AND the force);
+    the lift's still weight check then decides (actions.pick_up runs it for such a hold even with lift_check off). The
+    whole change, not only its up part: a finger bearing on a post pushes across. Snorlax 2026-12-08 (trial 21) never
+    read it at a full opening (the miss raised first); its still-arm readings vary up to 1.0-1.2 N, the in-band seat
+    read -1.0 N up, so min_n (2.0) sits over that noise -- a guess the lift's check backs, not a measured separation."""
+    if df is None:
+        return False, None, "no force read at the opening: not judged"
+    n = float(np.linalg.norm(np.asarray(df, float)[:3]))
+    if not bool(S.get("use", True)):
+        return False, n, "%.1f N on them (drinking.grasp.open_hold off)" % n
+    least = float(S.get("min_n", 2.0))
+    if n >= least:
+        return True, n, "%.1f N on them (at least %.1f): the handle bearing on the opened fingers" % (n, least)
+    return False, n, "%.1f N on them (at least %.1f for the handle bearing on them): nothing between them" % (n, least)
