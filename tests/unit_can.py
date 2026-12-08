@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from unittest import mock
 
 os.environ["RAMMP_TEST_VESSEL"] = "can"
 import fixture  # noqa: E402,F401  (the test site: before rammp_drinking is imported)
@@ -184,6 +185,97 @@ class Pick(unittest.TestCase):
         g.pos = can.target()                                                        # slipped out: on to the target
         with self.assertRaises(actions.CupLost):
             actions.check_held(g.position, "the end of the lift", s)
+
+
+class LiningUp(unittest.TestCase):
+    """can.centre: looks from further out (the camera beyond its depth's minimum) until two in a row agree."""
+
+    def run_pick(self, off, stop_after="hold", **grip_kw):
+        """pick_up with can.measure's answers moved: off(name, k) -> the xy offset of the k-th measurement named name
+        ("can" -- the find; "can_pre", "can_pre1", ... -- centre's looks). -> (sc, arm, g, the looks' events, steps, error)."""
+        sc, robot, arm, g = setup(**grip_kw)
+        real, seen, events, steps = can.measure, {}, [], []
+
+        def measure(robot_, arm_, out=None, near_xy=None, near_m=None, name="can"):
+            got, why = real(robot_, arm_, out, near_xy, near_m, name)
+            if got is not None:
+                k = seen[name] = seen.get(name, -1) + 1
+                got["xy"] = [float(v) for v in np.asarray(got["xy"]) + np.asarray(off(name, k), float)]
+            return got, why
+        rec = can.record.event
+
+        def event(kind, **kw):
+            if kind == "can_centre":
+                events.append(kw)
+            return rec(kind, **kw)
+        err = None
+        with mock.patch.object(can, "measure", measure), mock.patch.object(can.record, "event", event):
+            try:
+                actions.pick_up(robot, arm, g, step=lambda *a: steps.append(a[2]), stop_after=stop_after)
+            except MoveError as e:
+                err = e
+        return sc, arm, g, events, steps, err
+
+    def test_agrees_at_the_first_look(self):
+        sc, arm, g, ev, steps, err = self.run_pick(lambda n, k: (0.0, 0.0), stop_after="pre")
+        self.assertIsNone(err)
+        self.assertEqual(len(ev), 1, ev)                                            # the find and one look: agreed
+        self.assertNotIn("Lining up with the can again", steps)
+        self.assertGreater(ev[0]["back_m"], 0.02)                                   # backed out for it: the camera
+        self.assertGreaterEqual(ev[0]["range_m"], 0.29, ev[0])                      # beyond its depth's minimum
+        self.assertFalse(ev[0]["inside_min"])
+        for k in ("valid_frac", "fit_rms_m", "fell_back"):
+            self.assertIn(k, ev[0])
+        h = actions._held(config.session())[0]
+        T, _ = arm.tool()
+        self.assertLess(np.linalg.norm(T - grasp_poses(h)["pre"][0]), 0.002)       # and in again to pre
+
+    def test_36_mm_off_then_agreeing_goes_in(self):
+        # the find 36 mm off along the view (Snorlax 2026-12-08: +32 mm x, -17 mm y); the looks from in front right
+        sc, arm, g, ev, steps, err = self.run_pick(
+            lambda n, k: (-0.032, 0.017) if n == "can" else (0.0, 0.0), stop_after="hold", stop_at=0.17)
+        self.assertIsNone(err)
+        self.assertEqual(len(ev), 2, ev)
+        self.assertAlmostEqual(ev[0]["off_m"], 0.0362, delta=0.004)
+        self.assertLess(ev[1]["off_m"], 0.008)
+        self.assertIn("Lining up with the can again", steps)
+        s = config.session()
+        self.assertTrue(s["holding"])
+        h = actions._held(s)[0]
+        self.assertLess(np.linalg.norm(h.p[:2] - np.asarray(sc.can_xy)), 0.004, h.p)
+
+    def test_converges_in_two_looks(self):
+        # each look nearer the true place: 20 mm, then 3 mm further on -- in at the second
+        sc, arm, g, ev, steps, err = self.run_pick(
+            lambda n, k: (0.020, 0.0) if n == "can" else ((0.0, 0.0) if n == "can_pre" else (-0.003, 0.0)),
+            stop_after="pre")
+        self.assertIsNone(err)
+        self.assertEqual(len(ev), 2, ev)
+        self.assertAlmostEqual(ev[0]["off_m"], 0.020, delta=0.003)
+        self.assertAlmostEqual(ev[1]["off_m"], 0.003, delta=0.0015)
+        self.assertIn("Lining up with the can again", steps)
+        h = actions._held(config.session())[0]
+        self.assertLess(np.linalg.norm(h.p[:2] - (np.asarray(sc.can_xy) - [0.003, 0.0])), 0.003, h.p)
+
+    def test_never_agreeing_is_refused_in_can_words(self):
+        sc, arm, g, ev, steps, err = self.run_pick(
+            lambda n, k: (0.0, 0.0) if n == "can" else (0.02 * (1 + int(n[7:] or 0)), 0.0), stop_after="hold")
+        self.assertIsNotNone(err)
+        self.assertEqual(len(ev), 3, ev)                                            # max_rounds looks, then refused
+        self.assertIn("the can not lined up", str(err))
+        self.assertIn("between looks", str(err))
+        said = ui_text.pick_retry("pickup_failed", str(err))
+        self.assertIn("can", said)
+        self.assertNotIn("handle", said)
+        self.assertFalse(config.session().get("holding"))
+        self.assertTrue(all(p == CLOSED for p, _, _ in g.grips), g.grips)          # never opened, never went in
+
+    def test_beyond_max_m_refused_at_once(self):
+        sc, arm, g, ev, steps, err = self.run_pick(lambda n, k: (0.0, 0.0) if n == "can" else (0.07, 0.0),
+                                                   stop_after="hold")
+        self.assertIsNotNone(err)
+        self.assertEqual(len(ev), 1)
+        self.assertIn("at most 60", str(err))
 
 
 class MugUnchanged(unittest.TestCase):

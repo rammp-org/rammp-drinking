@@ -7,7 +7,8 @@ find      SAM3 on can.prompts in the wrist camera, the depth under the best mask
           height against 66 x 122 mm, its top no higher than the can's), its axis from the seen front (the known-radius
           circle fitted to the points, seen from above), its height from the table (not from the mask); the way in the
           first of can.approach_turns_deg with an arm shape all the way down, in and up (pick_checks.arm_shape)
-centre    at pre, the can measured again from there (can.centre_check) and the grip moved to it
+centre    at pre, the can measured again from a little further out (the camera beyond its depth's minimum), again
+          from in front of each new place until two looks agree (can.centre_check), and the grip moved to it
 squeeze   the fingers commanded to can.grip.target_gap_m under can.grip.force, whichever first: stopped short of the
           target with the pads at most the can's width apart -- held; wider -- on something else, a miss; at the
           target -- held only where the close's trace shows contact on the way (or, with no usable trace, the wrist
@@ -123,7 +124,7 @@ def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | N
     record.save_npy(out, "%s_depth.npy" % name, Dm)
     dets = robot.detect("camera", [str(p) for p in c.prompts], float(c.score_threshold))
     W, uv, _ = world_points(arm.cam, arm, Dm, q)
-    o, _ = scene.camera_pose(arm, q)
+    o, Ro = scene.camera_pose(arm, q)
     why, best, seen = "SAM3 found no can (%s)" % ", ".join(str(p) for p in c.prompts), None, []
     for d in sorted(dets, key=lambda d: -d.score):
         pts = W[_in(d.mask, uv)]
@@ -166,13 +167,37 @@ def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | N
             continue
         xy, how = axis_from_front(pts[:, :2], o, r, float(c.fit_max_m))
         best = dict(xy=[float(v) for v in xy], tz=tz, points=int(len(pts)), score=float(d.score),
-                    size_m=[high, width], label=d.label, mask=d.mask, q=q, how=how)
+                    size_m=[high, width], label=d.label, mask=d.mask, q=q, how=how,
+                    depth=depth_stats(pts, o, Ro, d.mask, Dm, xy, r, how))
         break
     record.save_json(out, "%s.json" % name, dict(
         can=None if best is None else {k: v for k, v in best.items() if k not in ("mask", "q")},
         why=None if best else why, rejected=seen,
         detections=[dict(label=d.label, score=d.score, box=d.box) for d in dets]))
     return (best, None) if best is not None else (None, why)
+
+
+def fit_rms(pts_xy: np.ndarray, c, r: float) -> float:
+    """The points' rms distance (m) from the circle of radius r about c, seen from above."""
+    return float(np.sqrt(np.mean((np.linalg.norm(np.asarray(pts_xy)[:, :2] - np.asarray(c)[:2], axis=1) - r) ** 2)))
+
+
+def depth_stats(pts: np.ndarray, o: np.ndarray, Ro: np.ndarray, mask, Dm, xy, r: float, how: str) -> dict:
+    """How far to trust a measurement: range_m, the points' median depth from the camera (along its optical axis);
+    valid_frac, the share of the mask's pixels with a depth; fit_rms_m, the points' rms off the fitted circle;
+    fell_back, the circle fit was not kept; inside_min, range_m under can.centre_check.camera_min_depth_m (the OAK-D
+    Pro's depth starts about 0.24 m out: nearer, its depth is missing or wrong)."""
+    rng = float(np.median((pts - np.asarray(o)[None, :3]) @ np.asarray(Ro)[:, 2]))
+    m = np.asarray(mask).astype(bool)
+    Dv = np.asarray(Dm)
+    if m.shape == Dv.shape and m.any():
+        v = Dv[m]
+        valid = float(np.mean(np.isfinite(v) & (v > 0)))
+    else:
+        valid = None
+    lo = float((C().get("centre_check", None) or {}).get("camera_min_depth_m", 0.24))
+    return dict(range_m=rng, valid_frac=valid, fit_rms_m=fit_rms(pts[:, :2], xy, r),
+                fell_back=how.startswith("the front moved back"), inside_min=rng < lo)
 
 
 def reach(arm, xy, tz: float, q0=None, deadline: float | None = None) -> tuple[float | None, bool | None, str]:
@@ -230,41 +255,100 @@ def find(robot, arm, out: Path | None = None) -> Handle:
     return h
 
 
-def centre(robot, arm, h: Handle, s: dict, out: Path | None = None) -> Handle:
-    """can.centre_check at pre: the can measured again from here (near where it was found); more than tol_m off, the
-    grip moved there level and the arm back to pre; more than max_m, up out of the way and refused. Not seen: the
-    first measurement kept (required: refused). -> the grip (h itself where none was needed)."""
+def look_extra(arm, h: Handle) -> tuple[float, str]:
+    """How much further out than pre (m, along the grip's z) the tool stands for centre's looks: can.centre_check.
+    look_out_m (the tool this far out from inside, as pre_out_m) where set; null: just far enough that the can's front
+    is min_range_m from the wrist camera along its optical axis (the camera's mount, scene.CAM_IN_TOOL / CAM_ROT), at
+    most look_extra_max_m -- the OAK-D Pro's depth starts about 0.24 m out, and at pre its front is nearer."""
+    from rammp_feeding import scene
+    K = C().centre_check
+    pre_out = float(C().grasp.pre_out_m)
+    if K.get("look_out_m", None) is not None:
+        return max(0.0, float(K.look_out_m) - pre_out), "look_out_m %.0f mm" % (1000 * float(K.look_out_m))
+    if scene.CAM_IN_TOOL is None or scene.CAM_ROT is None:
+        return 0.0, "the camera's mount not measured: from pre"
+    pos, R = grasp_poses(h)["pre"]
+    Rc = R @ scene.CAM_ROT
+    o = pos + R @ scene.CAM_IN_TOOL
+    front = h.p + h.R[:, 2] * float(C().radius_m)
+    d0, k = float((front - o) @ Rc[:, 2]), float(-(h.R[:, 2] @ Rc[:, 2]))
+    want, top = float(K.get("min_range_m", 0.30)), float(K.get("look_extra_max_m", 0.15))
+    e = 0.0 if d0 >= want else (top if k < 0.1 else min(top, (want - d0) / k))
+    return float(e), "the can's front %.0f mm from the camera at pre, %.0f mm wanted (min_range_m)" % (
+        1000 * d0, 1000 * want)
+
+
+def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None) -> Handle:
+    """can.centre_check, the arm at pre: the tool back out to the look (look_extra: the camera beyond its depth's
+    minimum), the can measured again there (near where it was last seen). Within agree_m of the last place (the find's
+    first) -- agreed: the grip moved there (where more than tol_m off) and the arm in to its pre. More (up to max_m):
+    the look moved across in front of the new place and the can measured again ("Lining up with the can again"), at
+    most max_rounds measurements; never agreeing, or more than max_m off, or lost from view after a move: up out of
+    the way, refused. Not seen at the first look: the first measurement kept (required: refused). Each measurement an
+    event can_centre with its depth stats (depth_stats). -> the grip (h itself where none was needed)."""
     K = C().centre_check
     g = G()
-    got, why = measure(robot, arm, out, near_xy=h.p[:2], near_m=float(K.near_m), name="can_pre")
+    tol, agree, big = float(K.tol_m), float(K.get("agree_m", 0.008)), float(K.max_m)
+    rounds = max(1, int(K.get("max_rounds", 3)))
+    near = max(float(K.near_m), big)
+    extra, why_out = look_extra(arm, h)
+    back = h.R[:, 2] * extra
+
+    def look_at(hh: Handle):
+        pos, R = grasp_poses(hh)["pre"]
+        return pos + back, R
 
     def up_and_refuse(words: str):
-        P = grasp_poses(h)
-        arm.straight(P["pre"][0] + np.array([0.0, 0.0, float(g.rise_m)]), P["pre"][1], float(g.lift_mps),
+        T, R = arm.tool()
+        arm.straight(np.asarray(T) + np.array([0.0, 0.0, float(g.rise_m)]), R, float(g.lift_mps),
                      "up from the can", inside=("cup",))
         raise raised_by("camera", MoveError)("the can not lined up from in front of it: %s -- not gone in; the arm moved "
                                              "up out of the way" % words)
-    if got is None:
-        record.event("can_centre", seen=False, why=why)
-        if bool(K.get("required", False)):
-            up_and_refuse("not seen from there (%s)" % why)
-        log.info("    the can not seen from in front of it (%s): its first measurement kept", why)
-        return h
-    d = np.asarray(got["xy"], float) - h.p[:2]
-    n = float(np.linalg.norm(d))
-    record.event("can_centre", seen=True, off_m=n, xy=got["xy"], how=got["how"])
-    if n > float(K.max_m):
-        up_and_refuse("%.0f mm from where it was first seen (at most %.0f)" % (1000 * n, 1000 * float(K.max_m)))
-    if n <= float(K.tol_m):
-        log.info("    the can %.1f mm from where it was first seen: lined up", 1000 * n)
-        return h
-    h2 = Handle(np.array([got["xy"][0], got["xy"][1], h.p[2]]), h.R, h.points, h.score, h.size_m)
-    if hasattr(h, "_view"):
-        h2._view = h._view
-    arm.straight(*grasp_poses(h2)["pre"], float(g.approach_mps), "across in front of the can", inside=("cup",))
-    s["found_handle"] = s.get("found_handle") or h.to_json()
-    log.info("    lined up: the can %.1f mm from where it was first seen, the grip moved there", 1000 * n)
-    return h2
+
+    def to(pose, what: str):
+        T, _ = arm.tool()
+        if np.linalg.norm(np.asarray(pose[0]) - np.asarray(T)) > 0.001:
+            arm.straight(*pose, float(g.approach_mps), what, inside=("cup",))
+
+    if extra > 0.001:
+        log.info("    back %.0f mm for the look (%s)", 1000 * extra, why_out)
+        to(look_at(h), "back from the can to look at it")
+    cur, offs = h, []
+    for k in range(rounds):
+        got, why = measure(robot, arm, out, near_xy=cur.p[:2], near_m=near, name="can_pre%d" % k if k else "can_pre")
+        if got is None:
+            record.event("can_centre", round=k, seen=False, why=why, back_m=extra)
+            if k or bool(K.get("required", False)):
+                up_and_refuse("not seen from there (%s)" % why)
+            log.info("    the can not seen from in front of it (%s): its first measurement kept", why)
+            to(grasp_poses(h)["pre"], "in front of the can")
+            return h
+        n = float(np.linalg.norm(np.asarray(got["xy"], float) - cur.p[:2]))
+        offs.append(n)
+        dep = got.get("depth") or {}
+        record.event("can_centre", round=k, seen=True, off_m=n, xy=got["xy"], how=got["how"], back_m=extra, **dep)
+        log.info("    look %d: the can at (%.3f %.3f), %.1f mm from the last place; %s; depth %s", k + 1, *got["xy"], 1000 * n,
+                 got["how"], ", ".join("%s %s" % (a, ("%.3f" % b) if isinstance(b, float) else b) for a, b in dep.items()))
+        if n > big:
+            up_and_refuse("%.0f mm from where it was last seen (at most %.0f)" % (1000 * n, 1000 * big))
+        nxt = cur if (k == 0 and n <= tol) else Handle(np.array([got["xy"][0], got["xy"][1], h.p[2]]), h.R, h.points,
+                                                         h.score, h.size_m)
+        if nxt is not cur and hasattr(h, "_view"):
+            nxt._view = h._view
+        if n <= agree:
+            to(grasp_poses(nxt)["pre"], "in to in front of the can")
+            if nxt is not h:
+                s["found_handle"] = s.get("found_handle") or h.to_json()
+            log.info("    lined up after %d look%s: the can %.1f mm from the last place%s", k + 1, "s" if k else "",
+                     1000 * n, "" if nxt is h else ", the grip moved there")
+            return nxt
+        if k + 1 < rounds:
+            if step is not None:
+                step("grasp", 0.44, "Lining up with the can again")
+            to(look_at(nxt), "across in front of the can")
+        cur = nxt
+    up_and_refuse("its place moved %s mm between looks (two in a row within %.0f mm needed, %d looks)" % (
+        ", ".join("%.0f" % (1000 * v) for v in offs), 1000 * agree, rounds))
 
 
 # ------------------------------------------------------------------ the squeeze

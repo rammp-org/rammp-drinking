@@ -80,12 +80,18 @@ drinking:
       limit_recheck:            # held at the limit (the position cannot show a slip: the fingers are already at the
         use: true               # target): the wrist camera's check again at the end of the lift; not seen: logged and
         fail: false             # an event (fail: true -- the can not held, CupLost)
-    centre_check:               # at pre (the fingers still closed), the wrist camera again: the can's axis measured from
-      use: true                 # there; more than tol_m off, the grip moved to it and the arm back to pre; more than
-      tol_m: 0.002              # max_m: up out of the way, refused (the can not where it was seen). Not seen from there:
-      max_m: 0.02               # the first measurement kept, logged (required: true -- refused)
-      near_m: 0.05
+    centre_check:               # at pre (the fingers still closed), the wrist camera again (can.centre): the tool
+      use: true                 # back out to the look, the can measured there; within agree_m of the last place (the
+      tol_m: 0.002              # find's first) -- agreed, the grip moved there (more than tol_m off) and in to pre;
+      agree_m: 0.008            # more, up to max_m: the look moved in front of the new place, measured again, at most
+      max_m: 0.06               # max_rounds looks; never agreeing, or more than max_m off: up out of the way, refused.
+      max_rounds: 3             # Not seen at the first look: the first measurement kept (required: true -- refused)
+      near_m: 0.05              # (the mask's points this near the last place, plus the radius; at least max_m)
       required: false
+      look_out_m: null          # the tool this far out from inside for the looks (as pre_out_m); null: just far enough
+      min_range_m: 0.30         # that the can's front is min_range_m from the camera (its mount), at most
+      look_extra_max_m: 0.15    # look_extra_max_m beyond pre -- the OAK-D Pro's depth starts about 0.24 m out
+      camera_min_depth_m: 0.24  # (extended disparity, 640x400); a look nearer is flagged inside_min in its event
   mug:                          # SITE: the cup in use (a ruler; docs/porting.md)
     tip_in_tool_m: null         # REQUIRED [x, y, z]: the point that goes to the mouth (the straw's end, or the rim nearest
                                 # the user), tool frame, the cup held as picked (the old system's cup: [0.070, 0.100, 0.180])

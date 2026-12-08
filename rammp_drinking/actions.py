@@ -378,7 +378,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         step("grasp", 0.42, "Lining up with the handle")
         arm.straight(*P["pre"], float(G.lift_mps), "down in front of the handle", inside=("cup",))
         if can and _can_centre_on() or not can and _grasp_on("centre_check"):
-            h2 = _can().centre(robot, arm, h, s, out) if can else _centre(robot, arm, h, s, out)
+            h2 = _can().centre(robot, arm, h, s, out, step=step) if can else _centre(robot, arm, h, s, out)
             if h2 is not h:
                 h, P = h2, grasp_poses(h2)
                 if on_handle is not None:
