@@ -19,12 +19,7 @@ from rammp_drinking.mug import Mug  # noqa: E402
 from rammp_feeding import config as feeding_config, scene  # noqa: E402
 from rammp_feeding.arm import Arm  # noqa: E402
 
-try:
-    from rammp_feeding import spline  # noqa: E402
-    HAS_SPLINE = True
-except ImportError:
-    spline = None
-    HAS_SPLINE = False
+from rammp_feeding import spline  # noqa: E402  (FEEDING_REF at rammp-feeding #87's merge or later: never skipped)
 
 
 @contextmanager
@@ -39,7 +34,6 @@ def setting(values: dict):
             feeding_config._set(cfg, k, v) if v is not KeyError else None
 
 
-@unittest.skipUnless(HAS_SPLINE, "requires rammp-feeding with rammp_feeding/spline.py")
 class DrinkingSplineTests(unittest.TestCase):
     def setUp(self):
         config.save_session({})
@@ -57,7 +51,7 @@ class DrinkingSplineTests(unittest.TestCase):
         actions.carry(arm, captured("drink_deliver"), "to drink_deliver")
         self.assertTrue(all(g.get("velocities") is None and g.get("accelerations") is None for g in robot.goals))
 
-    def test_carry_and_straight_lift_with_spline_respect_carrying_quintic_caps(self):
+    def test_carry_and_its_retrace_with_spline_respect_carrying_quintic_caps(self):
         sc = CupScene()
         robot = CupRobot(sc, captured("drink_hold"))
         h = Handle(np.asarray(sc.handle_p, float), np.asarray(sc.handle_R, float))
