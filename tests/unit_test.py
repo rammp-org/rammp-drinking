@@ -687,7 +687,8 @@ def _load_drinking():
     tree = ast.parse(ENGINE_PY.read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Drinking")
     cls.bases = []
-    methods = {"availability", "_write_holding", "_write_put_down", "_sync_held", "_holding"}
+    methods = {"availability", "_availability_main", "_panels", "_write_holding", "_write_put_down", "_sync_held",
+               "_holding"}
     keep_assigns = {"actions", "perception_classes", "display_name", "required_resources"}
     cls.body = [n for n in cls.body
                 if (isinstance(n, ast.FunctionDef) and n.name in methods)
