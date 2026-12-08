@@ -273,6 +273,8 @@ drinking:
                                 # a cup that tips onto the fingers over more than ~5 mm (10 mm/s x 0.5 s) shows only
                                 # part of its weight as a change in 0.5 s -- a longer hi sees more of it, and hi x mps x
                                 # the pose's drift (up to 0.1 N/mm) more drift
+  put_down_up_first_m: 0.03     # put_down_drink starting under the lift's top within this across of it (Stop mid-lift
+                                # or mid-set-down): straight up to the lift's top first (actions.up_to_lifted)
   level_tol_deg: 10.0          # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
   planner_busy_wait_s: 10.0     # the shared planner answering "busy" (another client's plan running): asked again for
                                 # up to this long before the move is refused (rammp_drinking/planner_wait.py); 0: at once

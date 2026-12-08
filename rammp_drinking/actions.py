@@ -311,6 +311,41 @@ def _away_from_stand(h: Handle, short_m: float) -> str:
         cm, " and ".join(words), 100 * n)
 
 
+def up_to_lifted(arm: Arm, P: dict) -> bool:
+    """The put-down's start under the lift's top, right over where the cup stood (a pick or a sip's put-down stopped
+    mid-lift or mid-set-down: the cup or the gripper beside the table): straight up to the lift's top first, the cup
+    carried, as the lift goes (inside the table's box, guarded), so the planned way over the stand starts clear of the
+    table. Within drinking.put_down_up_first_m (0.03) across of it, below it; else nothing (False). The 2026-12-07
+    Stop campaign: from there every plan "over where the cup stood" was refused, "start collides with table (7 mm)"
+    to "(41 mm)", the cup left held."""
+    T, _ = arm.tool()
+    Tl, Rl = P["lifted"]
+    near = float(D().get("put_down_up_first_m", 0.03) or 0.0)
+    if math.hypot(*(np.asarray(T[:2]) - np.asarray(Tl[:2]))) > near or T[2] >= Tl[2] - float(cfg.motion.arrived_m):
+        return False
+    log.info("    the cup %.0f mm under the lift's top, over where it stood: straight up first", 1000 * (Tl[2] - T[2]))
+    record.event("put_down_up_first", below_m=round(float(Tl[2] - T[2]), 4))
+    arm.straight(Tl, Rl, float(D().grasp.lift_mps), "up to over where the cup stood", inside=("table",), carrying=True,
+                 torque_stop=False)
+    return True
+
+
+def by_hold(arm: Arm, s: dict, q_lift, why: Exception) -> bool:
+    """The put-down's way over where the cup stood refused from here (PlanError, nothing moved): to drink_hold first,
+    as a sip goes back, then back the way the pick came (the session's to_hold), else planned from there. False
+    (nothing moved): no way the pick came is kept. The 2026-12-07 Stop campaign: stopped mid "back to
+    drink_deliver", the straight plan over where the cup stood took the cup 18-49 mm into the fork's stand and was
+    refused, the cup left held."""
+    if not s.get("to_hold"):
+        return False
+    log.info("    over where the cup stood refused from here (%s): by drink_hold, the way the pick came", why)
+    record.event("put_down_by_hold", why=str(why)[:300])
+    carry(arm, captured("drink_hold"), "to drink_hold", short_way=True)
+    if not arm.retrace(s.get("to_hold"), "over where the cup stood"):
+        carry(arm, q_lift, "over where the cup stood")
+    return True
+
+
 def lift_clear(arm: Arm, h: Handle, tz: float) -> None:
     """The lift (inside_top to lifted, the cup carried) checked as arm.straight will check it -- our carried-cup
     check against the world, the fork's stand included -- from the found handle, before the fingers go in: refused
@@ -1181,8 +1216,13 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         q_lift = s.get("lifted_joints") or arm.ik(*P["lifted"], arm.q())
         if q_lift is None:
             raise MoveError("over where the cup stood is out of the arm's reach")
+        up_to_lifted(arm, P)                                 # (Stop mid-lift or mid-set-down: up first)
         if not arm.retrace(s.get("to_hold"), "over where the cup stood"):
-            carry(arm, q_lift, "over where the cup stood")
+            try:
+                carry(arm, q_lift, "over where the cup stood")
+            except PlanError as e:                       # (refused, nothing moved: the way the pick came, from
+                if not by_hold(arm, s, q_lift, e):       # drink_hold, instead)
+                    raise
     if "lower" in run:
         step("place", 0.40, "Lowering the cup onto the table")
         hc = corrected(h)
