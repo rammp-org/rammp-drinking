@@ -89,7 +89,30 @@ def user_boxes() -> list[dict]:
     return [] if m is None else scene.user_obstacles(m, scene._MOUTH.get("axis"))
 
 
-def stand_obstacles(grow: tuple[float, float, float] | None = None, clear_of=()) -> list[dict]:
+def _arm_spheres_at(kin, q, world_pad: float = 0.0) -> list[tuple[np.ndarray, float]]:
+    """Arm link collision spheres (cfg.planner.arm_spheres, excluding the fork's `tool` block) at joints q in
+    arm_mount frame, optionally expanded by world_pad."""
+    if kin is None or q is None:
+        return []
+    pad = float(world_pad)
+    poses = kin.link_poses(q)
+    names = list(poses)
+    out: list[tuple[np.ndarray, float]] = []
+    for key, sp in dict(cfg.get("planner.arm_spheres", {}) or {}).items():
+        if not sp or key == "tool":
+            continue
+        name = next((n for n in names if n == key or n.endswith("_" + key)), None)
+        if name is None:
+            continue
+        arr = np.asarray(sp, float).reshape(-1, 4)
+        R, t = poses[name][:3, :3], poses[name][:3, 3]
+        centres = arr[:, :3] @ R.T + t
+        for c, r in zip(centres, arr[:, 3]):
+            out.append((c, float(r) + pad))
+    return out
+
+
+def stand_obstacles(grow: tuple[float, float, float] | None = None, clear_of=(), clear_spheres=()) -> list[dict]:
     """rammp_feeding's fork stand where its utensil_state.json places it (the pick's opening, or the seat the fork went
     back to), as boxes: the stand (rammp_feeding.scene.stand_outline, its top at the rim) and, while the fork stands in
     it (not held), a column over the opening for the standing fork (drinking.stand.fork_above_rim_m); each grown by
@@ -98,32 +121,74 @@ def stand_obstacles(grow: tuple[float, float, float] | None = None, clear_of=())
     grow (across, up, down): for the planner's world while the cup is carried (Mug.reach) -- the planner keeps the arm,
     not the cup, out of its boxes, so each box grows by how far the cup reaches from the tool: across on every side, its
     top up, its bottom down; a path the planner returns then keeps the cup out of the boxes our own check (Mug.boxes)
-    takes. clear_of: tool positions (where the move starts, where the cup stood) a grown box must not take in -- its
-    across cut to leave them outside, so the cup is never left without a way down (logged)."""
+    takes. clear_of: tool positions (where the move starts, where the cup stood, goal) a grown box must not take in --
+    its across/up cut to leave them outside, so the cup is never left without a way down (logged).
+    clear_spheres: (centre_xyz, sphere_r_m) arm link spheres (start & goal); planner.world_padding_m is applied to the
+    box half-extents (matching cuRobo) so grown stand boxes never engulf the arm's wrist/forearm at start or goal poses
+    (Snorlax 2026-12-07 15:34 IK_FAIL)."""
     out = _stand_boxes()
     if grow is None:
         return out
     across, up, down = (max(0.0, float(v)) for v in grow)
+    wpad = float(cfg.get("planner.world_padding_m", 0.02) or 0.0)
     for o in out:
-        a = across
+        a, u = across, up
+        z_top = float(o["position"][2]) + float(o["dims"][2]) / 2.0
+        z_bot = float(o["position"][2]) - float(o["dims"][2]) / 2.0
         for p in clear_of:                                  # (a box that would take in a start or the goal: grown less)
-            a = min(a, _footprint_gap(o, np.asarray(p, float)) - 0.005) if _between(o, p, up, down) else a
-        if a < across:
-            log.info("    the planner's %s grown %.0f mm, not %.0f (the carried cup's reach): the tool at %s already "
-                     "that near", o["name"], 1000 * max(a, 0.0), 1000 * across,
-                     ", ".join("(%.3f %.3f %.3f)" % tuple(p) for p in clear_of))
-        a = max(a, 0.0)
-        o["dims"] = [float(o["dims"][0]) + 2 * a, float(o["dims"][1]) + 2 * a, float(o["dims"][2]) + up + down]
-        o["position"] = [float(o["position"][0]), float(o["position"][1]), float(o["position"][2]) + (up - down) / 2]
+            pt = np.asarray(p, float)
+            if _between(o, pt, u, down):
+                gap = _footprint_gap(o, pt)
+                if pt[2] > z_top + 0.005 and gap < 0.005:
+                    u = min(u, max(0.0, float(pt[2]) - z_top - 0.005))
+                else:
+                    a = min(a, gap - 0.005)
+        for p, r in clear_spheres:                          # (arm wrist/forearm spheres at start & goal: keep clear)
+            pt = np.asarray(p, float)
+            rad = float(r) + 0.005
+            z_top_p, z_bot_p = z_top + wpad, z_bot - wpad
+            if z_bot_p - down - rad <= float(pt[2]) <= z_top_p + u + rad:
+                if float(pt[2]) > z_top_p and _footprint_gap(o, pt, pad=wpad) < rad:
+                    u = min(u, max(0.0, float(pt[2]) - rad - z_top_p))
+                dz_top = float(pt[2]) - (z_top_p + u)
+                dz_bot = (z_bot_p - down) - float(pt[2])
+                dz = max(0.0, dz_top, dz_bot)
+                r_xy = math.sqrt(max(0.0, rad * rad - dz * dz))
+                if r_xy > 0.0:
+                    a = min(a, _max_grow_xy(o, pt, r_xy, pad=wpad))
+        if a < across or u < up:
+            log.info("    the planner's %s grown %.0f mm across / %.0f mm up (not %.0f / %.0f): start/goal arm clear",
+                     o["name"], 1000 * max(a, 0.0), 1000 * max(u, 0.0), 1000 * across, 1000 * up)
+        a, u = max(a, 0.0), max(u, 0.0)
+        o["dims"] = [float(o["dims"][0]) + 2 * a, float(o["dims"][1]) + 2 * a, float(o["dims"][2]) + u + down]
+        o["position"] = [float(o["position"][0]), float(o["position"][1]), float(o["position"][2]) + (u - down) / 2]
     return out
 
 
-def _footprint_gap(o: dict, p: np.ndarray) -> float:
-    """How far p is outside box o's footprint (in the box's own axes, about z), 0 inside it."""
+def _footprint_gap(o: dict, p: np.ndarray, pad: float = 0.0) -> float:
+    """How far p is outside box o's footprint (in the box's own axes, about z, half-extents padded by pad), 0 inside."""
     yaw = math.radians(float((o.get("rpy_deg") or [0.0, 0.0, 0.0])[2]))
     d = p[:2] - np.asarray(o["position"][:2], float)
     local = np.array([math.cos(yaw) * d[0] + math.sin(yaw) * d[1], -math.sin(yaw) * d[0] + math.cos(yaw) * d[1]])
-    return float(np.linalg.norm(np.maximum(np.abs(local) - np.asarray(o["dims"][:2], float) / 2, 0.0)))
+    return float(np.linalg.norm(np.maximum(np.abs(local) - (np.asarray(o["dims"][:2], float) / 2 + pad), 0.0)))
+
+
+def _max_grow_xy(o: dict, p: np.ndarray, r_need: float, pad: float = 0.0) -> float:
+    """Exact maximum uniform XY growth `a >= 0` of box o's half-extents (already padded by pad) such that point p
+    remains at least r_need outside the grown footprint (accounts for diagonal corner expansion by sqrt(2)*a)."""
+    yaw = math.radians(float((o.get("rpy_deg") or [0.0, 0.0, 0.0])[2]))
+    d = p[:2] - np.asarray(o["position"][:2], float)
+    lx = abs(math.cos(yaw) * d[0] + math.sin(yaw) * d[1])
+    ly = abs(-math.sin(yaw) * d[0] + math.cos(yaw) * d[1])
+    dx = max(0.0, lx - (float(o["dims"][0]) / 2.0 + pad))
+    dy = max(0.0, ly - (float(o["dims"][1]) / 2.0 + pad))
+    hi, lo = (dx, dy) if dx >= dy else (dy, dx)
+    if math.hypot(hi, lo) <= r_need:
+        return 0.0
+    if hi - lo >= r_need:
+        return max(0.0, hi - r_need)
+    disc = max(0.0, 2.0 * r_need * r_need - (hi - lo) ** 2)
+    return max(0.0, 0.5 * ((hi + lo) - math.sqrt(disc)))
 
 
 def _between(o: dict, p, up: float, down: float) -> bool:
@@ -159,11 +224,11 @@ def _stand_boxes() -> list[dict]:
 
 
 def world(table: float | None, cup: Handle | None, raise_m: float, stand_grow: tuple[float, float, float] | None = None,
-          clear_of=()) -> dict:
+          clear_of=(), clear_spheres=()) -> dict:
     """The planner's world: the cup's table, its top at `table` (None: not yet seen), raised by raise_m (the site's
     table, when the cup has its own, only in our checks: raised, its near edge would reach the arm's base); the cup
     standing at its handle `cup` (None: held, or not seen); the user once their mouth is measured; the fork's stand and
-    the fork standing in it (stand_obstacles: grown by stand_grow, clear of clear_of, for a carried cup)."""
+    the fork standing in it (stand_obstacles: grown by stand_grow, clear of clear_of/clear_spheres, for a carried cup)."""
     obs = [dict(name="pedestal", position=[0.0, 0.0, -0.05], dims=[0.14, 0.14, 0.04])]   # (the planner's own: unpadded)
     obs += _table_boxes(table, raise_m, every=False, clear_base=True)
     if cup is not None:
@@ -172,7 +237,7 @@ def world(table: float | None, cup: Handle | None, raise_m: float, stand_grow: t
         r, h = float(M.radius_m), float(M.height_m)
         obs.append(dict(name="cup", position=[float(v) for v in b + up * h / 2], dims=[2 * r, 2 * r, h]))
     obs += user_boxes()
-    obs += stand_obstacles(stand_grow, clear_of)
+    obs += stand_obstacles(stand_grow, clear_of, clear_spheres=clear_spheres)
     for o in obs:
         o["position"], o["dims"] = [float(v) for v in o["position"]], [float(v) for v in o["dims"]]
         o["rpy_deg"] = [float(v) for v in o.get("rpy_deg", [0.0, 0.0, 0.0])]
@@ -262,6 +327,8 @@ class Mug(Held):
         self.table = table
         self.h, self.kin = h, kin                                # (kin: the arm's model, for where a move starts)
         self.grow = bool((D().get("stand", None) or {}).get("grow_carried", False))   # (drinking.stand.grow_carried)
+        self.grow_scale = 1.0                                    # (stepped growth scale: 1.0 -> 0.5 -> 0.0 in carry)
+        self.clear_arm = False                                   # (True on retry: trim stand for start & goal arm spheres)
         self.tip_in_tool = np.asarray(M.tip_in_tool_m, float)
         X = handle_in_tool(nominal() if h is None else h)        # tool <- handle at the grasp
         b, up = cup_axis(Handle(X[:3, 3], X[:3, :3]))            # the cup's bottom and axis, tool frame
@@ -278,17 +345,28 @@ class Mug(Held):
     def boxes(self):
         return _boxes(_table_boxes(self.table, 0.0) + user_boxes() + stand_obstacles())
 
-    def push_world(self, robot) -> None:
-        """The world with the fork's stand grown by the cup's reach (stand_obstacles), clear of where the tool is (the
-        move's start: kin and the robot's joints) and of where the cup stood (its handle); grow False: not grown (a goal
-        the grown stand left no arm shape at: actions.carry)."""
-        if not self.grow:
+    def push_world(self, robot, goal=None) -> None:
+        """The world with the fork's stand grown by the cup's reach (stand_obstacles), clear of where the tool is at
+        start (robot.joints), at goal (when provided), and where the cup stood (its handle); when clear_arm is True
+        (carry retry after PlanError), also trims growth for every start & goal arm link sphere; grow False /
+        grow_scale <= 0: not grown."""
+        scale = float(self.grow_scale) if self.grow else 0.0
+        if scale <= 0.0:
             push(robot, world(self.table, None, self.hang_m()))
             return
         clear = [] if self.h is None else [np.asarray(self.h.p, float)]
+        clear_spheres: list[tuple[np.ndarray, float]] = []
         if self.kin is not None and hasattr(robot, "joints"):
-            clear.append(np.asarray(self.kin.fk(robot.joints())[0], float))
-        push(robot, world(self.table, None, self.hang_m(), self.reach(), clear))
+            q0 = robot.joints()
+            clear.append(np.asarray(self.kin.fk(q0)[0], float))
+            if self.clear_arm:
+                clear_spheres.extend(_arm_spheres_at(self.kin, q0))
+        if self.kin is not None and goal is not None:
+            clear.append(np.asarray(self.kin.fk(goal)[0], float))
+            if self.clear_arm:
+                clear_spheres.extend(_arm_spheres_at(self.kin, goal))
+        grown = tuple(v * scale for v in self.reach())
+        push(robot, world(self.table, None, self.hang_m(), grown, clear, clear_spheres=clear_spheres))
 
     def reach(self) -> tuple[float, float, float]:
         """How far the cup (padded) reaches from the tool frame's origin, upright: (across, below, above) -- across in
