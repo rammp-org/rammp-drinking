@@ -312,4 +312,4 @@ planner:
 
 motion:
   free_space:
-    max_joint_travel_level_deg: 240.0           # headroom for HOLD_LEVEL cup carries whose wrist turns further to stay upright
+    max_joint_travel_level_deg: 200.0           # headroom for HOLD_LEVEL cup carries whose wrist turns further to stay upright

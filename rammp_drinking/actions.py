@@ -620,7 +620,7 @@ def user_boxes_from_last_mouth(arm: Arm) -> bool:
             if worst < 0.0:
                 bi = int(np.unravel_index(int(np.argmin(gaps)), gaps.shape)[-1])
                 raise MoveError("cannot swing to drink_deliver: the user's %s (from last_mouth.json, %.0f s old) "
-                                "overlaps drink_deliver by %.0f mm -- delete last_mouth.json, or re-capture drink_deliver"
+                                "overlaps drink_deliver by %.0f mm -- look for the mouth again, or re-capture drink_deliver"
                                 % (names[bi], age, -1000.0 * worst))
     return True
 
@@ -718,7 +718,7 @@ def rise_off_cup(arm: Arm, e: Exception, cap_m: float = 0.10) -> bool:
     refusal, False. The cup enters the planner's world only once its handle is found, after the arm is at the look
     over it (2026-12-07 campaign, d0048 with the cup and its straw modelled as measured: the gripper at drink_gaze 8 mm
     inside the cup's padded box, every move from there refused, the arm left with no planned way out)."""
-    m = re.search(r"INVALID_START_STATE_WORLD_COLLISION.*start collides with cup \((\d+) mm\)", str(e), re.S)
+    m = re.search(r"INVALID_START_STATE_WORLD_COLLISION.*start collides with (?:[a-z]+_)?cup \((\d+) mm\)", str(e), re.S)
     if not m:
         return False
     rise = min(cap_m, (float(m.group(1)) + 30.0) / 1000.0)
