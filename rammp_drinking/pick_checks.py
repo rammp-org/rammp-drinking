@@ -87,28 +87,55 @@ def arm_shape(arm, P, rise_m: float, q0, seeds_deg, min_margin_deg: float, floor
     above = (P["pre"][0] + np.array([0.0, 0.0, float(rise_m)]), P["pre"][1])
     rng = np.random.default_rng(int(rng_seed))
     q0 = [float(v) for v in q0]
-    seeds = [q0, *[list(map(float, s)) for s in seeds_deg]] + \
-        [list(np.asarray(q0) + rng.normal(0.0, float(spread_deg), 7)) for _ in range(int(n_random))]
+    det_seeds = [q0, *[list(map(float, s)) for s in seeds_deg]]
     sols: list[list[float]] = []
-    for sd in seeds:
-        q = arm.ik(*above, sd)
-        if q is None or arm.margin(q) < float(floor_deg) or any(max_step(q, s) < distinct_deg for s in sols):
-            continue
-        sols.append(q)
+
+    def _add_seeds(seed_list):
+        for sd in seed_list:
+            q = arm.ik(*above, sd)
+            if q is None or arm.margin(q) < float(floor_deg) or any(max_step(q, s) < distinct_deg for s in sols):
+                continue
+            sols.append(q)
+
+    def _try_roomy(start_idx: int, info: dict, fine: dict):
+        for i in range(start_idx, len(sols)):
+            q = sols[i]
+            if arm.margin(q) < float(min_margin_deg):
+                continue
+            info["tried"] += 1
+            rough = chain_margin(arm, q, P, rise_m, step_m=0.02)
+            if rough is not None and rough < float(min_margin_deg):
+                continue
+            fine[i] = m = chain_margin(arm, q, P, rise_m)
+            if m is not None and m >= float(min_margin_deg):
+                info.update(solutions=len(sols), margin=m, step_deg=max_step(q0, q), roomy=True)
+                return q
+        return None
+
+    # Fast deterministic-first pass: avoid 80x random IK calls when q0 or a configured seed is already roomy
+    _add_seeds(det_seeds)
     sols.sort(key=lambda q: max_step(q0, q))
     info = dict(solutions=len(sols), tried=0, margin=None, step_deg=None, roomy=False)
     fine: dict[int, float | None] = {}                       # (sols' index -> its 5 mm chain margin)
-    for i, q in enumerate(sols):                             # roomy above, nearest first
-        if arm.margin(q) < float(min_margin_deg):
-            continue
-        info["tried"] += 1
-        rough = chain_margin(arm, q, P, rise_m, step_m=0.02)  # a 2 cm screen: fewer points, so no less room than at
-        if rough is not None and rough < float(min_margin_deg):   # 5 mm -- short there, short at 5 mm
-            continue
-        fine[i] = m = chain_margin(arm, q, P, rise_m)
-        if m is not None and m >= float(min_margin_deg):
-            info.update(margin=m, step_deg=max_step(q0, q), roomy=True)
-            return q, info
+    hit = _try_roomy(0, info, fine)
+    if hit is not None:
+        return hit, info
+
+    # Full random fallback when deterministic seeds did not reach min_margin_deg
+    rand_seeds = [list(np.asarray(q0) + rng.normal(0.0, float(spread_deg), 7)) for _ in range(int(n_random))]
+    if rand_seeds:
+        prev_n = len(sols)
+        _add_seeds(rand_seeds)
+        if len(sols) > prev_n:
+            # Sort newly added solutions nearest q0 first (keep existing indices in `fine` valid)
+            tail = sorted(sols[prev_n:], key=lambda q: max_step(q0, q))
+            sols[prev_n:] = tail
+            info["solutions"] = len(sols)
+            hit = _try_roomy(prev_n, info, fine)
+            if hit is not None:
+                return hit, info
+
+    info["solutions"] = len(sols)
     for i, q in enumerate(sols):                             # none: the roomiest chain, at least floor_deg
         if i not in fine:
             fine[i] = chain_margin(arm, q, P, rise_m)

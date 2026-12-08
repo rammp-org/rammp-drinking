@@ -384,7 +384,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
                          torque_stop=False)
     if "hold" in run:
         step("grasp", 0.62, "Gripping the handle")
-        felt = _on("touch_bar") or _on("lift_check") or _grasp_on("seat")
+        felt = _on("touch_bar") or _on("lift_check") or _grasp_on("seat") or _grasp_on("open_hold")
         h0, tries, depths, jiggles, last, shift = h, 0, 1, 0, None, 0.0
         RT = None
         while True:

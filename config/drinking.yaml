@@ -52,11 +52,15 @@ drinking:
                                 # at SAM3 0.89): about 0.27 m back toward the arm, 0.32 m above, looking down 45 deg.
                                 # 2026-12-08, Snorlax's model: the cup at the same pixel, 0.38-0.57 m away, wherever the
                                 # IK reaches (x 0.45-0.70, y -0.10..0.45)
+    standoff_m: null            # when set (e.g. 0.35), places the wrist camera optical center at aim - (scale * standoff_m)
+                                # along the camera optical axis and solves T_tool = C_cam - R_tool @ t_tc directly so the
+                                # aim projects to the exact image center (cx, cy); null uses offset_m above
     reach_m: [0.30, 0.95]       # the cup's distance (level) from the arm's base: outside, refused before moving (the
                                 # tracker's sanity bound; max_from_captured_m, 0.30 until 0.2.26, is gone: it sent the
                                 # arm 40 cm from the tapped cup to drink_gaze on 2026-12-08)
     reach_check: true           # before moving: an arm shape reaches in front of a handle at the cup facing you (the
                                 # pick's own grasp.arm_shape check), else refused with which way to move the cup
+    reach_turns_deg: [0.0, -20.0, 20.0]  # handle yaws (deg) tried by reach_check before refusing a reachable cup
     captured_fallback: false    # the captured drink_gaze after a tapped cup the tracker placed (no view of it, the
                                 # planner's refusal, no handle from every look round it). false: the action ends there,
                                 # the arm by the cup, the failure saying how many views (the owner 2026-12-08)

@@ -305,17 +305,33 @@ def _rz(deg: float) -> np.ndarray:
     return np.array([[np.cos(a), -np.sin(a), 0.0], [np.sin(a), np.cos(a), 0.0], [0.0, 0.0, 1.0]])
 
 
+def _look_tool_pos(p, R: np.ndarray, Z: np.ndarray, scale: float) -> np.ndarray:
+    """Tool position for a look at aim point p with tool orientation R (turned Z about z): exact optical-axis
+    centering when drinking.gaze_from_selection.standoff_m is set and wrist extrinsics are calibrated
+    (C_cam = p - (scale * standoff_m) * z_cam, T_tool = C_cam - R @ t_tc), else p + Z @ (scale * offset_m)."""
+    standoff = _g("standoff_m", None)
+    if standoff is not None:
+        from rammp_feeding import scene as fscene
+        t_tc, R_tc = fscene.cam_in_tool(), fscene.cam_rot()
+        if t_tc is not None and R_tc is not None:
+            z_cam = (R @ np.asarray(R_tc, float))[:, 2]
+            c_cam = np.asarray(p, float) - (float(scale) * float(standoff)) * z_cam
+            return c_cam - R @ np.asarray(t_tc, float)
+    return np.asarray(p, float) + Z @ (float(scale) * offset())
+
+
 def joints(arm, p, scale: float = 1.0, yaw_deg: float = 0.0) -> tuple[list[float] | None, str]:
-    """IK for the tool at p + offset_m (x scale, turned yaw_deg about the vertical through p) in the captured
-    drink_gaze's orientation (turned the same): seeded from drink_gaze, the arm's own joints and grasp.ik_seeds_deg (the
-    IK is local: one seed missed a 10-15 cm move on 2026-12-07), the solution with every joint
-    grasp.min_limit_margin_deg from its limit nearest drink_gaze's joints. (joints, how) or (None, why)."""
+    """IK for the tool looking at p (optical-axis standoff_m when set, else p + offset_m x scale, turned yaw_deg about
+    the vertical through p) in the captured drink_gaze's orientation (turned the same): seeded from drink_gaze, the
+    arm's own joints and grasp.ik_seeds_deg (the IK is local: one seed missed a 10-15 cm move on 2026-12-07), the
+    solution with every joint grasp.min_limit_margin_deg from its limit nearest drink_gaze's joints. (joints, how) or
+    (None, why)."""
     G = D().grasp
     q0 = captured("drink_gaze")
     _, R = arm.tool(q0)
     Z = _rz(yaw_deg)
     R = Z @ R
-    T = np.asarray(p, float) + Z @ (float(scale) * offset())
+    T = _look_tool_pos(p, R, Z, scale)
     seeds = [q0, arm.q(), *[list(s) for s in (G.get("ik_seeds_deg", None) or [])]]
     sols = [q for q in (arm.ik(T, R, s) for s in seeds) if q is not None]
     roomy = [q for q in sols if arm.margin(q) >= float(G.min_limit_margin_deg)]
@@ -345,18 +361,26 @@ def nominal_handle(xy, turn_deg: float = 0.0):
 
 
 def pickable(arm, xy, q0=None) -> bool:
-    """An arm shape reaches in front of a handle at a cup standing at xy, facing the chair (nominal_handle): the pick's
-    own check (pick_checks.arm_shape, the roomiest at least grasp.min_limit_margin_deg) -- where it finds none the pick
-    would refuse after the look ("in front of the handle is out of the arm's reach")."""
+    """An arm shape reaches in front of a handle at a cup standing at xy (trying reach_turns_deg, default 0 / -20 / +20
+    deg): the pick's own check (pick_checks.arm_shape, the roomiest at least grasp.min_limit_margin_deg) -- where it
+    finds none for any nominal turn the pick would refuse after the look ("in front of the handle is out of the arm's
+    reach")."""
     from rammp_drinking import pick_checks
     from rammp_drinking.handle import grasp_poses
     G = D().grasp
     A = pick_checks.setting(G, "arm_shape")
-    P = grasp_poses(nominal_handle(xy))
-    q, _ = pick_checks.arm_shape(arm, P, float(G.rise_m), list(q0) if q0 is not None else captured("drink_gaze"),
-                                 G.ik_seeds_deg, float(A["min_margin_deg"]), float(G.min_limit_margin_deg),
-                                 n_random=int(A["seeds"]), spread_deg=float(A["spread_deg"]))
-    return q is not None
+    q_gaze = captured("drink_gaze")
+    seed_q0 = list(q0) if q0 is not None else list(q_gaze)
+    extra_seeds = [list(q_gaze), *[list(s) for s in (G.get("ik_seeds_deg", None) or [])]]
+    turns = _g("reach_turns_deg", [0.0, -20.0, 20.0]) or [0.0]
+    for turn_deg in turns:
+        P = grasp_poses(nominal_handle(xy, turn_deg=float(turn_deg)))
+        q, _ = pick_checks.arm_shape(arm, P, float(G.rise_m), seed_q0, extra_seeds,
+                                     float(A["min_margin_deg"]), float(G.min_limit_margin_deg),
+                                     n_random=int(A["seeds"]), spread_deg=float(A["spread_deg"]))
+        if q is not None:
+            return True
+    return False
 
 
 def _move_words(xy, toward, arm, q0=None, step_m: float = 0.05, steps: int = 8) -> str:

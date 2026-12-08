@@ -207,6 +207,16 @@ class OnTheArm(unittest.TestCase):
             with self.assertRaisesRegex(MoveError, r"missed the handle: the fingers opened fully \(0\.00\).*open_hold off"):
                 actions.pick_up(robot, arm, grip, start_at="hold", stop_after="lift")
 
+    def test_open_hold_still_reads_force_when_seat_check_is_off(self):
+        robot, arm, stood = at_the_handle()
+        grip = openings(0.0)
+        robot.wrench_fn = bearing(grip, stood)
+        with setting({"drinking.grasp.seat.use": False, "drinking.lift_check.use": False,
+                      "drinking.touch_bar.use": False}):
+            out = actions.pick_up(robot, arm, grip, start_at="hold", stop_after="lift")
+        self.assertTrue(out["holding"])
+        self.assertTrue(config.session()["held_open"])
+
 
 if __name__ == "__main__":
     unittest.main()

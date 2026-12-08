@@ -508,6 +508,44 @@ class Gaze(unittest.TestCase):
         self.assertRegex(str(e.exception), r"^the face \(test\) \(SAM3 'blue handle'\) \(the first of 2 SAM3 masks; "
                                            r"the others: the handle's mask has \d depth points")
 
+    def test_standoff_m_centers_aim_on_wrist_camera_optical_axis(self):
+        from rammp_feeding import scene as fscene
+        sc, robot, arm = self.robot()
+        p_aim = np.r_[cup_xy(), TABLE_Z + 0.05]
+        t_tc, R_tc = fscene.cam_in_tool(), fscene.cam_rot()
+        with setting({"drinking.gaze_from_selection.standoff_m": 0.35}):
+            for scale, yaw in ((1.0, 0.0), (1.3, 0.0), (1.0, 30.0), (1.0, -30.0)):
+                q, _ = gaze.joints(arm, p_aim, scale=scale, yaw_deg=yaw)
+                self.assertIsNotNone(q, (scale, yaw))
+                T, R = arm.tool(q)
+                c_cam = T + R @ t_tc
+                R_cam = R @ R_tc
+                pc = R_cam.T @ (p_aim - c_cam)
+                self.assertAlmostEqual(float(pc[0]), 0.0, delta=0.002)
+                self.assertAlmostEqual(float(pc[1]), 0.0, delta=0.002)
+                self.assertAlmostEqual(float(pc[2]), 0.35 * scale, delta=0.002)
+
+    def test_pickable_tries_reach_turns_deg_before_refusing(self):
+        sc, robot, arm = self.robot()
+        seen_turns = []
+        real_nom = gaze.nominal_handle
+
+        def spy_nom(xy, turn_deg=0.0):
+            seen_turns.append(float(turn_deg))
+            return real_nom(xy, turn_deg=turn_deg)
+
+        calls = [0]
+
+        def fake_arm_shape(*a, **k):
+            calls[0] += 1
+            return (None, {}) if calls[0] == 1 else ([0.0] * 7, {"margin": 20.0})
+
+        with mock.patch.object(gaze, "nominal_handle", spy_nom), \
+                mock.patch("rammp_drinking.pick_checks.arm_shape", fake_arm_shape), \
+                setting({"drinking.gaze_from_selection.reach_turns_deg": [0.0, -20.0, 20.0]}):
+            self.assertTrue(gaze.pickable(arm, cup_xy()))
+        self.assertEqual(seen_turns, [0.0, -20.0])
+
 
 if __name__ == "__main__":
     unittest.main()
