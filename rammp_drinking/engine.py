@@ -182,10 +182,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
     perception_classes = ["drink cup", "cup", "mug"]           # "drink cup": perception's label for a cup or mug
     required_resources = ["arm", "gripper"]                  # the gripper holds the cup: commanded here, through self.arm
     actions = [
-        Action("drink", "Give a drink"),
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
         Action("give_sip", "Take a sip", sticky_followup=True),
         Action("put_down_drink", "Put the drink down"),
+        Action("drink", "Give a drink (full cycle)"),
     ]
 
     def __init__(self, engine_id: str = "drinking"):
@@ -216,6 +216,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         The tapped instance and the world state are kept for the goal that follows (gaze_from_selection)."""
         from rammp_feeding import selection
         selection.keep(instance_id, world_state)
+        if not self._panels():                               # (drinking.sip.panel.use off: main's offer, as before #37)
+            return self._availability_main(world_state)
         holding = (world_state.get("gripper") or {}).get("holding")
         held_class = ((world_state.get("objects") or {}).get(holding) or {}).get("perception_class")
         empty_why = "the gripper already holds %s" % holding if holding else ""
@@ -231,6 +233,31 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
                 ActionAvailability(action_id="give_sip", available=holding_drink, reason=holding_why),
                 ActionAvailability(action_id="put_down_drink", available=holding_drink, reason=holding_why)]
+
+    def _availability_main(self, world_state):
+        """The offer before rammp-drinking#37: every action when world_state_checking_bypass (true by default);
+        otherwise pick_up_drink/drink only while the gripper is empty, give_sip/put_down_drink only while it holds a
+        drink (`gripper.holding`'s object looked up for its `perception_class`, among this engine's own)."""
+        if world_state.get("world_state_checking_bypass", True):
+            return [ActionAvailability(action_id=a.action_id, available=True, reason="") for a in self.actions]
+        holding = (world_state.get("gripper") or {}).get("holding")
+        held_class = ((world_state.get("objects") or {}).get(holding) or {}).get("perception_class")
+        holding_drink = held_class in self.perception_classes
+        empty_why = "the gripper already holds the cup" if holding else ""
+        holding_why = "" if holding_drink else ("the gripper holds nothing to drink from" if not holding else
+                                                "the gripper holds something else, not a drink")
+        return [ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
+                ActionAvailability(action_id="give_sip", available=holding_drink, reason=holding_why),
+                ActionAvailability(action_id="put_down_drink", available=holding_drink, reason=holding_why),
+                ActionAvailability(action_id="drink", available=not holding, reason=empty_why)]
+
+    @staticmethod
+    def _panels() -> bool:
+        """drinking.sip.panel.use (off by default): rammp-drinking#37's touchscreen flow -- the carry/mouth panel
+        (_SipPress), the pick's Try again / Cancel, `drink` as several sips with the sip's choice between them, the
+        buttons' "default" key, and availability() hiding drink/pick_up_drink while gripper.holding is set even with
+        world_state_checking_bypass. Off: each of these as before #37."""
+        return bool(((config.D().get("sip", None) or {}).get("panel", None) or {}).get("use", False))
 
     def execute(self, action_id, params, ctx):
         """Run the action and log its duration + outcome (mirrors rammp_feeding.Feeding.execute)."""
@@ -371,8 +398,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             if self._face is None:
                 from rammp_feeding.face import Face
                 self._face = Face()
-            use_panel = bool(((config.D().get("sip", None) or {}).get("panel", None) or {}).get("use", True))
-            press = _SipPress(ui, ctx) if use_panel and getattr(ui, "connected", False) else None
+            press = _SipPress(ui, ctx) if self._panels() and getattr(ui, "connected", False) else None
             if press is not None:
                 self._carry = press
                 press.open("Bringing the drink over")
@@ -388,21 +414,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 if press is not None:
                     press.close()
                 self._carry = None
-                step("back", 0.85 if action_id != "drink" else 0.74, "Taking the drink back")
-                try:
-                    has_boxes = actions.user_boxes_from_last_mouth(arm) or scene.user_mouth() is not None
-                    want_boxes = bool(config.D().get("user_boxes", {}).get("use", True))
-                    way = config.session().get("to_deliver")
-                    if want_boxes and not has_boxes and actions.at_user(arm):
-                        if way and arm.retrace(way, "back to drink_hold"):
-                            return 8
-                        raise MoveError("no recent mouth position to build user collision boxes near the face")
-                    actions.back(robot, arm, way,
-                                 say=lambda text: step("back", 0.85 if action_id != "drink" else 0.74, text))
-                except MoveError as e2:
-                    raise MoveError("cancel sip; then taking it back: %s" % e2) from e2
-                finally:
-                    scene.measured_mouth(None)
+                back_pct = 0.85 if action_id != "drink" else 0.74
+                step("back", back_pct, "Taking the drink back")
+                self._cancel_sip_back(robot, arm, say=lambda text: step("back", back_pct, text))
                 return 8
             finally:
                 if press is not None:
@@ -430,6 +444,18 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 return picked
             if action_id == "give_sip":
                 return self._sips(ctx, ui, do_sip, do_put_down, stage=lambda: stage[0], high_pct=high_pct)
+            if action_id == "drink" and not self._panels():   # (as before #37: one pick, one sip, the put-down)
+                picked = do_pick()
+                self._write_holding(ctx, picked)
+                rc = do_sip()
+                put = do_put_down()
+                out = {"sip_given": rc == 0, "put_down": bool(put.get("put_down")),
+                       "cup_xyz_m": picked.get("cup_xyz_m")}
+                if put.get("home") is False:
+                    out["home"] = False
+                if rc != 0:
+                    out["declined"] = True
+                return out
             if action_id == "drink":
                 picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct)
                 self._write_holding(ctx, picked)
@@ -479,6 +505,36 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         ui.done(ui_text.done(action_id, result, choice=self._choice()["use"]))
         return result
 
+    @staticmethod
+    def _cancel_sip_back(robot, arm, say) -> None:
+        """Cancel sip (the swing, the look or the approach): the cup back at drink_hold, still held, and the sip's
+        choice asked again (rc 8). Cut short mid-swing: back along the part of the swing already run (actions.
+        back_along_swing: no mouth, no new plan). Otherwise, or where that way back is refused: actions.back (its
+        guarded back-off to drink_deliver, then the swing's own way, else a plan to drink_hold), with the user's boxes
+        in the planner's world when a mouth is known (the last measured, at most drinking.user_boxes.max_age_s old);
+        near the user with none, a warning, and back() all the same: a cup left at the face is worse. The user's boxes
+        are dropped however it ends (a Stop, a failed take-back): never carried into the next action. A failure is
+        raised as "cancel sip; then taking it back" (_back_at_hold: not back at drink_hold)."""
+        from rammp_drinking import actions
+        from rammp_feeding import scene
+        from rammp_feeding.arm import MoveError
+        try:
+            has_boxes = actions.user_boxes_from_last_mouth(arm) or scene.user_mouth() is not None
+            swung = actions.back_along_swing(arm)
+            if swung:
+                return
+            if swung is False:
+                log.warning("  [give_sip] Cancel sip mid-swing: not back along the swing (see above) -- back() instead")
+            want_boxes = bool(config.D().get("user_boxes", {}).get("use", True))
+            if want_boxes and not has_boxes and actions.at_user(arm):
+                log.warning("  [give_sip] Cancel sip near the user with no recent mouth: taken back by back() (its "
+                            "guarded back-off, then the swing's way or a plan) without the user's boxes")
+            actions.back(robot, arm, config.session().get("to_deliver"), say=say)
+        except MoveError as e2:
+            raise MoveError("cancel sip; then taking it back: %s" % e2) from e2
+        finally:
+            scene.measured_mouth(None)
+
     # ------------------------------------------------------------------ pick-up retry & sip choice
     @staticmethod
     def _pick_retryable(error: Exception, stage: str) -> bool:
@@ -507,7 +563,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Cancelled:
                 raise
             except Exception as e:  # noqa: BLE001
-                if not (C["use"] and getattr(ui, "connected", False) and not self._holding() and self._pick_retryable(e, stage())):
+                if not (self._panels() and C["use"] and getattr(ui, "connected", False) and not self._holding()
+                        and self._pick_retryable(e, stage())):
                     raise
                 tries += 1
                 code, _ = CODES.get(stage(), ("pickup_failed", False))
@@ -622,6 +679,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         tapped for timeout_s: "put_down" (the cup is not left in the gripper with nobody choosing). No UI
         (ui.connected False): "sip" before the first sip (as before the choice), else None. Stop: Cancelled."""
         buttons = [RETRY_BUTTON if last == "failed" else ANOTHER_BUTTON if last else SIP_BUTTON, PUT_DOWN_BUTTON]
+        if not self._panels():                               # (the "default" key: with #37's panels only)
+            buttons = [{k: v for k, v in b.items() if k != "default"} for b in buttons]
         text = ui_text.sip_choice(last, failed)
         wait, start = RESEND_S, time.monotonic()
         pct = high_pct[0] if high_pct is not None else (0.05 if last is None else 0.95)

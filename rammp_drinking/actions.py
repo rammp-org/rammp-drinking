@@ -440,6 +440,63 @@ def back(robot, arm: Arm, way=None, say: Callable[[str], None] | None = None) ->
         carry(arm, captured("drink_hold"), "to drink_hold", short_way=True)
 
 
+def swing_to_deliver(arm: Arm) -> list:
+    """The swing from drink_hold to drink_deliver (carry), every joint path it sends to the arm kept as it is sent
+    (arm.swing_ran: [(points, tilt_cap)], in order) while the swing is under way: a Cancel sip mid-swing goes back along
+    the part already run (back_along_swing), with no mouth and no new plan. Ended at drink_deliver: arm.swing_ran is
+    None (the way back is the whole swing, session to_deliver)."""
+    ran: list = []
+    arm.swing_ran = ran
+    own = vars(arm).get("run")
+    run = arm.run
+
+    def recorded(path, label, *a, **kw):
+        ran.append(([[float(v) for v in p] for p in path], kw.get("tilt_cap")))
+        return run(path, label, *a, **kw)
+    arm.run = recorded
+    try:
+        out = carry(arm, captured("drink_deliver"), "to drink_deliver", short_way=True)
+    finally:
+        if own is None:
+            del arm.run
+        else:
+            arm.run = own
+    arm.swing_ran = None
+    return out
+
+
+def back_along_swing(arm: Arm, label: str = "back to drink_hold") -> bool | None:
+    """After a Cancel sip mid-swing (arm.swing_ran, swing_to_deliver's record): back to where the swing began
+    (drink_hold) along the part of it already run, reversed -- every joint back the way it turned, no mouth and no plan
+    needed -- timed again from rest as a carried path is (arm.time_path, carrying=True), and run by arm.retrace: the
+    whole way checked first against the carried cup, our boxes (the user's when set) and the floor, then run under the
+    free-space torque guard and the cup's tilt limit, as the normal take-back's retrace is. The record is used once.
+    None: no swing cut short in this sip (none began, or it ended at drink_deliver). True: back at drink_hold, or nothing
+    had moved yet. False: nothing moved -- the arm too far from the path run, or the check refused the way back."""
+    ran = getattr(arm, "swing_ran", None)
+    if ran is None:
+        return None
+    arm.swing_ran = None
+    path: list = []
+    if ran:
+        q = arm.q()
+        last, tilt_cap = ran[-1]
+        k = min(range(len(last)), key=lambda i: max_step(q, last[i])) if last else -1
+        for p in [p for r, _ in ran[:-1] for p in r] + last[:k + 1]:
+            if not path or max_step(path[-1], p) > 1e-6:
+                path.append(p)
+    if len(path) < 2:
+        log.info("    %-28s nothing of the swing ran: the cup still at drink_hold", label)
+        record.event("cancel_sip_back", how="nothing_moved")
+        return True
+    rev = path[::-1]
+    pts, durs = arm.time_path(rev, None, rev, label, carrying=True)
+    way = ([[float(v) for v in p] for p in pts][::-1], [float(d) for d in durs][::-1], tilt_cap, True)
+    ok = bool(arm.retrace(way, label))
+    record.event("cancel_sip_back", how="swing_retraced" if ok else "refused", points=len(path))
+    return ok
+
+
 def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = None, wait_open: bool | None = None,
              open_timeout_s: float | None = None, pre_approach_wait_s: float | None = None,
              start_at: str = "", stop_after: str = "", fingers: Callable[[], float | None] | None = None,
@@ -472,6 +529,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     wait_s = float(dl.get("pre_approach_wait_s", 0.0)) if pre_approach_wait_s is None else float(pre_approach_wait_s)
     way = s.get("to_deliver")
     mouth = None
+    arm.swing_ran = None                                 # (no swing of this sip yet: back_along_swing has nothing)
     say_back = lambda text: step("back", 0.85, text)
 
     if "swing" in run:
@@ -484,7 +542,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             s["to_deliver"] = None
             save_session(s)
         user_boxes_from_last_mouth(arm)
-        carry(arm, captured("drink_deliver"), "to drink_deliver", short_way=True)
+        swing_to_deliver(arm)
         way = arm.last_run
         s["to_deliver"] = way
         save_session(s)

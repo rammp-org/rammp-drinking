@@ -30,7 +30,7 @@ DEFAULT_WIN_M = (0.06, 0.04)                # fallback [height, width] when wind
 
 def on() -> bool:
     V = D().get("wrist_view", None) or {}
-    return bool(V.get("use", True))
+    return bool(V.get("use", False))
 
 
 def image_msg(rgb: np.ndarray):
