@@ -425,6 +425,27 @@ class CancelSipBackTests(unittest.TestCase):
         self.scene.measured_mouth(None)
         self.last_mouth.unlink(missing_ok=True)
 
+    def modelled(self, arm):
+        """The fake arm with the arm's real model, tool and a held cup (#38's user-box check reads them)."""
+        from cup_robot import CupRobot, CupScene
+        from rammp_drinking.handle import Handle
+        from rammp_drinking.mug import Mug
+        from rammp_feeding.arm import Arm
+        sc = CupScene()
+        robot = CupRobot(sc, self.hold)
+        h = Handle(np.asarray(sc.handle_p, float), np.asarray(sc.handle_R, float))
+        real = Arm(robot, kin=robot.kin, held=Mug(h, sc.table_z, kin=robot.kin))
+        arm.kin, arm.tool, arm.held = real.kin, real.tool, real.held
+        return arm
+
+    def fresh_mouth(self, arm, ahead_m=0.30):
+        """A last mouth measured just now, ahead_m in front of drink_deliver's tool (0: right at it)."""
+        import time as _time
+        from rammp_feeding.geometry import axis
+        Te, Re = arm.tool(self.deliver)
+        m = Te + ahead_m * axis(Re)
+        self.last_mouth.write_text(json.dumps({"mouth": [float(v) for v in m], "t": _time.time()}))
+
     def sip(self, arm, after_swing=None):
         """give_sip as far as its swing (actions.swing_to_deliver), then what engine.do_sip does on CancelSip."""
         def sip():
@@ -481,10 +502,8 @@ class CancelSipBackTests(unittest.TestCase):
             self.assertIsNone(self.scene.user_mouth())
 
     def test_cancel_after_the_swing_with_a_fresh_mouth_takes_the_normal_way_back_with_the_users_boxes(self):
-        import time as _time
-        self.last_mouth.write_text(json.dumps({"mouth": [0.1, 0.5, 0.6], "t": _time.time()}))
-        arm = SwingArm(self.hold)
-        arm.tool = lambda q=None: (np.zeros(3), np.eye(3))
+        arm = self.modelled(SwingArm(self.hold))
+        self.fresh_mouth(arm)
 
         def look():                                          # Cancel sip during the look
             raise self.CancelSip()
@@ -508,10 +527,8 @@ class CancelSipBackTests(unittest.TestCase):
         self.assertIsNone(self.scene.user_mouth())
 
     def test_stop_during_the_way_back_stops_at_once_and_drops_the_users_boxes(self):
-        import time as _time
-        self.last_mouth.write_text(json.dumps({"mouth": [0.1, 0.5, 0.6], "t": _time.time()}))
-        arm = SwingArm(self.hold, cancel_at=20, cancel_with=self.CancelSip)
-        arm.tool = lambda q=None: (np.zeros(3), np.eye(3))
+        arm = self.modelled(SwingArm(self.hold, cancel_at=20, cancel_with=self.CancelSip))
+        self.fresh_mouth(arm)
         runs = arm.run
 
         def run(path, label, **kw):                          # Stop tapped on the way back
@@ -538,6 +555,45 @@ class CancelSipBackTests(unittest.TestCase):
             self.assertEqual(self.sip(arm)(), 8)
         self.assertEqual((len(arm.retraced), self.backs), (1, []))
         self.assertLess(max(abs(a - b) for a, b in zip(arm.qv, self.hold)), 1e-6)
+
+    def test_with_the_real_user_box_check_an_overlapping_fresh_mouth_does_not_stop_the_way_back(self):
+        """#38's user_boxes_from_last_mouth (real, on the arm's model) raises when the last mouth's boxes overlap
+        drink_deliver: a look that saved a mouth right at drink_deliver, then Cancel sip. The cup is taken back all the
+        same (back(), the swing's way), the boxes kept in the world for it, dropped after."""
+        from rammp_feeding.arm import MoveError
+        arm = self.modelled(SwingArm(self.hold))
+        self.fresh_mouth(arm, ahead_m=0.0)
+        with self.assertRaises(MoveError):                   # (the check itself, as the next swing would meet it)
+            self.actions.user_boxes_from_last_mouth(arm)
+        self.scene.measured_mouth(None)
+        self.last_mouth.unlink()
+
+        def look():                                          # the look saves a mouth at drink_deliver, then Cancel sip
+            self.fresh_mouth(arm, ahead_m=0.0)
+            raise self.CancelSip()
+        with mock.patch.object(self.actions, "back", side_effect=self.fake_back), \
+                mock.patch.object(config, "session", return_value={"to_deliver": "the swing's way"}), \
+                self.assertLogs("rammp", "WARNING") as logs:
+            self.assertEqual(self.sip(arm, after_swing=look)(), 8)
+        self.assertEqual(self.backs, [("the swing's way", True)])
+        self.assertTrue(any("overlaps drink_deliver" in m and "taken back all the same" in m for m in logs.output))
+        self.assertIsNone(self.scene.user_mouth())
+
+    def test_with_the_real_user_box_check_mid_swing_the_swing_is_retraced(self):
+        """The same overlap met by Cancel sip mid-swing: back along the swing run so far, no plan."""
+        arm = self.modelled(SwingArm(self.hold, cancel_at=15, cancel_with=self.CancelSip))
+        runs = arm.run
+
+        def run(path, label, **kw):                          # the mouth saved (by feeding's look) as the swing runs
+            if label == "to drink_deliver":
+                self.fresh_mouth(arm, ahead_m=0.0)
+            return runs(path, label, **kw)
+        arm.run = run
+        with mock.patch.object(self.actions, "back", side_effect=self.fake_back), self.assertLogs("rammp", "WARNING"):
+            self.assertEqual(self.sip(arm)(), 8)
+        self.assertEqual((len(arm.retraced), self.backs), (1, []))
+        self.assertLess(max(abs(a - b) for a, b in zip(arm.qv, self.hold)), 1e-6)
+        self.assertIsNone(self.scene.user_mouth())
 
     def test_a_failed_way_back_is_not_read_as_back_at_drink_hold(self):
         from rammp_feeding.arm import MoveError
