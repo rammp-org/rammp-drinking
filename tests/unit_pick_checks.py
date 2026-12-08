@@ -222,6 +222,27 @@ class CentreFrame(unittest.TestCase):
         self.assertIn("not the handle's two posts", info["why"])
         self.assertIsNone(self.frame(0.0, colour=(200, 60, 30))[0])  # (red is not the handle's blue)
 
+    def test_background_blue_object_outside_posts_is_ignored(self):
+        h = nominal()
+        h = Handle(np.array([0.6, 0.1, 0.25]), h.R)
+        T = h.p + h.R[:, 2] * 0.145
+        R = grasp_poses(h)["pre"][1]
+        o = T + R @ np.array([0.0, 0.06, -0.10])
+        Rc = R
+        rgb = np.full((self.I.height, self.I.width, 3), 120, np.uint8)
+        vv, uu = np.mgrid[0:self.I.height, 0:self.I.width]
+        d = np.stack([(uu - self.I.cx) / self.I.fx, (vv - self.I.cy) / self.I.fy, np.ones_like(uu, float)], -1) @ Rc.T
+        t = ((h.p - o) @ h.R[:, 2]) / (d @ h.R[:, 2])
+        p = o + t[..., None] * d - h.p
+        a, b = p @ h.R[:, 0], np.abs(p @ h.R[:, 1])
+        rgb[(np.abs(a) < 0.05) & (b > 0.032) & (b < 0.045)] = (30, 60, 200)
+        # Paint a blue bowl far to the left of the left post (should not hijack left post)
+        rgb[(np.abs(a) < 0.05) & ((p @ h.R[:, 1]) > 0.075) & ((p @ h.R[:, 1]) < 0.14)] = (30, 60, 200)
+        err, info = pick_checks.centre_error(rgb, o, Rc, self.I, h, T, R)
+        self.assertAlmostEqual(err, 0.0, delta=0.0003)
+        self.assertAlmostEqual(info["window_mm"], 64.0, delta=1.5)
+        self.assertGreaterEqual(len(info["runs_px"]), 3)
+
 
 class CentreOnTheArm(unittest.TestCase):
     """drinking.grasp.centre_check in pick_up on tests/cup_robot.py (its wrist camera rendered, the posts painted)."""

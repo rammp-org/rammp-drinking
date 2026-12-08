@@ -362,9 +362,9 @@ def nominal_handle(xy, turn_deg: float = 0.0):
 
 def pickable(arm, xy, q0=None) -> bool:
     """An arm shape reaches in front of a handle at a cup standing at xy (trying reach_turns_deg, default 0 / -20 / +20
-    deg): the pick's own check (pick_checks.arm_shape, the roomiest at least grasp.min_limit_margin_deg) -- where it
-    finds none for any nominal turn the pick would refuse after the look ("in front of the handle is out of the arm's
-    reach")."""
+    deg): the pick's own check (pick_checks.arm_shape, stopping on the first chain keeping grasp.min_limit_margin_deg)
+    -- where it finds none for any nominal turn the pick would refuse after the look ("in front of the handle is out of
+    the arm's reach")."""
     from rammp_drinking import pick_checks
     from rammp_drinking.handle import grasp_poses
     G = D().grasp
@@ -373,11 +373,13 @@ def pickable(arm, xy, q0=None) -> bool:
     seed_q0 = list(q0) if q0 is not None else list(q_gaze)
     extra_seeds = [list(q_gaze), *[list(s) for s in (G.get("ik_seeds_deg", None) or [])]]
     turns = _g("reach_turns_deg", [0.0, -20.0, 20.0]) or [0.0]
+    floor_deg = float(G.min_limit_margin_deg)
+    n_rand = min(12, int(A["seeds"]))                        # boolean reachability check: stop on first chain >= floor
     for turn_deg in turns:
         P = grasp_poses(nominal_handle(xy, turn_deg=float(turn_deg)))
         q, _ = pick_checks.arm_shape(arm, P, float(G.rise_m), seed_q0, extra_seeds,
-                                     float(A["min_margin_deg"]), float(G.min_limit_margin_deg),
-                                     n_random=int(A["seeds"]), spread_deg=float(A["spread_deg"]))
+                                     floor_deg, floor_deg,
+                                     n_random=n_rand, spread_deg=float(A["spread_deg"]))
         if q is not None:
             return True
     return False
