@@ -31,26 +31,50 @@ drinking:
                                 # is outside the cylinder, carried as spheres this thick (+ padding_m) in every check and
                                 # in the stand's growth (null: no straw outside the cylinder)
   gaze_from_selection:          # the look at the cup computed from the cup the user tapped (rammp_drinking/gaze.py): the
-                                # orchestrator's world state at the activate before the goal (the stack's tracker,
-                                # rammp-perception odom3d; rammp_feeding.selection), the tool at the cup's x/y (at the
-                                # handle's height over the table) + offset_m in the captured drink_gaze's orientation.
-                                # The handle finder stays the measurement. Every doubt -- no fresh tapped cup, too far
-                                # from where drink_gaze looks, no IK, the planner's refusal, no handle found from there --
-                                # is the captured drink_gaze, in the same action, said in the log
+                                # orchestrator's world state read afresh at every look (/rammp_orchestrator/
+                                # get_world_state; the activate's snapshot where it does not answer), the tool at the
+                                # cup's x/y (at the handle's height over the table) + offset_m in the captured
+                                # drink_gaze's orientation -- the same view anywhere the IK reaches. The handle finder
+                                # stays the measurement. A tapped cup the tracker placed is never left for drink_gaze
+                                # (captured_fallback); drink_gaze only with no tracked place at all, said before moving
     use: true                   # ON since 0.2.24 (the owner: object places from the tracker, a fixed look pose only
                                 # the fallback; 2026-12-08 trial 21 ran with it off and every pick went to drink_gaze,
                                 # unsaid). 2026-12-07: seven "drink cup" tracks, none on the real cup, ids re-born
                                 # within two minutes -- each such doubt is drink_gaze, in the log and on the screen
     classes: [drink cup, cup, mug]   # the tracker's perception_class(es) for the cup
-    max_age_s: 3.0              # the tapped track last seen (VISIBLE) within this of the activate, else ...
-    nearest_m: 0.10             # ... the nearest fresh cup track within this of where it was (ids re-born)
-    max_kept_s: 20.0            # the activate's snapshot itself no older than this at the gaze (a goal with no activate)
+    max_age_s: 3.0              # the tapped track last seen (VISIBLE) within this of now, else ...
+    nearest_m: 0.10             # ... the nearest fresh cup track within this of where it was (ids re-born), else ...
+    moved_m: 0.25               # ... the only fresh cup track within this (moved when the retry asked to move it)
+    max_kept_s: 20.0            # the activate's tap at most this old at the goal's START (a retry in the goal: any age)
     front_bias_frac: 0.5        # the tracker's box is fitted to the cup's front: its centre moved this x the radius away
                                 # from the scene camera, level
     offset_m: [-0.24, -0.015, 0.24]   # the tool from the aim point (Snorlax 2026-12-07: from the handle, the handle found
-                                # at SAM3 0.89): about 0.27 m back toward the arm, 0.32 m above, looking down 45 deg
-    max_from_captured_m: 0.30   # the aim at most this far (level) from where the captured drink_gaze looks (its tool -
-                                # offset_m): a track farther off is not this site's cup
+                                # at SAM3 0.89): about 0.27 m back toward the arm, 0.32 m above, looking down 45 deg.
+                                # 2026-12-08, Snorlax's model: the cup at the same pixel, 0.38-0.57 m away, wherever the
+                                # IK reaches (x 0.45-0.70, y -0.10..0.45)
+    reach_m: [0.30, 0.95]       # the cup's distance (level) from the arm's base: outside, refused before moving (the
+                                # tracker's sanity bound; max_from_captured_m, 0.30 until 0.2.26, is gone: it sent the
+                                # arm 40 cm from the tapped cup to drink_gaze on 2026-12-08)
+    reach_check: true           # before moving: an arm shape reaches in front of a handle at the cup facing you (the
+                                # pick's own grasp.arm_shape check), else refused with which way to move the cup
+    captured_fallback: false    # the captured drink_gaze after a tapped cup the tracker placed (no view of it, the
+                                # planner's refusal, no handle from every look round it). false: the action ends there,
+                                # the arm by the cup, the failure saying how many views (the owner 2026-12-08)
+    min_height_frac: 0.4        # the tracked box at least this x drinking.mug.height_m high, else "that doesn't look
+                                # like the cup: it is too short", before moving (2026-12-08's taps: 62-106 mm boxes
+                                # against the 226 mm cup). null: no check
+    holder_m: 0.075             # the tracked centre this close to rammp_feeding's fork holder: the holder, not the cup
+    retry:                      # no handle from the computed look: more looks round the tracked cup, each re-centred
+      use: true                 # on the cup's body (SAM3 on cup_prompts within recentre_max_m of the tracker's place)
+      looks: 3                  # at most this many more: higher (wider_scale x offset_m), then from either side
+      max_s: 30.0               # (side_deg about the vertical through the cup) -- each a planned move, said on the
+      wider_scale: 1.3          # screen -- within max_s
+      side_deg: 40.0
+      recentre_max_m: 0.12
+      cup_prompts: [white cup, cup, mug, tumbler]
+      cup_score: 0.3
+    words: {plus_x: farther from you, minus_x: nearer to you, plus_y: to your left, minus_y: to your right}
+                                # the base frame's directions as the user hears them (Snorlax: +y is the user's left)
   handle:                       # finding the cup's handle: the wrist camera from drink_gaze, SAM3's mask, the depth under it
     prompts: [blue handle, blue cup handle, blue mug handle, cup handle, mug handle]   # SAM3's words for it (the demo
                                 # cup: a white tumbler with black straps and a blue handle -- the colour first): the

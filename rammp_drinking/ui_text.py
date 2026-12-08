@@ -107,6 +107,16 @@ WORDS = {
 # Drinking's own failures, by what the raw message says (actions.py, handle.py): (pattern, what happened, what to do).
 # The first match wins; more exact than the code's words. (The words only: the source never comes from the message.)
 OWN = (
+    (r"the tracker gave no place for the tapped cup", "I couldn't find the cup you tapped: the object tracker had no "
+     "place for it, and it wasn't at its usual place either.", "Tap the cup on the screen again, then try again."),
+    (r"no handle seen from \d+ views round the tapped cup", "I couldn't see the cup's handle from {n} views around the "
+     "cup you tapped.", "Turn the cup so its blue handle faces the arm, then try again."),
+    (r"doesn't look like the cup: it is too short", "That doesn't look like the cup: it is too short. Nothing moved.",
+     "Tap the cup itself on the screen; if it is hidden, move it into clear view, then try again."),
+    (r"doesn't look like the cup: it is the fork's holder", "That looks like the fork's holder, not the cup. Nothing "
+     "moved.", "Tap the cup itself on the screen; if it stands against the holder, move it away, then try again."),
+    (r"out of the arm's reach for a pick", "The cup you tapped is out of the arm's reach for a pick. Nothing moved.",
+     "Move the cup nearer the front of the arm, then try again."),     # (failure(): the raw message's own Move)
     (r"missed the handle", "I missed the cup handle.", "Check the cup stands with its handle facing the arm, then try "
      "again."),
     (r"not seated in the handle \(too deep\)", "The fingers went too far into the cup handle.",
@@ -298,7 +308,12 @@ def state_line(stage, moved=None, held=False, near_user=None, extra=None) -> str
 
 
 def _own(raw):
-    return next(((r, t) for p, r, t in OWN if re.search(p, raw)), None)
+    """(what happened, what to do) for the raw message, {n} filled with the number of views it names."""
+    got = next(((r, t) for p, r, t in OWN if re.search(p, raw)), None)
+    if got and "{n}" in got[0]:
+        m = re.search(r"from (\d+) views", raw)
+        got = (got[0].replace("{n}", m.group(1) if m else "several"), got[1])
+    return got
 
 
 def failure(error_code, message, held=False, moved=True, near_user=None, stage=None, error=None, source=None):

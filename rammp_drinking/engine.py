@@ -43,6 +43,19 @@ CODES = {"gaze": ("pickup_failed", False), "find": ("cup_not_found", True), "gra
          "home": ("move_failed", False)}
 
 
+def _pick_record():
+    """The pick's folder in this run's record (each look's frames, depth and SAM3 masks: 2026-12-08's no-handle picks
+    left none to look at), None with the record off. In the session's own folder: never record.stage, whose
+    latest_bite() would take the last meal's bite (runs/latest) in a drink run."""
+    from rammp_feeding import record
+    d = record.here()
+    if d is None:
+        return None
+    d = d / "pick"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
 # the run record's folder per action: the CLI command's name (rammp kit eval drink reads drink_<command>)
 RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_down", "drink": "drink"}
 
@@ -204,6 +217,16 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         self._mock_holding = False                           # (mock: no state written)
         self._said_holding = None                            # what this run last wrote to gripper.holding (_sync_held)
         self._carry = None                                   # active _SipPress panel during carry/mouth
+        self._world_client = None                            # the orchestrator's world state now (gaze.locate)
+        try:
+            from rclpy.callback_groups import ReentrantCallbackGroup
+            from rammp_orchestrator_interfaces.srv import GetWorldState
+            from capability_engine.engine import ORCHESTRATOR
+            self._world_client = self.create_client(GetWorldState, "%s/get_world_state" % ORCHESTRATOR,
+                                                    callback_group=ReentrantCallbackGroup())
+        except Exception as e:  # noqa: BLE001                  (older interfaces: the activate's snapshot only)
+            log.info("  the orchestrator's get_world_state is not available here (%s): the tapped cup from the "
+                     "activate's snapshot only", e)
 
     def _holding(self) -> bool:
         return self._mock_holding if self.mock else bool(config.session().get("holding"))
@@ -260,15 +283,38 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         return bool(((config.D().get("sip", None) or {}).get("panel", None) or {}).get("use", False))
 
     def execute(self, action_id, params, ctx):
-        """Run the action and log its duration + outcome (mirrors rammp_feeding.Feeding.execute)."""
+        """Run the action and log its duration + outcome (mirrors rammp_feeding.Feeding.execute). The look at the cup
+        reads the orchestrator's world state afresh at every look of this goal (gaze.bind)."""
+        from rammp_drinking import gaze
         t0 = time.time()
+        gaze.bind(lambda: self._world_now(ctx), t0)
         try:
             result = self._execute(action_id, params, ctx)
         except BaseException as e:
             self._returned(action_id, t0, "raised %s: %s" % (type(e).__name__, e))
             raise
+        finally:
+            gaze.unbind()
         self._returned(action_id, t0, "returned %s" % (result,))
         return result
+
+    def _world_now(self, ctx, timeout_s: float = 2.0) -> dict | None:
+        """The orchestrator's world state now (/rammp_orchestrator/get_world_state: the same snapshot an activate
+        carries, its objects the tracker's latest), or None: standalone, no such service, no answer in timeout_s."""
+        import json
+        from capability_engine.arm import wait_until
+        client = self._world_client
+        if client is None or not getattr(self, "orchestrated", True):
+            return None
+        if not wait_until(client.service_is_ready, timeout_s, ctx):
+            log.info("  the orchestrator's get_world_state did not answer: the tapped cup from the activate's snapshot")
+            return None
+        from rammp_orchestrator_interfaces.srv import GetWorldState
+        future = client.call_async(GetWorldState.Request())
+        if not wait_until(future.done, timeout_s, ctx) or future.result() is None:
+            log.info("  the orchestrator's get_world_state timed out: the tapped cup from the activate's snapshot")
+            return None
+        return json.loads(future.result().snapshot_json or "{}")
 
     def _require_session(self, action_id: str) -> None:
         """Orchestrated with an all-zero session token: panels would be skipped, so fail fast before moving."""
@@ -390,7 +436,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 step(name, scaled, message)
 
             try:
-                return actions.pick_up(robot, arm, grip, pick_step,
+                return actions.pick_up(robot, arm, grip, pick_step, out=_pick_record(),
                                        on_handle=(view.aim if view is not None else None))
             finally:
                 if view is not None:

@@ -99,30 +99,109 @@ def out_of_handle(arm: Arm, h: Handle, down: bool = True, at_pre: Callable[[], N
                  inside=("cup",))
 
 
-GAZE_FALLBACK_SAID = "Looking for the cup at its usual place: no tracked position for it"
+GAZE_FALLBACK_SAID = "No tracked position for the cup you tapped: looking at the cup's usual place"
+NOT_WHERE_TAPPED_SAID = "The cup was not found where it was tapped: looking at its usual place"
+OWN_BOXES = ("fork_standing", "fork_stand")   # (our own boxes a start may lie in: rise_off_own)
+
+
+def _own_hits(message: str) -> list[tuple[str, float]]:
+    """The planner's start-state refusal naming our own boxes ("[start collides with drinking_fork_standing (56 mm)]",
+    the update_scene prefix stripped as rammp_feeding's start_collision strips it): [(name, mm)]; [] when it names any
+    other box (the chair, the user: never ours to step out of) or none."""
+    from rammp_feeding.arm import start_collision
+    U = cfg.planner.get("update_scene", None) or {}
+    prefix = str(U.get("prefix", "") or "")
+    hits = []
+    for name, mm in start_collision(message):
+        if prefix and name.startswith(prefix):
+            name = name[len(prefix):]
+        if name not in OWN_BOXES:
+            return []
+        hits.append((name, float(mm)))
+    return hits
+
+
+def rise_off_own(arm: Arm, e: Exception, cap_m: float = 0.15) -> bool:
+    """A plan refused for its start inside drinking's own stand boxes (the fork standing in its holder, the holder):
+    the empty gripper straight up by the deepest hit + 30 mm (at most cap_m), our checks on, and True (plan once more);
+    any other refusal, False. 2026-12-08 03:09: a drink started with the arm 56 mm inside drinking_fork_standing (an
+    e-stop and driver faults in the minute before; feeding leaves the gripper over the holder after a put-back) and
+    every move from there was refused -- rammp_feeding's start_escape takes only the chair's and the user's layers."""
+    hits = _own_hits(str(e))
+    if not hits:
+        return False
+    mm = max(m for _, m in hits)
+    rise = min(cap_m, (mm + 30.0) / 1000.0)
+    T, R = arm.tool()
+    log.info("    the start inside our own %s (%.0f mm): %.0f mm straight up, then planned again",
+             ", ".join(n for n, _ in hits), mm, 1000 * rise)
+    try:
+        arm.straight(T + np.array([0.0, 0.0, rise]), R, float(D().grasp.lift_mps), "up, clear of the fork's stand",
+                     inside=("stand", *OWN_BOXES))
+    except MoveError as e2:
+        if "not moving" not in str(e2):                  # (refused before it moved: the planner's refusal stands)
+            raise
+        log.info("    no straight way up from here (%s): the planner's refusal stands", e2)
+        return False
+    record.event("rise_off_own", risen_m=round(rise, 3), hits=hits, why=str(e)[:300])
+    return True
+
+
+def _travel(arm: Arm, goal, label: str, **kw) -> None:
+    """arm.travel, once more after a start inside our own stand boxes is stepped out of (rise_off_own)."""
+    try:
+        arm.travel(goal, label, **kw)
+    except PlanError as e:
+        if not rise_off_own(arm, e):
+            raise
+        arm.travel(goal, label, **kw)
+
+
+def _captured_fallback() -> bool:
+    """drinking.gaze_from_selection.captured_fallback (off): the captured drink_gaze after a tapped cup the tracker
+    placed (no view of it, the planner's refusal, no handle from every look round it). Off: never -- the arm does not
+    leave the tapped cup for a fixed pose (the owner, 2026-12-08: "it looks where I tap for a second then runs way to
+    the left ... to where I remember a hardcoded pose going"); drink_gaze only with no tracked position at all, said
+    on the screen before the arm moves."""
+    return bool(cfg.get("drinking.gaze_from_selection.captured_fallback", False))
 
 
 def _to_gaze(robot, arm: Arm, step: Step | None = None) -> dict:
-    """The arm to the look at the cup: computed from the tapped cup where drinking.gaze_from_selection is on and it can
-    be (gaze.plan), else -- and where the planner refuses the computed one -- the captured drink_gaze. -> the session's
-    record of which (source, and the tapped cup's instance and x/y when computed). The captured drink_gaze is a
-    fallback and says so whichever the reason, the switch off included: in the log, as an event and on the screen
-    (step; 2026-12-08 trial 21 went to drink_gaze on every pick with nothing said, the switch absent from the site)."""
+    """The arm to the look at the cup: computed from the tapped cup where drinking.gaze_from_selection is on and the
+    tracker places it (gaze.plan). The captured drink_gaze only where there is no tracked position at all (or the switch
+    off), said on the screen BEFORE the arm moves; for a cup the tracker placed, no view of it or the planner's refusal
+    is an error here (drink_gaze only with gaze_from_selection.captured_fallback). A tracked object that cannot be the
+    cup (too short, the fork's holder) or a cup out of the arm's reach for a pick: refused before anything moves.
+    -> the session's record of which (source, and the tapped cup's instance and x/y when computed)."""
     from rammp_drinking import gaze
-    from rammp_feeding.arm import PlanError
+    tracker = False
     if gaze.on():
         g = gaze.plan(robot, arm)
+        if "not_cup" in g:
+            raise raised_by("orchestrator", MoveError)("REFUSED, nothing moved: %s" % g["not_cup"])
+        if "refuse" in g:
+            raise raised_by("engine_check", MoveError)("REFUSED, nothing moved: %s" % g["refuse"])
         if "q" in g:
             try:
-                arm.travel(g["q"], "to look at the tapped cup", pose=True)
+                _travel(arm, g["q"], "to look at the tapped cup", pose=True)
                 return dict(source="selection", instance_id=g["cup"]["instance_id"], cup_xy=g["cup"]["xy"],
-                            aim=g["aim"])
+                            aim=g["aim"], tracked=g["cup"].get("source", "tap"))
             except PlanError as e:                       # (refused before anything moved; a stop mid-way is raised)
-                log.info("  the look at the tapped cup refused (%s): the captured drink_gaze instead", e)
+                if not _captured_fallback():
+                    raise
+                log.info("  the look at the tapped cup refused (%s): the captured drink_gaze instead "
+                         "(gaze_from_selection.captured_fallback)", e)
                 record.event("gaze_source", source="captured", why="the planner: %s" % e)
                 why = "the planner: %s" % e
         else:
             why = g["none"]
+            tracker = "cup" not in g and not why.startswith(("no selection kept", "no object tapped"))
+            #                                              (no place from the tracker for a tap: not the IK)
+            if "cup" in g and not _captured_fallback():  # (placed by the tracker, no view of it the arm reaches)
+                raise raised_by("engine_check", MoveError)(
+                    "REFUSED, nothing moved: no view of the tapped cup the arm can reach (%s) -- the cup may be out "
+                    "of the arm's reach for a pick; %s" % (why, gaze._move_words(
+                        g["cup"]["xy"], gaze.captured_aim(arm)[:2], None)))
     else:
         why = "drinking.gaze_from_selection.use false"
         tapped = gaze.tapped()
@@ -131,8 +210,91 @@ def _to_gaze(robot, arm: Arm, step: Step | None = None) -> dict:
         record.event("gaze_source", source="captured", why=why, tapped=tapped)
     if step is not None:
         step("gaze", 0.06, GAZE_FALLBACK_SAID)
-    arm.travel(captured("drink_gaze"), "to drink_gaze", pose=True)   # (its pose: the planner picks the arm's shape)
-    return dict(source="captured", why=why)
+    _travel(arm, captured("drink_gaze"), "to drink_gaze", pose=True)   # (its pose: the planner picks the arm's shape)
+    return dict(source="captured", why=why, **({"tracker_none": True} if tracker else {}))
+
+
+def _look_dir(out: Path | None, n: int, name: str) -> Path | None:
+    """Each look's frames, depth and SAM3 masks in their own folder of the pick's record (a retry's too)."""
+    if out is None:
+        return None
+    d = Path(out) / ("%s_look%d_%s" % (time.strftime("%H%M%S"), n, name))
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _find_handle(robot, arm: Arm, s: dict, step: Step, out: Path | None) -> Handle:
+    """The handle from the look the arm is at; from a computed look and not found: more looks round the tracked cup
+    (gaze.retry_looks: re-centred on the cup's body, higher, either side; each a planned move, said on the screen).
+    None of them: an error naming how many views, the arm left by the cup (drinking.gaze_from_selection.
+    captured_fallback: the captured drink_gaze then, said as the cup not found where it was tapped). Every look's
+    frames recorded (out). From drink_gaze with no tracked place for a tapped cup: the error names the tracker."""
+    from rammp_drinking import gaze
+    g = s.get("gaze") or {}
+    misses = []
+    try:
+        return find(robot, arm, _look_dir(out, 1, "computed" if g.get("source") == "selection" else "drink_gaze"))
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == "Cancelled" or g.get("source") != "selection":
+            if g.get("tracker_none") and type(e).__name__ != "Cancelled":
+                raise raised_by("orchestrator", RuntimeError)(
+                    "no handle at the cup's usual place, and the tracker gave no place for the tapped cup (%s): %s"
+                    % (g["why"], e)) from e
+            raise
+        misses.append("the computed look: %s" % e)
+        log.info("  no handle from the look at the tapped cup (%s): looking again round the tracked cup", e)
+        record.event("gaze_retry", look="computed", why=str(e))
+    t_end = time.time() + float(gaze._retry()["max_s"])
+    n = 1
+    for look in gaze.retry_looks(robot, arm, g, t_end):
+        step("find", 0.2, look["said"])
+        try:
+            _travel(arm, look["q"], look["label"], pose=True)
+        except PlanError as e:                           # (refused before anything moved)
+            misses.append("%s: the planner refused (%s)" % (look["name"], e))
+            log.info("    the look %s refused by the planner (%s)", look["name"], e)
+            continue
+        n += 1
+        try:
+            h = find(robot, arm, _look_dir(out, n, look["name"]))
+        except Exception as e:  # noqa: BLE001
+            if type(e).__name__ == "Cancelled":
+                raise
+            misses.append("%s: %s" % (look["name"], e))
+            log.info("    no handle from the look %s (%s)", look["name"], e)
+            record.event("gaze_retry", look=look["name"], why=str(e), aim=look["aim"])
+            continue
+        s["gaze"] = dict(g, look=look["name"], looks=n, aim=look["aim"])
+        s["to_gaze"] = arm.last_run
+        save_session(s)
+        log.info("  the handle found from the look %s (view %d)", look["name"], n)
+        record.event("gaze_retry", look=look["name"], found=True, aim=look["aim"])
+        return h
+    where = "(%s at (%.3f, %.3f))" % (g.get("instance_id"), *(g.get("cup_xy") or (float("nan"), float("nan"))))
+    if not _captured_fallback():
+        record.event("gaze_source", source="none", why="no handle from %d view(s) round the tapped cup: %s"
+                     % (n, "; ".join(misses)))
+        raise raised_by("camera", RuntimeError)(
+            "no handle seen from %d views round the tapped cup %s; the arm stays by the cup "
+            "(drinking.gaze_from_selection.captured_fallback off): %s" % (n, where, "; ".join(misses)))
+    log.info("  no handle from %d view(s) round the tapped cup: the captured drink_gaze instead "
+             "(gaze_from_selection.captured_fallback)", n)
+    record.event("gaze_source", source="captured", why="no handle from %d view(s) round the tapped cup: %s"
+                 % (n, "; ".join(misses)))
+    step("find", 0.2, NOT_WHERE_TAPPED_SAID)
+    _travel(arm, captured("drink_gaze"), "to drink_gaze", pose=True)
+    s["gaze"] = dict(g, source="captured", fell_back="no handle from %d view(s) round the tapped cup: %s" % (
+        n, "; ".join(misses)), looks=n)
+    s["to_gaze"] = arm.last_run
+    save_session(s)
+    try:
+        return find(robot, arm, _look_dir(out, n + 1, "drink_gaze"))
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == "Cancelled":
+            raise
+        raise raised_by("camera", RuntimeError)(
+            "no handle seen from %d views round the tapped cup %s nor from its usual place: %s; drink_gaze: %s"
+            % (n, where, "; ".join(misses), e)) from e
 
 
 def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step, out: Path | None = None,
@@ -152,19 +314,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         save_session(s)
     if "find" in run:
         step("find", 0.2, "Finding the cup's handle")
-        try:
-            h = find(robot, arm, out)
-        except Exception as e:  # noqa: BLE001
-            if (s.get("gaze") or {}).get("source") != "selection":
-                raise
-            log.info("  no handle from the look at the tapped cup (%s): the captured drink_gaze instead", e)
-            record.event("gaze_source", source="captured", why="the handle finder from the computed look: %s" % e)
-            step("find", 0.2, "Looking for the cup at its usual place: its handle not seen from where it was tracked")
-            arm.travel(captured("drink_gaze"), "to drink_gaze", pose=True)
-            s["gaze"] = dict(s["gaze"], source="captured", fell_back="no handle from the computed look: %s" % e)
-            s["to_gaze"] = arm.last_run
-            save_session(s)
-            h = find(robot, arm, out)
+        h = _find_handle(robot, arm, s, step, out)
         from rammp_drinking import gaze
         gaze.found(h, s.get("gaze") or {})
         if on_handle is not None:

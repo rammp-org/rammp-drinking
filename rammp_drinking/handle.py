@@ -235,12 +235,17 @@ def find(robot, arm, out: Path | None = None) -> Handle:
     W, uv, _ = world_points(arm.cam, arm, Dm, q)
     o, _ = scene.camera_pose(arm, q)
     best, why, face = None, "SAM3 found no handle (%s)" % ", ".join(H.prompts), None
+    whys: list[tuple[bool, str]] = []                    # (enough depth, why) per mask tried, best-scored first
     for d in sorted(dets, key=lambda d: -d.score):
+        if why and whys and whys[-1][1] is None:
+            whys[-1] = (whys[-1][0], why)
         pts = W[_in(d.mask, uv)]
         if len(pts):
             pts = pts[np.linalg.norm(pts - np.median(pts, 0), axis=1) < float(H.inlier_m)]
+        whys.append((len(pts) >= int(H.min_points), None))
+        tag = "SAM3 %r %.2f" % (d.label, d.score)
         if len(pts) < int(H.min_points):
-            why = "the handle's mask has %d depth points (at least %d)" % (len(pts), int(H.min_points))
+            why = "the handle's mask has %d depth points (at least %d; %s)" % (len(pts), int(H.min_points), tag)
             continue
         not_it = not_the_handle(pts, d.label)
         if not_it:
@@ -267,7 +272,7 @@ def find(robot, arm, out: Path | None = None) -> Handle:
                              R[:2, 2] @ (o - p)[:2] / max(1e-9, np.linalg.norm((o - p)[:2])), -1.0, 1.0))))
                 p = window(d.mask, arm, q, p, R, H.window_m)
             except ValueError as e:
-                why = str(e)
+                why = "%s (%s)" % (e, tag)
                 continue
             log.info("  the handle's window placed from its top bar and nearer post (%.0f x %.0f mm)",
                      *(1000 * float(v) for v in H.window_m))
@@ -279,6 +284,14 @@ def find(robot, arm, out: Path | None = None) -> Handle:
         from types import SimpleNamespace
         best._view = SimpleNamespace(mask=d.mask, q=q, window_m=H.get("window_m", None))
         break
+    if whys and whys[-1][1] is None:
+        whys[-1] = (whys[-1][0], why)
+    if best is None and len(whys) > 1:                   # (the best-scored mask with depth: its reason, not the last
+        first = next((w for ok, w in whys if ok), whys[0][1])   # mask's -- 2026-12-08: "2 depth points" hid a
+        why = "%s (the first of %d SAM3 masks; the others: %s)" % (    # 1839-point mask's failed window)
+            first, len(whys), "; ".join(w for _, w in whys if w != first))
+    if out is not None and dets:                         # (the masks, packed: what SAM3 saw, for the record)
+        record.save_npy(out, "masks.npy", np.packbits(np.stack([np.asarray(d.mask, bool) for d in dets]), axis=-1))
     record.save_json(out, "handle.json", dict(handle=None if best is None else best.to_json(), why=None if best else why,
                                               front_face=face if best is not None else None,
                                               detections=[dict(label=d.label, score=d.score, box=d.box) for d in dets]))
