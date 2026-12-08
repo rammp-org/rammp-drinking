@@ -174,6 +174,8 @@ def _arm_shape_batched(arm, bk, above, P, rise_m: float, q0: list[float], det_se
                        min_margin_deg: float, floor_deg: float, n_random: int, spread_deg: float,
                        rng, distinct_deg: float) -> tuple[list[float] | None, dict]:
     """Vectorized batched implementation of arm_shape using BatchKinematics."""
+    from rammp_feeding.config import cfg
+    max_travel = float(cfg.get("motion.free_space.max_joint_travel_deg", 200.0) or 200.0) - 10.0
     T_wps = [above[0], P["pre"][0], P["inside_bottom"][0], P["inside_top"][0], P["lifted"][0]]
     R_wps = [above[1], P["pre"][1], P["inside_bottom"][1], P["inside_top"][1], P["lifted"][1]]
     info = dict(solutions=0, tried=0, margin=None, step_deg=None, roomy=False)
@@ -190,16 +192,16 @@ def _arm_shape_batched(arm, bk, above, P, rise_m: float, q0: list[float], det_se
         return added
 
     def _check_roomy_batch(cand_indices: list[int]):
-        """Batch-evaluate candidates >= min_margin_deg nearest q0 first; return first exact >= min_margin_deg."""
+        """Batch-evaluate candidates >= min_margin_deg nearest q0 first (preferring <= max_travel)."""
         elig = [i for i in cand_indices if arm.margin(sols[i]) >= float(min_margin_deg)]
         if not elig:
             return None
         q_mat = np.array([sols[i] for i in elig], float)
         _, ok_r, m_r = bk.chain_batch(q_mat, T_wps, R_wps, step_m=0.02, floor_deg=float(min_margin_deg))
         info["tried"] += len(elig)
-        # Check survivors in nearest-to-q0 order using exact chain_margin (5 mm)
         surv = [elig[k] for k in range(len(elig)) if ok_r[k] and m_r[k] >= float(min_margin_deg)]
-        for i in surv:
+        within = [i for i in surv if max_step(q0, sols[i]) <= max_travel]
+        for i in (within or surv):
             m = chain_margin(arm, sols[i], P, rise_m)
             if m is not None and m >= float(min_margin_deg):
                 info.update(solutions=len(sols), margin=m, step_deg=max_step(q0, sols[i]), roomy=True)
@@ -233,26 +235,24 @@ def _arm_shape_batched(arm, bk, above, P, rise_m: float, q0: list[float], det_se
     if not sols:
         return None, info
 
-    # 3. Batched roomiest-chain fallback across ALL distinct solutions >= floor_deg simultaneously
+    # 3. Batched fallback: stay within max_joint_travel_deg when possible, and prefer nearest within 2.5 deg of peak
+    # margin so a 0.1 deg margin gain never triggers a 227 deg elbow flip that Arm.travel() rejects.
     q_all = np.array(sols, float)
     _, ok_r, m_r = bk.chain_batch(q_all, T_wps, R_wps, step_m=0.02, floor_deg=float(floor_deg))
     surv = [i for i in range(len(sols)) if ok_r[i] and m_r[i] >= float(floor_deg)]
     if not surv:
         return None, info
-    # Refine top surviving candidates (sorted by rough margin descending) with exact 5 mm chain_margin
-    surv.sort(key=lambda i: float(m_r[i]), reverse=True)
-    best_m: float | None = None
-    best_i: int | None = None
-    for i in surv:
-        if best_m is not None and float(m_r[i]) <= best_m - 0.5:
-            break
+    within = [i for i in surv if max_step(q0, sols[i]) <= max_travel]
+    pool = within if within else surv
+    peak = max(float(m_r[i]) for i in pool)
+    near_peak = sorted((i for i in pool if float(m_r[i]) >= peak - 2.5), key=lambda i: max_step(q0, sols[i]))
+    rest = sorted((i for i in pool if float(m_r[i]) < peak - 2.5), key=lambda i: float(m_r[i]), reverse=True)
+    for i in near_peak + rest:
         m = chain_margin(arm, sols[i], P, rise_m)
-        if m is not None and (best_m is None or m > best_m):
-            best_m, best_i = m, i
-    if best_m is None or best_i is None:
-        return None, info
-    info.update(margin=best_m, step_deg=max_step(q0, sols[best_i]))
-    return (sols[best_i] if best_m >= float(floor_deg) else None), info
+        if m is not None and m >= float(floor_deg):
+            info.update(margin=m, step_deg=max_step(q0, sols[i]))
+            return sols[i], info
+    return None, info
 
 
 # ------------------------------------------------------------------ centre_check
