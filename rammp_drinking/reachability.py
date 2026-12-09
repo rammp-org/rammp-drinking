@@ -748,9 +748,9 @@ class ReachView:
         self.ui = ui
         self.node = node
         self.arm = arm
-        self.tapped_xy = None if tapped_xy is None else np.asarray(tapped_xy, float)[:2]
         self.period = 1.0 / max(0.5, float(rate_hz))
         self._lock = threading.Lock()
+        self._tapped_xy = None if tapped_xy is None else np.asarray(tapped_xy, float)[:2]
         self._rgb: np.ndarray | None = None
         self._intr = None
         self._frame_id: str | None = None
@@ -763,6 +763,10 @@ class ReachView:
         self._failed = False
         self.frames = 0
         self._thread: threading.Thread | None = None
+
+    def set_target(self, tapped_xy) -> None:
+        with self._lock:
+            self._tapped_xy = None if tapped_xy is None else np.asarray(tapped_xy, float)[:2]
 
     def start(self) -> None:
         try:
@@ -818,10 +822,10 @@ class ReachView:
         while not self._quit.is_set():
             t0 = time.time()
             try:
-                rgb, intr, T_sc_arm, base_xy = self._snapshot()
+                rgb, intr, T_sc_arm, base_xy, tapped_xy = self._snapshot()
                 if rgb is not None and intr is not None and T_sc_arm is not None and self._rmap is not None:
                     frame = render_overlay(rgb, self._rmap, T_sc_arm, intr,
-                                           tapped_xy=self.tapped_xy, base_xy=base_xy)
+                                           tapped_xy=tapped_xy, base_xy=base_xy)
                     if self.ui.publish_overlay_image(image_msg(frame)):
                         self.frames += 1
                         if not self._is_shown:
@@ -852,7 +856,8 @@ class ReachView:
                 T_arm_base = _lookup_tf(self._tf_edges, base, "base_link")
                 if T_arm_base is not None:
                     base_xy = T_arm_base[:2, 3].copy()
-        return rgb, intr, T_sc_arm, base_xy
+            tapped_xy = None if self._tapped_xy is None else self._tapped_xy.copy()
+        return rgb, intr, T_sc_arm, base_xy, tapped_xy
 
     def close(self) -> None:
         self._quit.set()
@@ -1005,4 +1010,52 @@ class LiveTopicOverlay:
             log.debug("reach topic overlay tick skipped: %s", e)
         finally:
             self._busy = False
+
+
+def guide_alignment(node, arm, ui, ctx, read_xy, initial_xy, budget_s: float = 120.0) -> str:
+    """Pre-start wheelchair alignment for drinking (mirrors rammp_feeding.align.guide_alignment).
+    Only called when the tracked cup is RED (unreachable). Shows live ReachView + plain-English direction +
+    Start (when green/amber) or Start anyway (escape hatch if tracker is noisy) + Stop."""
+    from rammp_feeding import reach
+    rmap = get_reach_map(arm)
+    if rmap is None or getattr(ui, "connected", None) is False:
+        return "start"
+    start_btn = {"button_id": "start", "label": "Start", "default": True}
+    anyway_btn = {"button_id": "start_anyway", "label": "Start anyway"}
+    view = ReachView(ui, node, arm, tapped_xy=initial_xy)
+    view.start()
+    end = time.monotonic() + max(15.0, float(budget_s))
+    cur_xy = tuple(float(v) for v in initial_xy[:2])
+    axis = None
+    last_msg = ""
+    try:
+        while True:
+            ctx.checkpoint()
+            st, _, _ = rmap.check_point(cur_xy)
+            ready = st in ("green", "amber")
+            if ready:
+                msg = "Good position. Ready to pick up the cup?"
+            else:
+                tgt, _ = rmap.nearest_green(cur_xy)
+                if tgt is None:
+                    msg = "The arm cannot reach the cup from here"
+                else:
+                    word, metres, axis = reach.instruction((float(tgt[0] - cur_xy[0]), float(tgt[1] - cur_xy[1])), axis)
+                    msg = reach.words(word, metres)
+            if msg != last_msg:
+                log.info("  drink align: (%s at %.3f, %.3f) -> %s", st, cur_xy[0], cur_xy[1], msg)
+                last_msg = msg
+            ctx.progress("align", 0.02, msg, pausable=False)
+            tapped = ui.ask(msg, [start_btn] if ready else [anyway_btn], timeout_s=1.2)
+            if tapped in ("start", "start_anyway"):
+                log.info("  drink align: user tapped %s (cup %s at %.3f, %.3f) -- proceeding", tapped, st, cur_xy[0], cur_xy[1])
+                return tapped
+            if getattr(ui, "connected", None) is False or time.monotonic() >= end:
+                return "start_anyway"
+            fresh = read_xy()
+            if fresh is not None:
+                cur_xy = (float(fresh[0]), float(fresh[1]))
+                view.set_target(cur_xy)
+    finally:
+        view.close()
 

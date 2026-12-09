@@ -501,6 +501,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 pass
             actions.recover(robot, arm, say=lambda text: step("setup", 0.05, text))
             if action_id == "pick_up_drink":
+                self._align_before_pick(robot, arm, ctx, ui)
                 picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
                 self._write_holding(ctx, picked)
                 return picked
@@ -519,6 +520,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     out["declined"] = True
                 return out
             if action_id == "drink":
+                self._align_before_pick(robot, arm, ctx, ui)
                 picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
                 self._write_holding(ctx, picked)
                 out = self._sips(ctx, ui, do_sip, do_put_down, stage=lambda: stage[0],
@@ -601,6 +603,47 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             raise MoveError("cancel sip; then taking it back: %s" % e2) from e2
         finally:
             scene.measured_mouth(None)
+
+    def _live_cup_xy(self, robot, ctx, max_age_s: float = 15.0) -> tuple[float, float] | None:
+        from rammp_feeding import selection
+        base = str(config.cfg.arm.base_frame)
+        snap = None
+        w = self._world_now(ctx, timeout_s=1.0)
+        if w is not None:
+            k = selection.kept()
+            snap = {"instance_id": k.get("instance_id", ""), "world": w, "t": time.time()}
+        got = selection.locate(robot, base, self.perception_classes, max_age_s=max_age_s, snapshot=snap)
+        if "xy" in got:
+            return (float(got["xy"][0]), float(got["xy"][1]))
+        any_got = selection.locate_any(robot, base, self.perception_classes, max_age_s=max_age_s, snapshot=snap)
+        if any_got is not None and "xy" in any_got:
+            return (float(any_got["xy"][0]), float(any_got["xy"][1]))
+        return None
+
+    def _align_before_pick(self, robot, arm, ctx, ui) -> None:
+        """URDF-derived pre-start cup alignment check (empty gripper, before moving).
+        Green and amber proceed immediately with zero extra clicks; only genuinely RED opens live ReachView
+        with Start / Start anyway escape hatch."""
+        if not (self._panels() and getattr(ui, "connected", False)) or self._holding():
+            return
+        try:
+            from rammp_drinking import reachability
+            rmap = reachability.get_reach_map(arm)
+            if rmap is None:
+                return
+            cup_xy = self._live_cup_xy(robot, ctx)
+            if cup_xy is None:
+                return
+            st, margin, _ = rmap.check_point(cup_xy)
+            log.info("  drink align: tracked cup at (%.3f, %.3f) -> %s (margin %.1f deg)", *cup_xy, st, margin)
+            if st in ("green", "amber"):
+                return
+        except Exception as e:  # noqa: BLE001
+            log.debug("  drink align: pre-pick check skipped (%s: %s)", type(e).__name__, e)
+            return
+        reachability.guide_alignment(self, arm, ui, ctx, read_xy=lambda: self._live_cup_xy(robot, ctx),
+                                     initial_xy=cup_xy, budget_s=float(config.cfg.get("reach.line_up_s", 120.0) or 120.0))
+        ui.moving("Looking for the cup", 0.05, "gaze")
 
     # ------------------------------------------------------------------ pick-up retry & sip choice
     @staticmethod
