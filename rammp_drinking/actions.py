@@ -183,16 +183,38 @@ def _look_dir(out: Path | None, n: int, name: str) -> Path | None:
     return d
 
 
+def _recentre_if_clipped(robot, arm: Arm, h: Handle, step: Step, out: Path | None, n: int) -> Handle:
+    """If the handle detection was clipped at the camera border (warping its normal/depth), re-center once on h.p."""
+    from rammp_drinking import gaze
+    if not getattr(getattr(h, "_view", None), "clipped", False):
+        return h
+    q, how = gaze.joints(arm, h.p)
+    if q is None:
+        return h
+    log.info("  the handle was clipped at the image edge: centering on (%.3f, %.3f, %.3f) (%s)", *h.p, how)
+    step("find", 0.24, "Centering on the cup's handle")
+    try:
+        _travel(arm, q, "to center on the handle", pose=True)
+        h2 = find(robot, arm, _look_dir(out, n + 1, "centred"))
+        log.info("  re-read handle centered at (%.3f %.3f %.3f)", *h2.p)
+        return h2
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == "Cancelled":
+            raise
+        log.info("  re-centered handle look failed (%s): keeping initial reading", e)
+        return h
+
+
 def _find_handle(robot, arm: Arm, s: dict, step: Step, out: Path | None) -> Handle:
     """The handle from the look the arm is at; from a computed look and not found: more looks round the tracked cup
-    (gaze.retry_looks: re-centred on the cup's body, higher, either side; each a planned move, said on the screen).
-    None of them: an error naming how many views, the arm left by the cup. Every look's
-    frames recorded (out). From drink_gaze with no tracked place for a tapped cup: the error names the tracker."""
+    (gaze.retry_looks: re-centred on the cup's body, higher, either side, then drink_gaze fallback; each a planned move,
+    said on the screen). If a detected handle is clipped at the image border, re-centers once for a clean full-frame fit."""
     from rammp_drinking import gaze
     g = s.get("gaze") or {}
     misses = []
     try:
-        return find(robot, arm, _look_dir(out, 1, "computed" if g.get("source") == "selection" else "drink_gaze"))
+        h = find(robot, arm, _look_dir(out, 1, "computed" if g.get("source") == "selection" else "drink_gaze"))
+        return _recentre_if_clipped(robot, arm, h, step, out, 1)
     except Exception as e:  # noqa: BLE001
         if type(e).__name__ == "Cancelled" or g.get("source") != "selection":
             if g.get("tracker_none") and type(e).__name__ != "Cancelled":
@@ -228,7 +250,7 @@ def _find_handle(robot, arm: Arm, s: dict, step: Step, out: Path | None) -> Hand
         save_session(s)
         log.info("  the handle found from the look %s (view %d)", look["name"], n)
         record.event("gaze_retry", look=look["name"], found=True, aim=look["aim"])
-        return h
+        return _recentre_if_clipped(robot, arm, h, step, out, n)
     where = "(%s at (%.3f, %.3f))" % (g.get("instance_id"), *(g.get("cup_xy") or (float("nan"), float("nan"))))
     record.event("gaze_source", source="none", why="no handle from %d view(s) round the tapped cup: %s"
                  % (n, "; ".join(misses)))

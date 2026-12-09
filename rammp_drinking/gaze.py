@@ -384,6 +384,14 @@ def retry_looks(robot, arm, g: dict, deadline: float):
             continue
         yield dict(q=q, label="to look at the cup (%s)" % name.replace("_", " "), said=said, name=name,
                    aim=[float(v) for v in a], how=qhow)
+    # Fallback to calibrated drink_gaze in case the scene tracker pointed at a stray object (e.g. a can)
+    if time.time() <= deadline:
+        try:
+            qg = captured("drink_gaze")
+            yield dict(q=qg, label="to drink_gaze", said="Looking at the cup's usual place", name="drink_gaze",
+                       aim=[float(v) for v in captured_aim(arm)], how="captured drink_gaze fallback")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def found(h, g: dict) -> None:

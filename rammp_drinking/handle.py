@@ -289,7 +289,10 @@ def find(robot, arm, out: Path | None = None) -> Handle:
             p = hole[0]
         best = Handle(p, R, len(pts), float(d.score), size)
         from types import SimpleNamespace
-        best._view = SimpleNamespace(mask=d.mask, q=q, window_m=H.get("window_m", None))
+        H_im, W_im = rgb.shape[:2]
+        bx = d.box if d.box is not None and len(d.box) == 4 else None
+        clipped = bool(bx is not None and (bx[0] <= 8 or bx[1] <= 8 or bx[2] >= W_im - 8 or bx[3] >= H_im - 8))
+        best._view = SimpleNamespace(mask=d.mask, q=q, window_m=H.get("window_m", None), box=bx, clipped=clipped)
         break
     if whys and whys[-1][1] is None:
         whys[-1] = (whys[-1][0], why)
