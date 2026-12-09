@@ -86,7 +86,7 @@ def out_of_handle(arm: Arm, h: Handle, down: bool = True, at_pre: Callable[[], N
 
 
 GAZE_FALLBACK_SAID = "No tracked position for the cup you tapped: looking at the cup's usual place"
-OWN_BOXES = ("fork_standing", "fork_stand")   # (our own boxes a start may lie in: rise_off_own)
+OWN_BOXES = ("fork_standing", "fork_stand", "table", "cup")   # (our own boxes a start may lie in: rise_off_own)
 
 
 def _own_hits(message: str) -> list[tuple[str, float]]:
@@ -279,10 +279,15 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         q_pre = _arm_shape(arm, P, h)
         try:
             arm.travel(q_pre, "above in front of the handle")
-        except PlanError as e:                               # (the look's pose over a cup the planner now has in its
-            if not rise_off_cup(arm, e):                     # world, a tall one close under it: up, then once more)
-                raise
-            arm.travel(q_pre, "above in front of the handle")
+        except PlanError as e:                               # (start inside cup/table/stand: rise, or fall back to pose)
+            if rise_off_cup(arm, e) or rise_off_own(arm, e):
+                try:
+                    arm.travel(q_pre, "above in front of the handle")
+                except PlanError:
+                    arm.travel(q_pre, "above in front of the handle", pose=True)
+            else:
+                log.info("    above in front of the handle (%s): planning to its tool pose instead", e)
+                arm.travel(q_pre, "above in front of the handle", pose=True)
         s["to_pre"] = arm.last_run
         save_session(s)
     if "pre" in run:
@@ -785,7 +790,8 @@ def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
     A = pick_checks.setting(G, "arm_shape")
     t0 = time.time()
     c_xy = None if h is None else cup_axis(h)[0][:2]
-    seeds = reachability.diverse_seeds(arm, q0=arm.q(), cup_xy=c_xy)
+    h_yaw = None if h is None else math.degrees(math.atan2(-float(h.R[1, 2]), -float(h.R[0, 2])))
+    seeds = reachability.diverse_seeds(arm, q0=arm.q(), cup_xy=c_xy, yaw_deg=h_yaw)
     q, info = pick_checks.arm_shape(arm, P, float(G.rise_m), arm.q(), seeds, float(A["min_margin_deg"]),
                                     n_random=int(A["seeds"]), spread_deg=float(A["spread_deg"]))
     record.event("arm_shape", seconds=round(time.time() - t0, 2), **info)

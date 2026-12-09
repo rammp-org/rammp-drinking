@@ -205,22 +205,28 @@ def fork_stand_xy() -> np.ndarray | None:
 
 
 def not_the_handle(pts: np.ndarray, label: str = "") -> str:
-    """Why a mask's points are not the cup's handle ("" where they may be): on Snorlax the fork's stand is blue like the
-    handle and stands on the same table -- a mask whose points' centre is within handle.reject_stand_m (across the
-    table) of the stand's opening (fork_stand_xy) is the stand, not the handle."""
+    """Why a mask's points are not the cup's handle ("" where they may be): reject a blue mask sitting on
+    rammp_feeding's fork stand (within handle.reject_stand_m), unless the mask is actually closer to the
+    freshly tapped cup (gaze.last_cup_xy) than to the stand record."""
+    from rammp_drinking import gaze
     r = D().handle.get("reject_stand_m", None)
     st = fork_stand_xy() if r else None
     if st is None:
         return ""
-    d = float(np.linalg.norm(np.median(pts, 0)[:2] - st))
-    if d < float(r):
+    med_xy = np.median(pts, 0)[:2]
+    d_stand = float(np.linalg.norm(med_xy - st))
+    if d_stand < float(r):
+        cup_xy = gaze.last_cup_xy()
+        if cup_xy is not None and float(np.linalg.norm(med_xy - np.asarray(cup_xy, float))) <= d_stand:
+            return ""
         return ("SAM3 %r is %.0f mm from the fork's stand (handle.reject_stand_m %.0f mm): the stand, not the handle"
-                % (label, 1000 * d, 1000 * float(r)))
+                % (label, 1000 * d_stand, 1000 * float(r)))
     return ""
 
 
 def find(robot, arm, out: Path | None = None) -> Handle:
     """The handle as the wrist camera sees it from here (the arm still)."""
+    from rammp_drinking import gaze
     from rammp_feeding import scene
     from rammp_feeding.perception import _in, world_points
     H = D().handle
@@ -234,14 +240,21 @@ def find(robot, arm, out: Path | None = None) -> Handle:
     dets = robot.detect("camera", [str(p) for p in H.prompts], float(H.score_threshold))
     W, uv, _ = world_points(arm.cam, arm, Dm, q)
     o, _ = scene.camera_pose(arm, q)
-    best, why, face = None, "SAM3 found no handle (%s)" % ", ".join(H.prompts), None
-    whys: list[tuple[bool, str]] = []                    # (enough depth, why) per mask tried, best-scored first
-    for d in sorted(dets, key=lambda d: -d.score):
-        if why and whys and whys[-1][1] is None:
-            whys[-1] = (whys[-1][0], why)
+    cup_xy = gaze.last_cup_xy()
+    cands = []
+    for d in dets:
         pts = W[_in(d.mask, uv)]
         if len(pts):
             pts = pts[np.linalg.norm(pts - np.median(pts, 0), axis=1) < float(H.inlier_m)]
+        key = (float(np.linalg.norm(np.median(pts, 0)[:2] - np.asarray(cup_xy, float)))
+               if (cup_xy is not None and len(pts)) else 0.0, -float(d.score))
+        cands.append((key, d, pts))
+    cands.sort(key=lambda t: t[0])
+    best, why, face = None, "SAM3 found no handle (%s)" % ", ".join(H.prompts), None
+    whys: list[tuple[bool, str]] = []                    # (enough depth, why) per mask tried, best-scored first
+    for _, d, pts in cands:
+        if why and whys and whys[-1][1] is None:
+            whys[-1] = (whys[-1][0], why)
         whys.append((len(pts) >= int(H.min_points), None))
         tag = "SAM3 %r %.2f" % (d.label, d.score)
         if len(pts) < int(H.min_points):
@@ -294,7 +307,14 @@ def find(robot, arm, out: Path | None = None) -> Handle:
     log.info("  the handle at (%.3f %.3f %.3f), its face %.0f deg off level toward the camera; %d points, SAM3 %.2f",
              *best.p, np.degrees(np.arcsin(abs(best.R[2, 2]))), best.points, best.score)
     if bool(H.get("z_from_table", False)):
-        best = on_table(best)
+        from rammp_drinking.mug import cup_table
+        th = cup_table()[0]
+        expected_z = None if th is None else float(th) + float(D().mug.handle_centre_above_bottom_m)
+        if expected_z is None or abs(expected_z - float(best.p[2])) <= 0.03:
+            best = on_table(best)
+        else:
+            log.info("  the handle at z %.3f is %+.0f mm off the nominal table (%.3f): keeping measured 3D height",
+                     best.p[2], 1000 * (float(best.p[2]) - expected_z), float(th))
     return best
 
 
