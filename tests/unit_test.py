@@ -451,8 +451,8 @@ class Cup(unittest.TestCase):
 
 
 class WorldVia(unittest.TestCase):
-    """rammp_feeding's planner.world_via for drinking's worlds (rammp-deployments #271): the default writes the file as
-    before; by update_scene the reach's world (the table, the cup, the user) and the sip's carry (the table raised by
+    """rammp_feeding's planner.world_via for drinking's worlds (rammp-deployments #271): the default is update_scene
+    (config/drinking.yaml); file writes the world file as before; by update_scene the reach's world (the table, the cup, the user) and the sip's carry (the table raised by
     the cup's hang, the user) reach the planner as the same boxes, names drinking_ but the pedestal (RAMMP-CuRobo
     2.1's conversions and padding: rammp_feeding's tests/planner_world.py); the user's boxes go with the next push once
     the mouth is dropped; a refused push is still reset."""
@@ -461,7 +461,7 @@ class WorldVia(unittest.TestCase):
         from rammp_feeding.scene import measured_mouth
         self.h = Handle(np.array([0.4, 0.0, 0.06]), nominal().R)
         measured_mouth(np.array([-0.3, 0.3, 0.45]), np.array([0.3, -1.0, 0.0]))
-        self.old = cfg.get("planner.world_via", "file")
+        self.old = cfg.get("planner.world_via", "update_scene")
 
     def tearDown(self):
         from rammp_feeding.scene import measured_mouth
@@ -478,9 +478,9 @@ class WorldVia(unittest.TestCase):
         push(robot, w)
         return got[0], robot.world_pushed
 
-    def test_the_default_writes_the_file_as_before(self):
+    def test_the_default_is_update_scene_and_file_writes_the_file_as_before(self):
         import yaml
-        self.assertEqual(cfg.planner.world_via, "file")
+        self.assertEqual(cfg.planner.world_via, "update_scene")
         w = world(0.01, self.h, 0.03)
         text, pushed = self.pushed(w, "file")
         self.assertEqual((text, pushed), (yaml.safe_dump(w), True))
