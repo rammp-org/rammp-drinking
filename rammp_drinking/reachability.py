@@ -573,6 +573,11 @@ def render_overlay(
     x_start, x_end = float(rmap.xs[0]), float(rmap.xs[-1])
     _draw_dashed_ray(draw, proj, sc, y_m=0.0, x0=max(0.25, x_start), x1=x_end,
                      z_m=rmap.table_z, color=ARM_AXIS, width=2, dashes=9)
+    uv_ar, val_ar = proj(np.array([[max(x_start + 0.14, 0.50), 0.0, rmap.table_z]], float))
+    if val_ar[0]:
+        pa = sc(uv_ar[0])
+        if 10 <= pa[0] <= SIZE[0] - 10 and 10 <= pa[1] <= SIZE[1] - 10:
+            _draw_pill(draw, pa, "ARM", fg=ARM_AXIS)
 
     # Robot base center & forward centerline (from base_link TF, magenta bullseye + dashed line)
     if base_xy is not None:
@@ -607,7 +612,7 @@ def render_overlay(
                          fill=BASE_MARK, outline=(255, 255, 255), width=1)
             draw.line([(px - r_out - 5, py), (px + r_out + 5, py)], fill=BASE_MARK, width=2)
             draw.line([(px, py - r_out - 5), (px, py + r_out + 5)], fill=BASE_MARK, width=2)
-            _draw_pill(draw, (px, py + r_out + 14), "BASE", fg=BASE_MARK)
+            _draw_pill(draw, (px, py + r_out + 14), "CHAIR", fg=BASE_MARK)
 
     # ~9-12 representative sample dots + short orientation ticks for green points
     for x, y, st, turn_deg, _mg in rmap.anchor_points():
