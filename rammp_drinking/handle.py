@@ -257,12 +257,6 @@ def find(robot, arm, out: Path | None = None) -> Handle:
         except ValueError as e:                          # (a level face: the holder's top, a lid -- the next mask)
             why = "%s (SAM3 %r)" % (e, d.label)
             continue
-        small = [float(m) for m in (H.get("min_size_m", None) or [])]
-        if small and (size[0] < small[0] or (len(small) > 1 and size[1] < small[1])):
-            why = ("SAM3 %r is %.0f x %.0f mm (high x across), smaller than the handle's %s mm (handle.min_size_m): not "
-                   "the handle" % (d.label, 1000 * size[0], 1000 * size[1], " x ".join("%.0f" % (1000 * v) for v in small)))
-            log.info("  not the handle: %s", why)
-            continue
         if H.get("window_m", None) is not None:        # the window's measured size: its front face and its window
             try:
                 p, R, face = front_face(pts, o)

@@ -227,6 +227,13 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         except Exception as e:  # noqa: BLE001                  (older interfaces: the activate's snapshot only)
             log.info("  the orchestrator's get_world_state is not available here (%s): the tapped cup from the "
                      "activate's snapshot only", e)
+        self._reach_pub = None
+        if not getattr(self, "mock", False):
+            try:
+                from rammp_drinking import reachability
+                self._reach_pub = reachability.LiveTopicOverlay(self)
+            except Exception as e:  # noqa: BLE001
+                log.debug("  reachability live topic publisher skipped: %s", e)
 
     def _holding(self) -> bool:
         return self._mock_holding if self.mock else bool(config.session().get("holding"))
@@ -485,9 +492,16 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             step("setup", 0.0, "Getting the arm ready")
             from rammp_drinking.mug import Gripper
             arm = Arm(robot, held=Gripper())
+            # Warm full-cycle reachability cache asynchronously on first run (~1 s once, <1 ms after)
+            try:
+                from rammp_drinking import reachability
+                threading.Thread(target=reachability.get_reach_map, args=(arm,),
+                                 name="drink_reach_warm", daemon=True).start()
+            except Exception:  # noqa: BLE001
+                pass
             actions.recover(robot, arm, say=lambda text: step("setup", 0.05, text))
             if action_id == "pick_up_drink":
-                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct)
+                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
                 self._write_holding(ctx, picked)
                 return picked
             if action_id == "give_sip":
@@ -505,7 +519,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     out["declined"] = True
                 return out
             if action_id == "drink":
-                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct)
+                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
                 self._write_holding(ctx, picked)
                 out = self._sips(ctx, ui, do_sip, do_put_down, stage=lambda: stage[0],
                                  first_immediate=True, finish_put_down=True, high_pct=high_pct)
@@ -598,16 +612,15 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             return False
         msg = str(error)
         return any(k in msg for k in (
-            "missed the handle", "not seated in the handle",
-            "not lined up with the handle's window", "handle's face is", "no opening like the handle",
-            "SAM3 found no", "no handle", "no usable handle", "out of the arm's reach",
-            "not enough depth", "too few depth points", "handle mask is filled",
+            "missed the handle", "handle's face is",
+            "no opening like the handle", "SAM3 found no", "no handle",
+            "out of the arm's reach", "depth points",
         ))
 
-    def _pick_loop(self, ctx, ui, pick_fn, stage=lambda: "", high_pct: list | None = None) -> dict:
-        """Run pick_fn(); on a clean empty-gripper failure with a connected UI, offer Try again / Cancel.
-        If the user cancels or the prompt times out, raises EngineError(..., recoverable=True) instead of
-        returning success."""
+    def _pick_loop(self, ctx, ui, pick_fn, stage=lambda: "", high_pct: list | None = None, arm=None) -> dict:
+        """Run pick_fn(); on a clean empty-gripper failure with a connected UI, show the live scene-camera
+        reachability overlay and offer Try again / Cancel. If the user cancels or the prompt times out, raises
+        EngineError(..., recoverable=True) instead of returning success."""
         C = self._choice()
         tries = 0
         while True:
@@ -631,8 +644,21 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     pass
                 text = ui_text.pick_retry(code, str(e), tries=tries, repeat_at=REPEAT_AT, stage=stage(), error=e,
                                           source=source)
-                tapped = self._ask_choice(ctx, ui, text, [TRY_PICK_BUTTON, CANCEL_PICK_BUTTON], C,
-                                          phase="pick_retry", high_pct=high_pct)
+                reach_view = None
+                if arm is not None and hasattr(self, "create_subscription"):
+                    try:
+                        from rammp_drinking import gaze, reachability
+                        reach_view = reachability.ReachView(ui, self, arm, tapped_xy=gaze.last_cup_xy())
+                        reach_view.start()
+                    except Exception as rv_err:  # noqa: BLE001
+                        log.debug("  reach overlay skipped: %s", rv_err)
+                        reach_view = None
+                try:
+                    tapped = self._ask_choice(ctx, ui, text, [TRY_PICK_BUTTON, CANCEL_PICK_BUTTON], C,
+                                              phase="pick_retry", high_pct=high_pct)
+                finally:
+                    if reach_view is not None:
+                        reach_view.close()
                 if tapped != "retry":
                     raise EngineError(code, str(e), recoverable=True) from e
 

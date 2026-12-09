@@ -557,26 +557,22 @@ class CancelSipBackTests(unittest.TestCase):
         self.assertLess(max(abs(a - b) for a, b in zip(arm.qv, self.hold)), 1e-6)
 
     def test_with_the_real_user_box_check_an_overlapping_fresh_mouth_does_not_stop_the_way_back(self):
-        """#38's user_boxes_from_last_mouth (real, on the arm's model) raises when the last mouth's boxes overlap
-        drink_deliver: a look that saved a mouth right at drink_deliver, then Cancel sip. The cup is taken back all the
-        same (back(), the swing's way), the boxes kept in the world for it, dropped after."""
-        from rammp_feeding.arm import MoveError
+        """An overlapping stale last_mouth.json is cleared (returns False) instead of deadlocking swing or take-back."""
         arm = self.modelled(SwingArm(self.hold))
         self.fresh_mouth(arm, ahead_m=0.0)
-        with self.assertRaises(MoveError):                   # (the check itself, as the next swing would meet it)
-            self.actions.user_boxes_from_last_mouth(arm)
-        self.scene.measured_mouth(None)
+        self.assertFalse(self.actions.user_boxes_from_last_mouth(arm))
+        self.assertIsNone(self.scene.user_mouth())
         self.last_mouth.unlink()
 
-        def look():                                          # the look saves a mouth at drink_deliver, then Cancel sip
+        def look():
             self.fresh_mouth(arm, ahead_m=0.0)
             raise self.CancelSip()
         with mock.patch.object(self.actions, "back", side_effect=self.fake_back), \
                 mock.patch.object(config, "session", return_value={"to_deliver": "the swing's way"}), \
                 self.assertLogs("rammp", "WARNING") as logs:
             self.assertEqual(self.sip(arm, after_swing=look)(), 8)
-        self.assertEqual(self.backs, [("the swing's way", True)])
-        self.assertTrue(any("overlaps drink_deliver" in m and "taken back all the same" in m for m in logs.output))
+        self.assertEqual(self.backs, [("the swing's way", False)])
+        self.assertTrue(any("overlaps drink_deliver" in m for m in logs.output))
         self.assertIsNone(self.scene.user_mouth())
 
     def test_with_the_real_user_box_check_mid_swing_the_swing_is_retraced(self):

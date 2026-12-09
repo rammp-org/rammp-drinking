@@ -68,7 +68,7 @@ class WristView:
         self._wake.set()
 
     def aim(self, handle) -> None:
-        """Handle found (or refined by centre_check / reseat): highlight it on the live feed."""
+        """Handle found: highlight it on the live feed."""
         if handle is None:
             return
         try:

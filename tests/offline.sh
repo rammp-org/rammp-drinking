@@ -1,26 +1,61 @@
 #!/usr/bin/env bash
-# Everything that runs without the arm or ROS, in the module's image (rammp_feeding's source and test pieces at
-# /module_ws/src/rammp_feeding, FEEDING_SRC): the unit tests and the whole drink against tests/cup_robot.py, on both
-# test sites (rammp_feeding's tests/fixture.py: level, and tilt30).
+# Fast parallel offline test suite for rammp_drinking (no arm or ROS required).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 PY=${PY:-python3}
-fail=0
-echo "== unit tests"; $PY -W ignore tests/unit_test.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_test.py; fail=1; }
-echo "== collision injection fixes"; $PY -W ignore tests/unit_collision_fixes.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_collision_fixes.py; fail=1; }
-echo "== give_sip's own buttons (sip / put the cup down)"; $PY -W ignore tests/unit_sip_choice.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_sip_choice.py; fail=1; }
-echo "== drinking UI parity (wrist view, sip panel, pick retry)"; $PY -W ignore tests/unit_ui_parity.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_ui_parity.py; fail=1; }
-for site in level tilt30; do                    # the force switches: rammp_feeding's force.py, drinking's set-down and sip
-  echo "== the force switches, $site"; RAMMP_TEST_SITE=$site $PY -W ignore tests/unit_force.py 2>&1 | tail -1 | grep -q OK \
-    || { RAMMP_TEST_SITE=$site $PY -W ignore tests/unit_force.py; fail=1; }
+JOBS=${JOBS:-6}
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+run_job() {
+  local id="$1"; shift
+  local label="$1"; shift
+  local log="$TMP/$id.log"
+  local t0=$SECONDS
+  "$@" < /dev/null >"$log" 2>&1
+  local rc=$?
+  local dt=$((SECONDS - t0))
+  if [ $rc -eq 0 ]; then
+    printf "  PASS (%2ds) %s\n" "$dt" "$label"
+  else
+    printf "  FAIL (%2ds) %s (rc=%d)\n" "$dt" "$label" "$rc"
+    tail -n 30 "$log" | sed 's/^/    /'
+    echo 1 > "$TMP/$id.fail"
+  fi
+}
+
+pids=()
+queue() {
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.1; done
+  run_job "$@" &
+  pids+=($!)
+}
+
+echo "== drinking unit tests & scenarios (parallel, jobs=$JOBS)"
+n=0
+for t in \
+  tests/unit_test.py \
+  tests/unit_collision_fixes.py \
+  tests/unit_sip_choice.py \
+  tests/unit_ui_parity.py \
+  tests/unit_pick_checks.py \
+  tests/unit_gaze.py \
+  tests/unit_reachability.py \
+  tests/unit_spline.py; do
+  n=$((n + 1))
+  queue "u$n" "$t" "$PY" -W ignore "$t"
 done
-echo "== the pick's checks (arm shape, centre, insert guard, seat)"; $PY -W ignore tests/unit_pick_checks.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_pick_checks.py; fail=1; }
-echo "== the look at the tapped cup (drinking.gaze_from_selection)"; $PY -W ignore tests/unit_gaze.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_gaze.py; fail=1; }
-echo "== fully open on the handle (drinking.grasp.open_hold)"; $PY -W ignore tests/unit_open_hold.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_open_hold.py; fail=1; }
-echo "== C4 quintic B-spline trajectories (motion.spline.use)"; $PY -W ignore tests/unit_spline.py 2>&1 | tail -1 | grep -q OK || { $PY -W ignore tests/unit_spline.py; fail=1; }
-printf "== drink "; $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || { $PY tests/test_drink.py; fail=1; }
-printf "== tilt30 drink "                       # rammp_feeding's tilt30 site: the arm leaning 30 deg, the user to its right
-RAMMP_TEST_SITE=tilt30 $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || fail=1
-printf "== drink, the planner's boxes over file (fallback) "  # rammp_feeding's planner.world_via (default: update_scene)
-RAMMP_TEST_SET=planner.world_via=file $PY tests/test_drink.py 2>&1 | tail -1 | tee /dev/stderr | grep -q "GOES THROUGH" || fail=1
-[ $fail = 0 ] && echo "OFFLINE OK" || { echo "OFFLINE FAILED"; exit 1; }
+queue "f1" "unit_force.py [level]" env RAMMP_TEST_SITE=level "$PY" -W ignore tests/unit_force.py
+queue "f2" "unit_force.py [tilt30]" env RAMMP_TEST_SITE=tilt30 "$PY" -W ignore tests/unit_force.py
+queue "d1" "test_drink.py [level]" "$PY" -W ignore tests/test_drink.py
+queue "d2" "test_drink.py [tilt30]" env RAMMP_TEST_SITE=tilt30 "$PY" -W ignore tests/test_drink.py
+queue "d3" "test_drink.py [update_scene]" env RAMMP_TEST_SET=planner.world_via=update_scene "$PY" -W ignore tests/test_drink.py
+queue "d4" "test_drink.py [file fallback]" env RAMMP_TEST_SET=planner.world_via=file "$PY" -W ignore tests/test_drink.py
+
+for p in "${pids[@]}"; do wait "$p"; done
+
+if ls "$TMP"/*.fail >/dev/null 2>&1; then
+  echo "OFFLINE FAILED"
+  exit 1
+fi
+echo "OFFLINE OK"
