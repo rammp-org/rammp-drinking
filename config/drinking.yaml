@@ -59,7 +59,7 @@ drinking:
       cup_score: 0.3
   handle:                       # finding the cup's handle: the wrist camera from drink_gaze, SAM3's mask, the depth under it
     prompts: [blue handle, blue cup handle, blue mug handle, cup handle, mug handle]
-    reject_stand_m: 0.12        # skip a blue mask whose points sit within this of rammp_feeding's fork stand (null: off)
+    reject_stand_m: 0.06        # skip a blue mask whose points sit within this of rammp_feeding's fork stand (null: off)
     score_threshold: 0.3
     depth_frames: 10            # per-pixel median over this many frames after the arm stopped
     depth_wait_s: 3.0

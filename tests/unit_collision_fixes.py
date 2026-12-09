@@ -122,6 +122,71 @@ class DrinkingCollisionFixesTests(unittest.TestCase):
         self.assertEqual(calls["plan"], 2)
         self.assertEqual(calls["repush"], 1)
 
+    def test_rise_off_own_escapes_drinking_table_and_close_holder_allows_cup_handle(self):
+        from rammp_drinking import gaze, handle
+        from rammp_feeding.config import cfg
+        class FakeArm:
+            def __init__(self):
+                self.ups = []
+            def tool(self, q=None):
+                return np.array([0.5, 0.2, 0.25]), np.eye(3)
+            def straight(self, T, R, mps, label, **kw):
+                self.ups.append(round(float(T[2]) - 0.25, 4))
+
+        # 1. Start inside drinking_table (26 mm) rises 56 mm cleanly
+        arm = FakeArm()
+        prev = (cfg.planner.get("update_scene", None) or {}).get("prefix", "feeding_")
+        cfg.planner.update_scene.prefix = "drinking_"
+        try:
+            self.assertTrue(actions.rise_off_own(arm, PlanError(
+                "INVALID_START_STATE_WORLD_COLLISION: [start collides with drinking_table (26 mm)]")))
+            self.assertEqual(arm.ups, [0.056])
+        finally:
+            cfg.planner.update_scene.prefix = prev
+
+        # 2. Close fork holder (85 mm away) does NOT reject real cup handle under reject_stand_m=0.06,
+        #    and stale stand overlapping freshly tapped cup is also not falsely rejected
+        p = state_dir() / "utensil_state.json"
+        p.write_text(json.dumps(dict(holding=False, stand=dict(centre=[0.55, 0.05, 0.27], long_axis=[0.0, 1.0, 0.0],
+                                                               size_m=[0.031, 0.058], depth_m=0.046))))
+        pts_85mm = np.random.default_rng(1).normal([0.55, 0.135, 0.27], 0.005, (120, 3))
+        self.assertEqual(handle.not_the_handle(pts_85mm, "blue handle"), "")
+        pts_stale = np.random.default_rng(2).normal([0.55, 0.06, 0.27], 0.005, (120, 3))
+        self.assertIn("the stand, not the handle", handle.not_the_handle(pts_stale, "blue handle"))
+        prev_xy = gaze._LAST_CUP_XY
+        gaze._LAST_CUP_XY = [0.55, 0.06]
+        try:
+            self.assertEqual(handle.not_the_handle(pts_stale, "blue handle"), "")
+        finally:
+            gaze._LAST_CUP_XY = prev_xy
+
+    def test_elevated_cup_keeps_measured_height_instead_of_snapping_to_table(self):
+        from rammp_drinking import gaze, handle, mug
+        from rammp_feeding.config import cfg
+        # 1. mug.table_z(h) always measures support height directly from detected handle, even if drinking.table.height_m is lower
+        prev_th = cfg.drinking.table.get("height_m", None)
+        prev_ext = cfg.drinking.table.get("extent_m", None)
+        cfg.drinking.table.height_m = 0.155
+        cfg.drinking.table.extent_m = {"x": [0.35, 1.0], "y": [-0.75, 0.45]}
+        try:
+            h_elev = Handle(np.array([0.55, 0.20, 0.33]), np.eye(3)[:, [2, 1, 0]])
+            expected_tz = 0.33 - float(cfg.drinking.mug.handle_centre_above_bottom_m)
+            self.assertAlmostEqual(mug.table_z(h_elev), expected_tz, places=6)
+            # 2. gaze.aim() follows live 3D tracked height when cup sits on an elevated surface
+            got = dict(xy=[0.55, 0.20], raw_xyz=[0.55, 0.20, 0.40], size_m=[0.09, 0.09, 0.20],
+                       instance_id="drink_cup_hi", how="test")
+            sc = CupScene()
+            robot = CupRobot(sc, captured("home"))
+            arm = Arm(robot, kin=robot.kin, held=Gripper())
+            with mock.patch.object(gaze, "locate", return_value=got):
+                a = gaze.aim(robot, arm)
+            self.assertIn("aim", a)
+            expected_aim_z = 0.40 - 0.10 + float(cfg.drinking.mug.handle_centre_above_bottom_m)
+            self.assertAlmostEqual(a["aim"][2], expected_aim_z, places=5)
+        finally:
+            cfg.drinking.table.height_m = prev_th
+            cfg.drinking.table.extent_m = prev_ext
+
 
 if __name__ == "__main__":
     unittest.main()

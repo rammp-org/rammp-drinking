@@ -61,9 +61,8 @@ def _table_boxes(top: float | None, raise_m: float, every: bool = True, clear_ba
 
 
 def table_z(h: Handle) -> float:
-    """The cup's table's top (cup_table()), else the bottom of the cup standing on it, from its handle."""
-    th = cup_table()[0]
-    return float(h.p[2] - float(D().mug.handle_centre_above_bottom_m) if th is None else th)
+    """The support surface directly under the cup, measured from its detected handle."""
+    return float(h.p[2]) - float(D().mug.handle_centre_above_bottom_m)
 
 
 def cup_axis(h: Handle) -> tuple[np.ndarray, np.ndarray]:
