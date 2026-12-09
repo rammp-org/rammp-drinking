@@ -340,7 +340,14 @@ def joints(arm, p, scale: float = 1.0, yaw_deg: float = 0.0) -> tuple[list[float
     G = D().grasp
     q0 = captured("drink_gaze")
     _, R0 = arm.tool(q0)
-    seeds = [q0, arm.q(), *[list(s) for s in (G.get("ik_seeds_deg", None) or [])]]
+    t_seeds: list[list[float]] = []
+    try:
+        from rammp_feeding import seeds as teacher_seeds
+        if len(p) >= 2:
+            t_seeds = teacher_seeds.nearest_seeds("drink_cup_seeds", "cup_pre", p[:2], yaw_deg=yaw_deg, k=4)
+    except Exception:  # noqa: BLE001
+        pass
+    seeds = [q0, arm.q(), *t_seeds, *[list(s) for s in (G.get("ik_seeds_deg", None) or [])]]
     from rammp_drinking import batch_ik
     bk = None if "ik" in getattr(arm, "__dict__", {}) else batch_ik.for_arm(arm)
     floor = float(G.min_limit_margin_deg)
@@ -405,7 +412,7 @@ def pickable(arm, xy, q0=None) -> bool:
     A = pick_checks.setting(G, "arm_shape")
     q_gaze = captured("drink_gaze")
     seed_q0 = list(q0) if q0 is not None else list(q_gaze)
-    extra_seeds = reachability.diverse_seeds(arm, q0=q_gaze)
+    extra_seeds = reachability.diverse_seeds(arm, q0=q_gaze, cup_xy=xy)
     turns = _g("reach_turns_deg", [0.0, -20.0, 20.0]) or [0.0]
     floor_deg = float(G.min_limit_margin_deg)
     n_rand = min(16, int(A["seeds"]))

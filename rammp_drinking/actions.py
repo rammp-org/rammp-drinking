@@ -321,7 +321,8 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             on_handle(h)
         tz = table_z(h)
         s.update(holding=False, handle=h.to_json(), table_z=tz)
-        save_session(s)   # (recover: out of this handle after a stop; also enables step-by-step resume)
+        save_session(s)
+        _save_last_cup(h, tz, holding=False)   # (recover: out of this handle after a stop; also enables step-by-step resume)
     else:
         h, tz = _held(s)
         if h is None:
@@ -431,6 +432,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         if before is not None:                               # (the closed fingers' reading, nothing on them: the still
             s["closed_f"] = [float(v) for v in before[:3]]   # lift_check's reference)
         save_session(s)                                      # (held from here: a later stop puts it down from here on)
+        _save_last_cup(h, tz, holding=True)
     if "lift" in run:
         step("grasp", 0.74, "Lifting the cup")
         arm.hold(Mug(h, tz, kin=arm.kin))
@@ -1000,6 +1002,26 @@ def turn_or_move(h: Handle) -> str:
     return "Move the cup nearer the front of the arm."
 
 
+def _save_last_cup(h: Handle | None, tz: float | None, holding: bool) -> None:
+    """Persist last known cup XY in arm_mount frame (state_dir/last_cup.json) so rammp_feeding's cuRobo world
+    always tracks the resting drink_cup as its 3rd table obstacle (and skips it while held)."""
+    if h is None:
+        return
+    try:
+        from rammp_feeding.config import state_dir
+        ax = cup_axis(h)
+        rec = {
+            "cup_xy": [round(float(ax[0]), 4), round(float(ax[1]), 4)],
+            "handle_xy": [round(float(h.p[0]), 4), round(float(h.p[1]), 4)],
+            "table_z": None if tz is None else round(float(tz), 4),
+            "holding": bool(holding),
+            "t": time.time(),
+        }
+        (state_dir() / "last_cup.json").write_text(json.dumps(rec, indent=1))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
     """drinking.grasp.arm_shape: the shape above the handle whose whole way down, in and up keeps min_margin_deg from
     every joint limit (pick_checks.arm_shape), the nearest the arm's own; none, the roomiest chain at least
@@ -1008,7 +1030,8 @@ def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
     G = D().grasp
     A = pick_checks.setting(G, "arm_shape")
     t0 = time.time()
-    seeds = reachability.diverse_seeds(arm, q0=arm.q())
+    c_xy = None if h is None else cup_axis(h)[:2]
+    seeds = reachability.diverse_seeds(arm, q0=arm.q(), cup_xy=c_xy)
     q, info = pick_checks.arm_shape(arm, P, float(G.rise_m), arm.q(), seeds, float(A["min_margin_deg"]),
                                     float(G.min_limit_margin_deg), n_random=int(A["seeds"]),
                                     spread_deg=float(A["spread_deg"]))
@@ -1576,6 +1599,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
                  None if G.get("release_speed", None) is None else float(G.release_speed))
         s.update(holding=False, handle=h.to_json(), table_z=tz)
         save_session(s)
+        _save_last_cup(h, tz, holding=False)
         arm.hold(Gripper(tz, h))
     if "out" in run:
         step("place", 0.65, "Backing away from the cup")

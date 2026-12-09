@@ -82,12 +82,26 @@ def _static_boxes() -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
     return out
 
 
-def diverse_seeds(arm, q0=None) -> list[list[float]]:
-    """Deterministic seed bank covering drink_gaze, home, configured ik_seeds_deg, and +/-y elbow branches."""
+def diverse_seeds(arm, q0=None, cup_xy=None, yaw_deg=None) -> list[list[float]]:
+    """Deterministic seed bank covering sim-mined teacher cup seeds (teacher_seeds.json, when present),
+    drink_gaze, home, configured ik_seeds_deg, and +/-y elbow branches."""
     G = D().grasp
     raw: list[list[float]] = []
     if q0 is not None:
         raw.append([float(v) for v in q0])
+    try:
+        from rammp_feeding import seeds as teacher_seeds
+        if cup_xy is not None:
+            for phase in ("cup_pre", "cup_top_groove"):
+                raw.extend(teacher_seeds.nearest_seeds("drink_cup_seeds", phase, cup_xy, yaw_deg=yaw_deg, k=4))
+        else:
+            bank = teacher_seeds.load_bank() or {}
+            for entry in (bank.get("drink_cup_seeds") or [])[:12]:
+                q_pre = (entry.get("seeds") or {}).get("cup_pre")
+                if q_pre and len(q_pre) == 7:
+                    raw.append([float(v) for v in q_pre])
+    except Exception:  # noqa: BLE001
+        pass
     for name in ("drink_gaze", "home"):
         try:
             raw.append([float(v) for v in captured(name)])
