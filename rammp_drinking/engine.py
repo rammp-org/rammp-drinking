@@ -612,10 +612,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             return False
         msg = str(error)
         return any(k in msg for k in (
-            "missed the handle", "not seated in the handle",
-            "not lined up with the handle's window", "handle's face is", "no opening like the handle",
-            "SAM3 found no", "no handle", "no usable handle", "out of the arm's reach",
-            "not enough depth", "too few depth points", "handle mask is filled",
+            "missed the handle", "handle's face is",
+            "no opening like the handle", "SAM3 found no", "no handle",
+            "out of the arm's reach", "depth points",
         ))
 
     def _pick_loop(self, ctx, ui, pick_fn, stage=lambda: "", high_pct: list | None = None, arm=None) -> dict:

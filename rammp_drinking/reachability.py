@@ -3,7 +3,7 @@
 Computes a fast vectorized 2D reachability map on the cup's table plane in arm_mount frame using batch_ik:
   1. Gaze hover reachability (optical-axis wrist look at cup, above table, within joint margin)
   2. Full straight-line pick + lift chain (above_pre -> pre -> inside_bottom -> inside_top -> lifted) across standard
-     front-facing handle turns (reach_turns_deg, green) and turned handles (+-45 deg, amber)
+     front-facing handle turns ([0, -20, +20] deg, green) and turned handles (+-45 deg, amber)
   3. Full-cycle clearance against the cup's table (including lifted mug bottom) and static chair/person boxes
 
 Cached per (table_z, grasp offsets, tool_from_flange) so computing takes ~0.8-1.2 s once and queries take < 1 ms.
@@ -28,7 +28,6 @@ from scipy.spatial.transform import Rotation
 from rammp_drinking import batch_ik
 from rammp_drinking.config import D, captured, cfg
 from rammp_drinking.wrist_view import SIZE, image_msg
-from rammp_feeding import scene
 
 log = logging.getLogger("rammp")
 
@@ -129,7 +128,7 @@ class ReachMap:
     std_margin: np.ndarray              # (Nx, Ny) best joint margin (deg) for standard turns; -1 if unreachable
     wide_margin: np.ndarray             # (Nx, Ny) best joint margin (deg) for +-45 deg turned handle; -1 if unreachable
     best_turn: np.ndarray               # (Nx, Ny) best handle turn (deg) at each cell
-    floor_deg: float                    # min_limit_margin_deg threshold
+    floor_deg: float                    # in-limit joint margin floor (0.0 deg)
     home_tip_m: np.ndarray | None       # (3,) arm tool position at home pose
     sweet_xy: np.ndarray | None         # (2,) centroid of roomy green zone
     compute_s: float                    # wall time to compute (s)
@@ -189,19 +188,19 @@ class ReachMap:
         k = int(np.argmin(dists))
         return cand[k].copy(), float(dists[k])
 
-    def summary_dict(self) -> dict:
-        gm = self.green_mask()
-        am = self.amber_mask()
-        return {
-            "table_z_m": round(self.table_z, 4),
-            "grid_shape": [len(self.xs), len(self.ys)],
-            "green_cells": int(gm.sum()),
-            "amber_cells": int(am.sum()),
-            "total_cells": int(gm.size),
-            "sweet_xy_m": None if self.sweet_xy is None else [round(float(v), 3) for v in self.sweet_xy],
-            "home_tip_m": None if self.home_tip_m is None else [round(float(v), 3) for v in self.home_tip_m],
-            "compute_s": round(self.compute_s, 3),
-        }
+
+def nominal_handle(xy, turn_deg: float = 0.0):
+    """Synthesize a nominal upright handle at cup xy facing straight back (-x), rotated by turn_deg about +z."""
+    from rammp_drinking import gaze
+    from rammp_drinking.handle import Handle
+    from rammp_drinking.mug import cup_table
+    M = D().mug
+    tz = cup_table()[0]
+    z = (0.0 if tz is None else float(tz)) + float(M.get("handle_centre_above_bottom_m", 0.075) or 0.075)
+    R = gaze._rz(turn_deg) @ np.array([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+    v = M.handle_to_axis_m
+    off = R @ np.asarray(v, float) if isinstance(v, (list, tuple)) else -R[:, 2] * float(v)
+    return Handle(np.array([float(xy[0]), float(xy[1]), z]) - off, R)
 
 
 def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
@@ -217,7 +216,7 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
     t0 = time.time()
     G = D().grasp
     M = D().mug
-    floor_deg = float(G.min_limit_margin_deg)
+    floor_deg = 0.0
     tz, ext = cup_table()
     table_z = 0.0 if tz is None else float(tz)
     has_table_z = tz is not None
@@ -276,7 +275,7 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
         log.debug("reachability: gaze hover check skipped (%s)", e)
 
     # 2. Batched full pick + lift chain across standard & wide handle turns
-    turns_std = [float(t) for t in (D().gaze_from_selection.get("reach_turns_deg", None) or [0.0, -20.0, 20.0])]
+    turns_std = [0.0, -20.0, 20.0]
     turns_wide = [-45.0, 45.0]
     all_turns = turns_std + [t for t in turns_wide if all(abs(t - s) > 5.0 for s in turns_std)]
     n_std = len(turns_std)
@@ -295,7 +294,7 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
         if not gaze_ok[i]:
             continue
         for ti, td in enumerate(all_turns):
-            P = grasp_poses(gaze.nominal_handle((x, y), turn_deg=td))
+            P = grasp_poses(nominal_handle((x, y), turn_deg=td))
             if has_table_z and float(P["pre"][0][2]) < float(min_tcp_z):
                 continue
             if has_table_z and float(P["lifted"][0][2]) - mug_drop < table_z + 0.02:
@@ -414,8 +413,6 @@ def _cache_key(arm) -> tuple:
         tuple(float(v) for v in G.inside_top_m),
         tuple(float(v) for v in G.lifted_m),
         float(G.rise_m),
-        float(G.min_limit_margin_deg),
-        tuple(float(v) for v in (D().gaze_from_selection.get("reach_turns_deg", None) or [0.0, -20.0, 20.0])),
     )
 
 

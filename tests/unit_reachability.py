@@ -57,15 +57,15 @@ class BatchIKTests(unittest.TestCase):
         from rammp_drinking.handle import Handle
         P = grasp_poses(Handle(sc.handle_p, sc.handle_R))
         rise_m = float(D().grasp.rise_m)
-        q_above, info = pick_checks.arm_shape(arm, P, rise_m, arm.q(), reachability.diverse_seeds(arm), 28.0, 8.0)
+        q_above, info = pick_checks.arm_shape(arm, P, rise_m, arm.q(), reachability.diverse_seeds(arm), 28.0)
         self.assertIsNotNone(q_above)
-        serial_m = pick_checks.chain_margin(arm, q_above, P, rise_m)
+        serial_m = pick_checks.chain_margin(arm, q_above, P)
         self.assertIsNotNone(serial_m)
         self.assertAlmostEqual(info["margin"], serial_m, places=5)
         above = P["pre"][0] + np.array([0.0, 0.0, rise_m])
         T_wps = [above, P["pre"][0], P["inside_bottom"][0], P["inside_top"][0], P["lifted"][0]]
         R_wps = [P["pre"][1], P["pre"][1], P["inside_bottom"][1], P["inside_top"][1], P["lifted"][1]]
-        _, ok_c, m_c = bk.chain_batch(np.array([q_above]), T_wps, R_wps, step_m=0.005, floor_deg=8.0)
+        _, ok_c, m_c = bk.chain_batch(np.array([q_above]), T_wps, R_wps, step_m=0.005, floor_deg=0.0)
         self.assertTrue(bool(ok_c[0]))
         self.assertAlmostEqual(float(m_c[0]), serial_m, delta=0.25)
 

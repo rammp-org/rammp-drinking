@@ -76,7 +76,7 @@ def first(name, candidates, prev, level=False):
     """The first candidate (T, R) solved with every joint min_limit_margin_deg from its limit (the planner's goal
     margin) whose line from prev stays inside the limits (level: the level path there and back), written as
     <name>.json."""
-    m = float(cfg.drinking.grasp.min_limit_margin_deg)
+    m = 8.0
     for T, R in candidates:
         q = solve(T, R, ([prev] if prev is not None else []) + [FAMILY])
         if q is None or arm.margin(q) < m:
@@ -109,7 +109,7 @@ P = grasp_poses(Handle(hp, np.asarray(sc.handle_R, float)))
 above = (P["pre"][0] + np.array([0.0, 0.0, float(cfg.drinking.grasp.rise_m)]), P["pre"][1])
 q_pre = max((q for q in (arm.ik(*above, s) for s in [q_gaze, *cfg.drinking.grasp.ik_seeds_deg]) if q is not None),
             key=arm.margin)                          # (as the pick does: the arm's own joints, then the site's seeds)
-assert arm.margin(q_pre) >= float(cfg.drinking.grasp.min_limit_margin_deg), "pre: %.1f deg" % arm.margin(q_pre)
+assert arm.margin(q_pre) >= 8.0, "pre: %.1f deg" % arm.margin(q_pre)
 assert line_ok(q_gaze, q_pre), "gaze -> pre"
 q_lift = arm.ik(*P["lifted"], q_pre)
 centres = (([0.45, -0.05, 0.45], [0.50, 0.0, 0.40], [0.40, 0.05, 0.50]) if TILT else
