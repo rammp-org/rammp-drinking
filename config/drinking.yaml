@@ -18,12 +18,11 @@ drinking:
     radius_m: 0.0325            # 65 mm across at the grip's height (a cup gripped there is as wide); near the camera its
                                 # axis is placed from its outline's angle with this radius (round_fit)
     height_m: 0.130             # base to lid rim; the shoulder's taper starts ~20 mm under the rim
-    grip_from_top_frac: 0.40    # the grip 40% of its height under its top, 60% up it, as the fridge task's can grab
-                                # holds one (grab_can_height_frac 0.6: "cans flex there but aren't too bendy"; 0.30
-                                # before) (its height as measured from afar; else
-    grip_min_m: 0.095           # height_m), never under grip_min_m: a 122 mm can 95 mm up, a 156 mm cup 95 mm up -- the
-                                # gripper's underside well over the table (at 72 mm it passed 3-4 mm over it, Snorlax
-                                # 2026-12-10, the table there 6 mm over the site's)
+    grip_from_top_frac: 0.30    # the grip 30% of its height under its top, 70% up it (its height as measured from
+    grip_min_m: 0.080           # afar; else height_m), never under grip_min_m: the gripper's underside over the table
+                                # (at 72 mm it passed 3-4 mm over it, Snorlax 2026-12-10, the table there 6 mm over the
+                                # site's: at 80 mm, about 12). 0.095 before, which put a 122 mm can's grip 78% up it
+                                # (92-95 mm), not 70% (85 mm): "too high" (Alex, 2026-12-10). A 156 mm cup: 109 mm up
     weight_n: null
     max_tilt_deg: 15.0
     padding_m: 0.01
@@ -56,7 +55,10 @@ drinking:
     reach:
       check_s: 3.0              # the reach check's time before the look (tests: how long a refusal may take)
     grasp:                      # over drinking.grasp while active vessel is 'can' (site mug offsets never leak in)
-      inside_m: [0.0, 0.0, 0.025]   # can axis 25 mm past tool frame (23 mm behind fingertips -> middle of 2F-85 pads)
+      inside_m: [0.0, 0.0, 0.050]   # the can's axis 50 mm past the tool frame: an inch less deep than the 0.025
+                                # before ("should be less deep ... by 1 inch", Alex at the robot, 2026-12-10). By
+                                # fingertip_m (0.048) that is about on the closed finger ends: if the can slips forward
+                                # as the fingers close, go back toward 0.040
       insert_guard_n: 15.0      # the way in round the can stopped at this force (the mug's 3.5 tripped brushing a can)
       held_check:               # no slip check on the can: where the fingers stopped is the hold, all the way round
         use: false

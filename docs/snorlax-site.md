@@ -97,7 +97,7 @@ settles it.
 ## The can (2026-12-10)
 
 The drink in use from 2026-12-10 is a 12 oz soda can, 130 x 65 mm (`drinking.can`). A cup as wide at the grip's
-height (40% down from its top, at least 95 mm over the table) is gripped the same way. In the 08:30 wrist recordings, a
+height (30% down from its top, at least 80 mm over the table) is gripped the same way. In the 08:30 wrist recordings, a
 Starbucks cup was 68-70 mm across there and 158 mm tall.
 
 - **Pick the can.** Set `drinking.vessel: can` in `local.yaml`. "Pick up the drink" and "Give a drink" then pick the
