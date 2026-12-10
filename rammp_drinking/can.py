@@ -269,6 +269,8 @@ def chain_clear(arm, xy, tz: float, turn_deg: float, q0, gh: float | None = None
 
 
 _ABOVE: dict = {}                                        # (xy, tz, turn) -> the arm shape above it reach found
+_LAST: dict = {}                                         # the last way in reach found: xy, and its turn off the bearing
+LAST_NEAR_M = 0.10                                       # a can within this of the last one: its turn tried first
 
 
 def _key(xy, z: float, turn: float) -> tuple:
@@ -281,6 +283,20 @@ def above_for(h: Handle, tz: float) -> list | None:
     return _ABOVE.get(_key(h.p[:2], h.p[2], turn))
 
 
+def _ordered(xy, turns: list[float]) -> list[float]:
+    """turns with the last way in found (_LAST) first where this can stands within LAST_NEAR_M of that one (the usual
+    case: the same can, or one put back where it was): the same turn off the bearing, the rest in their order. Only the
+    order changes -- each is checked in full as before."""
+    last = _LAST.get("xy"), _LAST.get("off_deg")
+    if last[0] is None or last[1] is None or float(np.hypot(*(np.asarray(xy, float)[:2] - last[0]))) > LAST_NEAR_M:
+        return turns
+    b = float(np.degrees(np.arctan2(float(xy[1]), float(xy[0]))))
+    k = min(range(len(turns)), key=lambda i: abs(turns[i] - (b + last[1])))
+    if abs(turns[k] - (b + last[1])) > 0.5:
+        return turns
+    return [turns[k]] + turns[:k] + turns[k + 1:]
+
+
 def reach(arm, xy, tz: float, q0=None, deadline: float | None = None,
           gh: float | None = None) -> tuple[float | None, bool | None, str]:
     """The way in to a can standing at xy: the first of can.approach_turns_deg (turns_for) clear of the fork's stand
@@ -289,7 +305,7 @@ def reach(arm, xy, tz: float, q0=None, deadline: float | None = None,
     the stand) -- that arm shape kept for the pick (above_for). -> (turn, True, how), (None, False, why): none of the
     turns -- the pick would refuse --, or (None, None, why): the deadline (time.time()) passed first, not decided. q0:
     the arm's joints there (the look's; None: the arm's now)."""
-    turns = turns_for(xy)
+    turns = _ordered(xy, turns_for(xy))
     q0 = list(arm.q() if q0 is None else q0)
     blocked = {}
     t0 = time.time()
@@ -304,6 +320,8 @@ def reach(arm, xy, tz: float, q0=None, deadline: float | None = None,
         k_ab = _key(xy, tz + (grip_height() if gh is None else float(gh)), t)
         if ok:
             _ABOVE[k_ab] = q
+            _LAST.update(xy=np.asarray(xy, float)[:2].copy(),
+                         off_deg=t - float(np.degrees(np.arctan2(float(xy[1]), float(xy[0])))))
             return t, True, "the way in turned %+.0f deg from facing the chair (%s; %d tried, %.1f s)" % (
                 t, why, k + 1, time.time() - t0)
         _ABOVE.pop(k_ab, None)
@@ -348,26 +366,30 @@ def find(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None
     return h
 
 
-def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None) -> Handle:
+def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None, max_m: float | None = None,
+           required: bool | None = None, refuse=None) -> Handle:
     """can.centre_check, the arm at pre: the can measured once more from right in front of it -- placed from its
     outline at the grip's height, the surest look there is -- and the grip moved there. The thing nearest where the
     find placed it; more than max_m from there (another thing, or it moved): up out of the way, refused. Not seen
     (required: refused): the find's place kept. An event can_centre with the fit's numbers. -> the grip (h itself
-    where it did not move)."""
+    where it did not move). max_m, required: over can.centre_check's own (the meal's direct path: its own tolerance,
+    and required); refuse: the error class raised once the arm is up (default MoveError, its source the camera)."""
     K = C().centre_check
     g = G()
+    max_m = float(K.max_m) if max_m is None else float(max_m)
+    required = bool(K.get("required", False)) if required is None else bool(required)
 
     def up_and_refuse(words: str):
         T, R = arm.tool()
         arm.straight(np.asarray(T) + np.array([0.0, 0.0, float(g.rise_m)]), R, float(g.lift_mps),
                      "up from the can", inside=("cup",), links=True)
-        raise raised_by("camera", MoveError)("the can not lined up from in front of it: %s -- not gone in; the arm moved "
-                                             "up out of the way" % words)
+        raise raised_by("camera", refuse or MoveError)("the can not lined up from in front of it: %s -- not gone in; "
+                                                       "the arm moved up out of the way" % words)
 
     got, why = measure(robot, arm, out, near_xy=h.p[:2], name="can_pre")
     if got is None:
         record.event("can_centre", seen=False, why=why)
-        if bool(K.get("required", False)):
+        if required:
             up_and_refuse("not seen from there (%s)" % why)
         log.info("    the can not seen from in front of it (%s): the find's place kept", why)
         return h
@@ -375,8 +397,8 @@ def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None) -
     record.event("can_centre", seen=True, off_m=n, xy=got["xy"], how=got["how"], **got["depth"])
     log.info("    the can from in front of it at (%.3f %.3f), %.1f mm from the find's place; %s", *got["xy"], 1000 * n,
              got["how"])
-    if n > float(K.max_m):
-        up_and_refuse("%.0f mm from where it was found (at most %.0f)" % (1000 * n, 1000 * float(K.max_m)))
+    if n > max_m:
+        up_and_refuse("%.0f mm from where it was found (at most %.0f)" % (1000 * n, 1000 * max_m))
     if n < 0.0005:
         return h
     nxt = Handle(np.array([got["xy"][0], got["xy"][1], h.p[2]]), h.R, h.points, h.score, h.size_m)

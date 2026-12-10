@@ -467,6 +467,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         from rammp_feeding import record
         record.end_session()
         record.session("drink_" + RUN_NAMES[action_id])      # (record.enabled: the run record, named as the CLI's)
+        direct = [self._meal_direct(action_id, params) if needs_empty else None]   # (the meal's can: used once)
+        in_meal = self._in_meal(params)
 
         def do_pick() -> dict | None:
             from rammp_drinking import vessel
@@ -497,10 +499,11 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     view.align_mode(False)
                 return ans
 
+            d, direct[0] = direct[0], None                   # (a retry after a miss: today's search, not the meal's)
             try:
                 return actions.pick_up(robot, arm, grip, pick_step, out=_pick_record(),
                                        on_handle=(view.aim if view is not None else None),
-                                       align_check=(ask_align if align_on else None))
+                                       align_check=(ask_align if align_on else None), direct=d)
             finally:
                 if view is not None:
                     view.close()
@@ -538,7 +541,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             def put_step(name, pct, message):
                 scaled = 0.80 + 0.18 * float(pct) if is_full_cycle else float(pct)
                 step(name, scaled, message)
-            put = actions.put_down(robot, arm, grip, put_step)
+            put = actions.put_down(robot, arm, grip, put_step, end_home=not in_meal)
             self._write_put_down(ctx, put)
             return put
 
@@ -556,7 +559,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Exception:  # noqa: BLE001
                 pass
             actions.recover(robot, arm, say=lambda text: step("setup", 0.05, text))
-            actions.start_from_home(robot, arm, say=lambda text: step("setup", 0.06, text))
+            if direct[0] is None:
+                actions.start_from_home(robot, arm, say=lambda text: step("setup", 0.06, text))
+            else:                                            # (the meal's look: empty, closed, clear of the table)
+                log.info("  [%s] from the meal's look straight to the can: not home first", action_id)
             if is_pick_only:
                 self._align_before_pick(robot, arm, ctx, ui)
                 picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
@@ -902,10 +908,33 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 time.sleep(1.0)
 
     @staticmethod
+    def _meal_direct(action_id: str, params) -> dict | None:
+        """The meal's can for the pick's direct path (meal_direct.validate), or None: today's pick, home first. Said
+        in the log and the run record either way for a meal goal."""
+        from rammp_drinking import meal_direct
+        if not Drinking._in_meal(params):
+            return None
+        d, why = meal_direct.validate(params)
+        if d is None:
+            log.info("  [%s] inside a meal, the direct way to the can not taken (%s): home first and today's search",
+                     action_id, why)
+        else:
+            log.info("  [%s] inside a meal: the can at (%.3f, %.3f) from the meal's look (%s, %.0f s old)", action_id,
+                     *d["xy"], d.get("instance_id") or d.get("label") or "no id", d["age_s"])
+        try:
+            from rammp_feeding import record
+            record.event("meal_direct", used=d is not None, stage="params", why=why or None,
+                         xy=None if d is None else d["xy"], age_s=None if d is None else d["age_s"])
+        except Exception:  # noqa: BLE001
+            pass
+        return d
+
+    @staticmethod
     def _in_meal(params) -> bool:
         """The goal's params say {"meal": true}: rammp-feeding's meal_mode sent this action between its own panels
-        (same session token). Only the closing Done notice differs: skipped, so the meal's menu follows at once.
-        Failures and Stop show their notices as ever."""
+        (same session token). The closing Done notice is skipped, so the meal's menu follows at once (failures and
+        Stop show their notices as ever); the put-down ends where the pick's way back ends, not at home; and a pick
+        whose params carry the meal's can (params.drink) may go straight to it (_meal_direct, meal_direct.py)."""
         return isinstance(params, dict) and bool(params.get("meal"))
 
     def _already_down(self, ctx, action_id: str, quiet: bool = False) -> dict:
