@@ -169,7 +169,8 @@ def find(robot, arm, out=None, **kw):
     """The vessel's grip frame from the wrist camera where the arm is: the handle (handle.find) or the can (can.find)."""
     if is_can():
         from rammp_drinking import can
-        return can.find(robot, arm, out, near_xy=kw.get("near_xy"), near_m=kw.get("near_m"))
+        return can.find(robot, arm, out, near_xy=kw.get("near_xy"), near_m=kw.get("near_m"),
+                        scan_travel=kw.get("scan_travel"), step=kw.get("step"))
     from rammp_drinking.handle import find as find_handle
     return find_handle(robot, arm, out, **kw)
 

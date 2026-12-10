@@ -420,8 +420,15 @@ def _find_handle(robot, arm: Arm, s: dict, step: Step, out: Path | None) -> Hand
     g = s.get("gaze") or {}
     misses = []
     if g.get("source") == "scan":
+        def _scan_travel(arm_, q_, label_):
+            try:
+                _travel(arm_, q_, label_)
+            except PlanError:
+                _travel(arm_, q_, label_, pose=True)
+
         try:
-            return find(robot, arm, _look_dir(out, 0, "scan"), near_xy=g.get("cup_xy"))
+            return find(robot, arm, _look_dir(out, 0, "scan"), near_xy=g.get("cup_xy"),
+                        scan_travel=_scan_travel, step=step)
         except Exception as e:  # noqa: BLE001
             if type(e).__name__ == "Cancelled":
                 raise

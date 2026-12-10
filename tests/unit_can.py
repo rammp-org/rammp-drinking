@@ -381,6 +381,63 @@ class Scan(unittest.TestCase):
         finally:
             cfg["drinking"]["vessel"] = "can"
 
+    def test_merge_candidates_deduplicates_and_picks_closest_to_base(self):
+        """Multi-view scan merge collapses duplicate detections of the same can (keeping tighter spread) and
+        orders by distance to the robot base when no drink was tapped (e.g. tapped food container)."""
+        c_far = dict(xy=[0.78, 0.25], tz=0.155, points=40, score=0.98, depth=dict(spread_m=0.001))
+        c_near_noisy = dict(xy=[0.56, 0.14], tz=0.155, points=30, score=0.92, depth=dict(spread_m=0.004))
+        c_near_clean = dict(xy=[0.555, 0.15], tz=0.155, points=55, score=0.95, depth=dict(spread_m=0.001))
+        merged = can.merge_candidates([c_far, c_near_noisy, c_near_clean], radius_m=0.0325,
+                                      near_xy=None, prefer_closest=True)
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[0]["xy"], [0.555, 0.15])              # closest to base AND cleaner duplicate kept
+        self.assertEqual(merged[1]["xy"], [0.78, 0.25])
+        # When a tracked drink WAS tapped near the far can, near_xy still wins
+        by_tap = can.merge_candidates([c_far, c_near_clean], radius_m=0.0325, near_xy=[0.80, 0.26])
+        self.assertEqual(by_tap[0]["xy"], [0.78, 0.25])
+
+    def test_horizontal_left_scan_sweeps_left_and_merges(self):
+        """Configurable horizontal-left scan sweeps center + left_m stops, merges base-frame detections, and picks
+        the closest reachable can to the arm base (even when only visible in the left stop)."""
+        sc, robot, arm, g = setup(stop_at=0.18)
+        labels, real_travel = [], actions._travel
+
+        def travel(arm_, goal, label, **kw):
+            labels.append(label)
+            return real_travel(arm_, goal, label, **kw)
+
+        # Simulate center view seeing only a far can; left stop seeing a closer can
+        calls = []
+
+        def fake_view(robot_, arm_, out=None, near_xy=None, near_m=None, name="can"):
+            calls.append(name)
+            rgb = np.zeros((100, 120, 3), np.uint8)
+            mask = np.zeros((100, 120), bool)
+            mask[30:70, 40:80] = True
+            q = arm_.q()
+            if name.endswith("_0"):
+                cand = dict(xy=[0.84, 0.10], tz=sc.table_z, points=40, score=0.96, size_m=[0.130, 0.065],
+                            label="can", mask=mask, q=q, how="center", measured=dict(height_m=0.13, radius_m=0.0325),
+                            depth=dict(range_m=0.7, spread_m=0.001, rows=40, view_table_z=sc.table_z,
+                                       from_depth=True, others=0))
+                return [cand], rgb, None
+            cand = dict(xy=[0.74, -0.05], tz=sc.table_z, points=45, score=0.94, size_m=[0.130, 0.065],
+                        label="can", mask=mask, q=q, how="left", measured=dict(height_m=0.13, radius_m=0.0325),
+                        depth=dict(range_m=0.6, spread_m=0.001, rows=45, view_table_z=sc.table_z,
+                                   from_depth=True, others=0))
+            return [cand], rgb, None
+
+        loc = lambda robot_: dict(none="tapped food container (test)")
+        with mock.patch.object(actions, "_travel", travel), \
+                mock.patch.object(can, "_measure_view", fake_view), \
+                mock.patch("rammp_drinking.gaze.locate", loc), \
+                mock.patch.dict(cfg["drinking"]["can"]["scan"], {"left_m": 0.16, "steps": 1}):
+            actions.pick_up(robot, arm, g, stop_after="find")
+        self.assertEqual(calls, ["can_scan_0", "can_scan_1"])
+        self.assertTrue(any("to scan left" in l for l in labels), labels)
+        h = actions._held(config.session())[0]
+        self.assertTrue(np.allclose(h.p[:2], [0.74, -0.05], atol=1e-3), h.p)   # closer can from left view chosen!
+
 
 class MugUnchanged(unittest.TestCase):
     def test_mug_settings_as_before(self):

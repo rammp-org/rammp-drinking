@@ -673,6 +673,23 @@ class Availability(unittest.TestCase):
         self.assertFalse(got["put_down_drink"].available)
         self.assertIn("not a drink", got["give_sip"].reason)
 
+    def test_food_container_tap_offers_drink_without_confusing_held_container_for_drink(self):
+        self.assertIn("food container", self.node.perception_classes)
+        self.assertIn("bowl", self.node.perception_classes)
+        config.save_session({})
+        # Empty gripper tapping food container: drink actions offered
+        ws_empty = {"world_state_checking_bypass": False, "gripper": {},
+                    "objects": {"bowl_1": {"perception_class": "food container"}}}
+        got = {a.action_id: a for a in self.node.availability("bowl_1", ws_empty)}
+        self.assertTrue(got["drink"].available)
+        self.assertTrue(got["pick_up_drink"].available)
+        # Holding a food container (with drink session empty) does NOT count as holding a drink
+        ws_bowl = {"world_state_checking_bypass": False, "gripper": {"holding": "bowl_1"},
+                   "objects": {"bowl_1": {"perception_class": "food container"}}}
+        got2 = {a.action_id: a for a in self.node.availability("bowl_1", ws_bowl)}
+        self.assertFalse(got2["give_sip"].available)
+        self.assertFalse(got2["put_down_drink"].available)
+
 
 class WorldStateWrites(unittest.TestCase):
     """rammp-drinking#6: a successful pick_up_drink writes gripper.holding to the tapped instance; a successful

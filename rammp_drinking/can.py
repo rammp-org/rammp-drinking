@@ -91,15 +91,23 @@ def _on_table(xy, ext, r: float) -> bool:
     return x0 - r <= float(xy[0]) <= x1 + r and y0 - r <= float(xy[1]) <= y1 + r
 
 
-def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None = None, name: str = "can"):
-    """The can (or a cup as wide at the grip's height) as the wrist camera sees it from here (the arm still) ->
-    (dict(xy, tz, points, score, size_m, label, mask, q, how, measured, depth), None) or (None, why). Each SAM3 mask on
-    can.prompts fitted by round_fit: seen from can.fit.depth_from_m or further, from the depth -- its width at the
-    grip's height and its height checked against the can's (can.size_tol: the bowl, a bottle, a wide cup refused) and
-    kept (measured: its height and widest radius, for the carried model and the mouth point); nearer, where the
-    OAK-D Pro reads it ~25% too far, without the depth -- its outline's angle at the grip's height with the can's
-    radius. Off the cup's table (drinking.table.extent_m), not it. Of the masks left (one per thing: SAM3 answers each
-    prompt), the nearest near_xy (within near_m + its radius, where near_m is given) where given, else SAM3's best."""
+def _pack_cand(k: dict, tz: float, q, n_others: int) -> dict:
+    """Convert one fitted candidate dict into measure()'s output dict."""
+    f, d = k["f"], k["d"]
+    return dict(xy=[float(v) for v in f.xy], tz=tz, points=f.n_rows, score=float(d.score),
+                size_m=[float(f.height_m), float(k["dia"])], label=d.label, mask=d.mask, q=q,
+                how="its outline's %s" % k["how"],
+                measured=dict(height_m=round(float(f.height_m), 4), radius_m=round(0.5 * f.widest(), 4))
+                if k["far"] else None,
+                depth=dict(range_m=round(f.range_m, 3), spread_m=round(f.spread_m, 4), rows=f.n_rows,
+                           view_table_z=round(f.table_z, 4), from_depth=bool(k["far"]),
+                           others=n_others))
+
+
+def _measure_view(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None = None,
+                  name: str = "can") -> tuple[list[dict], np.ndarray | None, str | None]:
+    """Capture one wrist-camera view and return ALL valid fitted can candidates in robot base frame:
+    (items sorted by priority, rgb frame, failure_why_if_empty)."""
     from rammp_drinking import round_fit
     from rammp_drinking.mug import cup_table
     from rammp_feeding import scene
@@ -112,7 +120,8 @@ def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | N
                                                       "workspace.table_height_m): the can's grip height comes from it")
     tz = float(tz)
     r, ht = float(c.radius_m), float(c.height_m)
-    gh = grip_height(ht) if name == "can" else grip_height()   # (fresh find: nominal can; can_pre: this vessel's)
+    fresh = name == "can" or name.startswith("can_scan")
+    gh = grip_height(ht) if fresh else grip_height()         # (fresh find/scan: nominal can; can_pre: this vessel's)
     lo, hi = (float(v) for v in c.size_tol)
     q = arm.q()
     cam = robot.cameras["camera"]
@@ -162,31 +171,96 @@ def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | N
                                                                                1000 * (float(near_m) + r)))
             continue
         cands.append(dict(xy=f.xy, off=off, d=d, f=f, how=how, dia=dia, far=far))
-    best, k = None, None
-    if cands:
-        k = min(cands, key=lambda k: k["off"]) if near_xy is not None else cands[0]
-        f, d = k["f"], k["d"]
-        best = dict(xy=[float(v) for v in f.xy], tz=tz, points=f.n_rows, score=float(d.score),
-                    size_m=[float(f.height_m), float(k["dia"])], label=d.label, mask=d.mask, q=q,
-                    how="its outline's %s" % k["how"],
-                    measured=dict(height_m=round(float(f.height_m), 4), radius_m=round(0.5 * f.widest(), 4))
-                    if k["far"] else None,
-                    depth=dict(range_m=round(f.range_m, 3), spread_m=round(f.spread_m, 4), rows=f.n_rows,
-                               view_table_z=round(f.table_z, 4), from_depth=bool(k["far"]),
-                               others=len(cands) - 1))
-        for k2 in cands:
-            if k2 is not k:
-                seen.append("SAM3 %r %.2f, another can at (%.3f, %.3f)" % (k2["d"].label, k2["d"].score, *k2["xy"]))
+    if near_xy is not None:
+        cands.sort(key=lambda k: k["off"])
+    items = [_pack_cand(k, tz, q, len(cands) - 1) for k in cands]
+    best, k = (items[0], cands[0]) if items else (None, None)
+    if items:
+        for k2 in cands[1:]:
+            seen.append("SAM3 %r %.2f, another can at (%.3f, %.3f)" % (k2["d"].label, k2["d"].score, *k2["xy"]))
     elif seen:
         why = seen[0] if len(seen) == 1 else "%s (and %d more)" % (seen[0], len(seen) - 1)
     for line in seen:
         log.info("    not the can: %s", line)
     record.save_json(out, "%s.json" % name, dict(
-        can=None if best is None else {k: v for k, v in best.items() if k not in ("mask", "q")},
+        can=None if best is None else {kk: v for kk, v in best.items() if kk not in ("mask", "q")},
         profile=None if k is None else k["f"].summary(),
         why=None if best else why, rejected=seen,
         detections=[dict(label=d.label, score=d.score, box=d.box) for d in dets]))
-    return (best, None) if best is not None else (None, why)
+    return items, rgb, (None if items else why)
+
+
+def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None = None, name: str = "can"):
+    """The can (or a cup as wide at the grip's height) as the wrist camera sees it from here (the arm still) ->
+    (dict(xy, tz, points, score, size_m, label, mask, q, how, measured, depth), None) or (None, why)."""
+    items, _, why = _measure_view(robot, arm, out, near_xy=near_xy, near_m=near_m, name=name)
+    return (items[0], None) if items else (None, why)
+
+
+def merge_candidates(all_items: list[dict], radius_m: float, near_xy=None, prefer_closest: bool = True) -> list[dict]:
+    """Merge base-frame can detections across multiple scan views: deduplicate detections within 1.5 * radius_m
+    (keeping the tighter spread / richer outline fit), then order by distance to near_xy (if given), else closest
+    to the robot base (prefer_closest), else highest SAM3 score."""
+    merge_d = 1.5 * float(radius_m)
+
+    def _quality(it: dict) -> tuple:
+        d = it.get("depth") or {}
+        return (float(d.get("spread_m", 1.0)), -int(it.get("points", 0)), -float(it.get("score", 0.0)))
+
+    merged: list[dict] = []
+    for it in all_items:
+        xy = np.asarray(it["xy"], float)
+        match = next((i for i, m in enumerate(merged)
+                      if float(np.linalg.norm(xy - np.asarray(m["xy"], float))) < merge_d), None)
+        if match is None:
+            merged.append(it)
+        elif _quality(it) < _quality(merged[match]):
+            merged[match] = it
+    if near_xy is not None:
+        ref = np.asarray(near_xy, float)[:2]
+        merged.sort(key=lambda it: float(np.linalg.norm(np.asarray(it["xy"], float) - ref)))
+    elif prefer_closest:
+        merged.sort(key=lambda it: float(np.hypot(it["xy"][0], it["xy"][1])))
+    else:
+        merged.sort(key=lambda it: -float(it.get("score", 0.0)))
+    return merged
+
+
+def _save_scan_merged(out: Path | None, views: list[tuple[float, np.ndarray | None, list[dict]]],
+                      chosen_xy=None) -> None:
+    """Save a side-by-side stitched debug image (leftmost scan view on the left -> center on the right) with
+    detected can masks and robot-base distances drawn."""
+    if out is None or not views:
+        return
+    try:
+        import cv2
+        tiles = []
+        for dy, rgb, items in sorted(views, key=lambda v: -v[0]):   # leftmost (+y) on left, center (0) on right
+            if rgb is None:
+                continue
+            img = np.asarray(rgb, np.uint8).copy()
+            for it in items:
+                m = it.get("mask")
+                if m is None:
+                    continue
+                mb = np.asarray(m, bool)
+                is_pick = chosen_xy is not None and float(np.linalg.norm(
+                    np.asarray(it["xy"], float) - np.asarray(chosen_xy, float))) < 0.05
+                col = (255, 220, 0) if is_pick else (0, 220, 80)
+                img[mb] = (0.65 * img[mb] + 0.35 * np.array(col)).astype(np.uint8)
+                ys, xs = np.nonzero(mb)
+                if len(xs):
+                    r_base = float(np.hypot(it["xy"][0], it["xy"][1]))
+                    txt = "%s %.2fm" % ("PICK" if is_pick else "can", r_base)
+                    cv2.putText(img, txt, (int(xs.min()), max(18, int(ys.min()) - 6)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.55, col, 2)
+            lbl = "center" if abs(dy) < 1e-3 else "left +%.0fcm" % (100 * dy)
+            cv2.putText(img, lbl, (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+            tiles.append(img)
+        if tiles:
+            record.save_image(out, "scan_merged.jpg", np.concatenate(tiles, axis=1), quality=92)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def turns_for(xy) -> list[float]:
@@ -323,17 +397,10 @@ def choose_turn(arm, xy, tz: float, gh: float | None = None) -> tuple[float, str
     return turns_for(xy)[0], how + ": the first"
 
 
-def find(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None = None) -> Handle:
-    """The can's grip frame (a Handle: module docstring) from the wrist camera where the arm is (the can nearest near_xy,
-    within near_m, where given: measure)."""
-    got, why = measure(robot, arm, out, near_xy=near_xy, near_m=near_m)
-    if got is None:
-        raise raised_by("camera", RuntimeError)(why)
-    mh = (got.get("measured") or {}).get("height_m")
-    gh = grip_height(mh) if mh else grip_height()          # (its own height, measured from afar, where there is one)
+def _build_handle(arm, got: dict, turn: float, how: str, gh: float) -> Handle:
+    """Build a Handle from a fitted can dict and log/record can_found."""
     if got.get("measured"):
         got["measured"]["grip_h_m"] = round(float(gh), 4)
-    turn, how = choose_turn(arm, got["xy"], got["tz"], gh)
     h = grip_at(got["xy"], got["tz"], turn, gh)
     h.points, h.score, h.size_m = got["points"], got["score"], got["size_m"]
     h.measured = got.get("measured")                     # (its own height and widest, seen from afar: vessel.M())
@@ -346,6 +413,107 @@ def find(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None
     record.event("can_found", xy=got["xy"], grip=[float(v) for v in h.p], turn_deg=turn, score=got["score"],
                  points=got["points"], size_m=got["size_m"], how=got["how"], **got["depth"])
     return h
+
+
+def _scan_left_stops(robot, arm, out: Path | None, near_xy, near_m, scan_travel, step) -> tuple[list[dict], list, str]:
+    """Capture center (current drink_scan pose) + configurable horizontal-left (+y) scan stops, returning all
+    per-view base-frame can detections, visual tiles, and the first refusal reason if none seen."""
+    import math
+    from rammp_feeding.arm import PlanError
+    from rammp_feeding.geometry import rot
+    sc = C().get("scan", None) or {}
+    left_m = float(sc.get("left_m", 0.0) or 0.0)
+    steps = int(sc.get("steps", 0) or 0)
+    yaw_scale = float(sc.get("yaw_scale", 1.0) or 0.0)
+    T0, R0 = arm.tool()
+    all_items: list[dict] = []
+    views: list[tuple[float, np.ndarray | None, list[dict]]] = []
+    whys: list[str] = []
+
+    items, rgb, why = _measure_view(robot, arm, out, near_xy=near_xy, near_m=near_m, name="can_scan_0")
+    all_items.extend(items)
+    views.append((0.0, rgb, items))
+    if why:
+        whys.append(why)
+
+    for i in range(1, steps + 1):
+        dy = left_m * i / steps
+        yaw_deg = math.degrees(math.atan2(dy, 0.65)) * yaw_scale
+        T_i = np.asarray(T0, float) + np.array([0.0, dy, 0.0])
+        R_i = rot("z", yaw_deg) @ R0 if abs(yaw_deg) > 1e-3 else R0
+        q_i = arm.ik(T_i, R_i, arm.q())
+        if q_i is None and abs(yaw_deg) > 1e-3:
+            q_i = arm.ik(T_i, R0, arm.q())
+        if q_i is None:
+            log.info("    left scan +%.0f cm: no IK solution, skipped", 100 * dy)
+            continue
+        label = "to scan left (%.0f cm)" % (100 * dy)
+        if step is not None:
+            step("find", 0.16, "Scanning left for the drink")
+        try:
+            scan_travel(arm, q_i, label)
+        except PlanError as e:
+            log.info("    left scan +%.0f cm refused by planner (%s): skipped", 100 * dy, e)
+            continue
+        items, rgb, why = _measure_view(robot, arm, out, near_xy=near_xy, near_m=near_m, name="can_scan_%d" % i)
+        all_items.extend(items)
+        views.append((dy, rgb, items))
+        if why:
+            whys.append(why)
+    return all_items, views, (whys[0] if whys else "SAM3 found no can across scan views")
+
+
+def find(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None = None,
+         scan_travel=None, step=None) -> Handle:
+    """The can's grip frame (a Handle: module docstring) from the wrist camera where the arm is (or across a
+    configurable horizontal-left sweep when scan_travel is given and drinking.can.scan.left_m > 0 & steps > 0).
+    Selects the candidate nearest near_xy when tapped, else the closest reachable can to the robot base."""
+    sc = C().get("scan", None) or {}
+    do_sweep = scan_travel is not None and int(sc.get("steps", 0) or 0) > 0 and float(sc.get("left_m", 0.0) or 0.0) > 0.0
+    if not do_sweep:
+        got, why = measure(robot, arm, out, near_xy=near_xy, near_m=near_m)
+        if got is None:
+            raise raised_by("camera", RuntimeError)(why)
+        mh = (got.get("measured") or {}).get("height_m")
+        gh = grip_height(mh) if mh else grip_height()
+        turn, how = choose_turn(arm, got["xy"], got["tz"], gh)
+        return _build_handle(arm, got, turn, how, gh)
+
+    all_items, views, fallback_why = _scan_left_stops(robot, arm, out, near_xy, near_m, scan_travel, step)
+    prefer_closest = bool(sc.get("prefer_closest", True))
+    merged = merge_candidates(all_items, float(C().radius_m), near_xy=near_xy, prefer_closest=prefer_closest)
+    if not merged:
+        _save_scan_merged(out, views, None)
+        raise raised_by("camera", RuntimeError)(fallback_why)
+
+    # Pick the highest-priority merged candidate (nearest tap, else closest to robot base) with a reachable way in
+    chosen, chosen_turn, chosen_how, chosen_gh = None, None, None, None
+    first_fallback = None
+    for cand in merged:
+        mh = (cand.get("measured") or {}).get("height_m")
+        gh = grip_height(mh) if mh else grip_height()
+        t, ok, how = reach(arm, cand["xy"], cand["tz"], gh=gh)
+        if first_fallback is None:
+            first_fallback = (cand, turns_for(cand["xy"])[0], how + ": the first", gh)
+        if ok:
+            chosen, chosen_turn, chosen_how, chosen_gh = cand, t, how, gh
+            break
+    if chosen is None:
+        chosen, chosen_turn, chosen_how, chosen_gh = first_fallback
+
+    _save_scan_merged(out, views, chosen["xy"])
+    record.save_json(out, "can_scan_merged.json", dict(
+        views=len(views),
+        candidates=[dict(xy=it["xy"], base_dist_m=round(float(np.hypot(*it["xy"])), 4), score=it["score"],
+                         spread_m=(it.get("depth") or {}).get("spread_m")) for it in merged],
+        chosen=dict(xy=chosen["xy"], base_dist_m=round(float(np.hypot(*chosen["xy"])), 4)),
+    ))
+    log.info("  horizontal scan (%d views -> %d unique can(s)): picked %s at (%.3f, %.3f) (%.2f m from arm base)",
+             len(views), len(merged), "nearest tapped" if near_xy is not None else "closest to base",
+             *chosen["xy"], float(np.hypot(*chosen["xy"])))
+    record.event("can_scan_merged", views=len(views), unique=len(merged),
+                 chosen_xy=chosen["xy"], base_dist_m=round(float(np.hypot(*chosen["xy"])), 4))
+    return _build_handle(arm, chosen, chosen_turn, chosen_how, chosen_gh)
 
 
 def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None) -> Handle:

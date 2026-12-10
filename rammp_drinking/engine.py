@@ -199,7 +199,8 @@ class _SipPress:
 
 class Drinking(UiGoalRetry, CapabilityEngine):
     display_name = "Drinking"
-    perception_classes = ["drink cup", "cup", "mug", "can", "soda can", "drink can"]
+    perception_classes = ["drink cup", "cup", "mug", "can", "soda can", "drink can",
+                          "food container", "food", "bowl"]  # also offer drinking when tapping the feeding container
     required_resources = ["arm", "gripper"]                  # the gripper holds the cup: commanded here, through self.arm
     actions = [
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
@@ -270,7 +271,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
                     ActionAvailability(action_id="give_sip", available=True, reason=""),
                     ActionAvailability(action_id="put_down_drink", available=True, reason="")]
-        holding_drink = held_class in self.perception_classes
+        drink_classes = ("drink cup", "cup", "mug", "can", "soda can", "drink can")
+        holding_drink = (held_class in drink_classes) or (bool(holding) and self._holding())
         holding_why = "" if holding_drink else ("the gripper holds nothing to drink from" if not holding else
                                                 "the gripper holds something else, not a drink")
         return [ActionAvailability(action_id="drink", available=not holding, reason=empty_why),
@@ -286,7 +288,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             return [ActionAvailability(action_id=a.action_id, available=True, reason="") for a in self.actions]
         holding = (world_state.get("gripper") or {}).get("holding")
         held_class = ((world_state.get("objects") or {}).get(holding) or {}).get("perception_class")
-        holding_drink = held_class in self.perception_classes
+        drink_classes = ("drink cup", "cup", "mug", "can", "soda can", "drink can")
+        holding_drink = (held_class in drink_classes) or (bool(holding) and self._holding())
         empty_why = "the gripper already holds the cup" if holding else ""
         holding_why = "" if holding_drink else ("the gripper holds nothing to drink from" if not holding else
                                                 "the gripper holds something else, not a drink")
@@ -669,10 +672,11 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if w is not None:
             k = selection.kept()
             snap = {"instance_id": k.get("instance_id", ""), "world": w, "t": time.time()}
-        got = selection.locate(robot, base, self.perception_classes, max_age_s=max_age_s, snapshot=snap)
+        drink_classes = ("drink cup", "cup", "mug", "can", "soda can", "drink can")
+        got = selection.locate(robot, base, drink_classes, max_age_s=max_age_s, snapshot=snap)
         if "xy" in got:
             return (float(got["xy"][0]), float(got["xy"][1]))
-        any_got = selection.locate_any(robot, base, self.perception_classes, max_age_s=max_age_s, snapshot=snap)
+        any_got = selection.locate_any(robot, base, drink_classes, max_age_s=max_age_s, snapshot=snap)
         if any_got is not None and "xy" in any_got:
             return (float(any_got["xy"][0]), float(any_got["xy"][1]))
         return None
