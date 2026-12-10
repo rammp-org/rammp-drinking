@@ -28,11 +28,11 @@ import re
 
 HELD = "The cup is still in the gripper."
 NOTHING_MOVED = "Nothing moved."
-CHECK_CUP = "Check where the cup is before the next try; if it hangs from the fingers, take it out by hand."
+CHECK_CUP = "Check where the cup is before trying again; if it's stuck in the gripper, remove it by hand."
 CUP_HELD_NEAR = "Tap Put the drink down: the arm backs away from you first, then puts the cup on the table."
 CUP_HELD_AWAY = "Tap Put the drink down to return the cup to the table."
 AT_MOUTH = "Holding the drink at your mouth. Tap Done sipping when you are ready."
-REPEAT_HINT = "That has failed %d times in a row: the cup may need moving closer or turning so its handle faces the arm."
+REPEAT_HINT = "That has failed %d times in a row: try moving the cup closer or turning its handle toward the arm."
 GENERIC = "Something went wrong and I stopped."
 CHECK_ARM = "Check where the arm and the cup are, then try again."
 
@@ -77,8 +77,8 @@ STAGE_SOURCES = {"find": "camera", "look": "face"}
 STAGES = {
     "starting": "starting", "setup": "getting the arm ready", "gaze": "looking for the cup",
     "find": "finding the cup's handle", "grasp": "gripping the cup handle", "hold": "lifting the cup",
-    "swing": "bringing the drink over", "present": "bringing the drink to your mouth",
-    "look": "looking for your mouth", "wait": "waiting before the approach", "approach": "moving the drink to your mouth",
+    "swing": "bringing the drink over", "present": "bringing the drink close to your mouth",
+    "look": "looking for your mouth", "wait": "waiting before the approach", "approach": "moving the drink close to your mouth",
     "sip": "holding the drink for a sip", "back": "taking the drink back", "place": "putting the cup down",
     "home": "going home", "pick_retry": "picking up the cup", "choice": "waiting for a choice",
 }
@@ -109,19 +109,19 @@ WORDS = {
 OWN = (
     # the soda can's own (rammp_drinking/can.py)
     (r"missed the can: .*wider than the can", "The fingers stopped on something wider than the can.",
-     "Check the can stands upright on its own, clear of other things, then try again."),
-    (r"missed the can", "I missed the can.", "Check the can stands upright where it was, then try again."),
+     "Make sure the can is standing upright on its own, clear of other things, then try again."),
+    (r"missed the can", "I missed the can.", "Make sure the can is standing upright where it was, then try again."),
     (r"the can not lined up", "I couldn't line the fingers up with the can.",
-     "Check the can stands upright where it was, then try again."),
+     "Make sure the can is standing upright where it was, then try again."),
     (r"SAM3 found no can|mm high: not \d+ mm across|its mask is cut|rows of its outline", "I couldn't make out the "
      "can.",
-     "Check the can stands upright on the table in view of the arm's camera, then try again."),
+     "Make sure the can is standing upright on the table in view of the arm's camera, then try again."),
     (r"the can is not held", "The can slipped in the gripper or fell out of it.", None),
     (r"the tracker gave no place for the tapped cup", "I couldn't find the cup you tapped: the object tracker had no "
      "place for it, and it wasn't at its usual place either.", "Tap the cup on the screen again, then try again."),
     (r"no handle seen from \d+ views round the tapped cup", "I couldn't see the cup's handle from {n} views around the "
      "cup you tapped.", "Turn the cup so its blue handle faces the arm, then try again."),
-    (r"missed the handle", "I missed the cup handle.", "Check the cup stands with its handle facing the arm, then try "
+    (r"missed the handle", "I missed the cup handle.", "Make sure the cup is standing with its handle facing the arm, then try "
      "again."),
     (r"met the handle on the way in", "The fingers bumped the cup handle on the way in.",
      "Check the cup is standing where it was, then try again."),
@@ -133,7 +133,7 @@ OWN = (
     (r"the cup cannot be lifted where it stands", "The cup is too close to something to lift it safely.",
      "Move the cup, then try again."),
     (r"out of the arm's reach", "The cup is out of the arm's reach.",
-     "Move the cup nearer the front of the arm, then try again."),
+     "Move the cup closer to the arm, then try again."),
     (r"the sip STOPPED", "I felt a push at your mouth and stopped the sip.", None),
     (r"STOPPED: .* the way down", "I felt something under the cup on the way down and stopped.",
      "Check nothing is under or beside the cup's place, then try again."),
@@ -147,7 +147,7 @@ OWN = (
 SOURCE_TODO = {
     "estop": "Release the emergency stop, then try again.",
     "arm_driver": "Check nothing is holding the arm and clear the arm's fault, then try again.",
-    "planner": "Try again; if it repeats, move the cup a little nearer the arm.",
+    "planner": "Try again; if it repeats, move the cup a little closer to the arm.",
     "camera": "Check the camera can see the cup, then try again.",
     "site_config": "Ask the team to finish setting up drinking.",
     "orchestrator": "Try again from the start.",
@@ -391,15 +391,15 @@ def sip_choice(last=None, failed=None, source=None, stage=None):
         src = source if source in SOURCES else "unknown"
         during = state_line(stage or "sip", "I took the drink back.", held=True)
         return panel(sip_failed(failed), src, during, facts(failed, "delivery_failed"),
-                     "Try the sip again, or put the cup down?")
+                     "Try again, or put the drink down?")
     if last == "cancelled":
-        return "Sip cancelled; the arm took the drink back. " + HELD + " Would you like another sip, or should the arm put the cup down?"
+        return "Sip cancelled; the drink was moved back. " + HELD + " Take another sip, or put the drink down?"
     if last == "declined":
         return ("No open mouth was seen in time, so the drink was taken back. " + HELD +
-                " Try another sip, or put the cup down?")
+                " Try another sip, or put the drink down?")
     if last == "sip":
-        return "Would you like another sip, or should the arm put the cup down?"
-    return "The cup is in the gripper. Would you like a sip, or should the arm put the cup down?"
+        return "Take another sip, or put the drink down?"
+    return "The cup is ready. Take a sip, or put the drink down?"
 
 
 def done(action_id, result, choice=False):
@@ -442,7 +442,8 @@ def done(action_id, result, choice=False):
 
 
 # ------------------------------------------------------------------ the vessel's word (drinking.vessel)
-_CAN_WORDS = ((r"\b[Tt]urn the cup so its (blue )?handle faces the arm", "Check the can stands upright in view of the arm"),
+_CAN_WORDS = ((r"\b[Tt]urn the cup so its (blue )?handle faces the arm", "Make sure the can is standing upright in view of the arm"),
+              (r"\bturning its (blue )?handle toward the arm", "making sure the can is standing upright in view of the arm"),
               (r"\bcup handle\b", "can"), (r"\bcup's handle\b", "can"), (r"\bblue handle\b", "can"),
               (r"\bhandles\b", "cans"), (r"\bhandle\b", "can"), (r"\bcups\b", "cans"), (r"\bcup\b", "can"),
               (r"\bCup\b", "Can"), (r"\bthe can's can\b", "the can"), (r"\bits can\b", "it"))
