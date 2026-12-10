@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 468" width="1040" height="468" role="img" aria-label="rammp-drinking — Can Grasp Geometry &amp; Silhouette Fitting (v0.2.44)">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#dc2626"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="1" y="1" width="1038" height="466" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1038" height="56" rx="14" fill="#0f172a"/>
+  <rect x="1" y="42" width="1038" height="15" fill="#0f172a"/>
+  <text x="24" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#f8fafc">rammp-drinking — Can Grasp Geometry &amp; Silhouette Fitting (v0.2.44)</text>
+  <text x="24" y="47" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">95 mm grip height floor, 220 mm holder-clearing lift, and depth-bias-immune tangent-ray round_fit</text>
+  <rect x="20" y="72" width="490" height="378" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="36" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a">Side Elevation — Can Grip Floor &amp; Holder Clearance</text>
+  <text x="36" y="113" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#64748b">12 oz can: 130 mm H x 65 mm OD  |  grip = max(70% H, 95 mm), cap H - 25 mm</text>
+  <rect x="38" y="395" width="454" height="16" rx="3" fill="#e2e8f0" stroke="#94a3b8"/>
+  <text x="48" y="407" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#334155">table_z (workspace.table_height_m)</text>
+  <rect x="64" y="191" width="54" height="204" rx="4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <rect x="72" y="215" width="38" height="180" rx="3" fill="#1e3a8a" opacity="0.18"/>
+  <text x="91" y="298" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e40af">Fork</text>
+  <text x="91" y="311" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#1e40af">Holder</text>
+  <text x="91" y="325" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" fill="#1e40af">190 mm</text>
+  <text x="91" y="185" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" fill="#2563eb">+20mm pad</text>
+  <rect x="215" y="239" width="78" height="156" rx="10" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+  <ellipse cx="254" cy="243" rx="35" ry="6" fill="#fecaca" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="254" y="315" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#991b1b">Soda Can</text>
+  <text x="254" y="330" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#991b1b">65 mm OD</text>
+  <line x1="190" y1="281" x2="308" y2="281" stroke="#0d9488" stroke-width="2" stroke-dasharray="5,3"/>
+  <circle cx="254" cy="281" r="4.5" fill="#0d9488"/>
+  <rect x="382" y="264" width="44" height="34" rx="5" fill="#f1f5f9" stroke="#334155" stroke-width="1.5"/>
+  <text x="404" y="285" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#0f172a">PRE</text>
+  <line x1="380" y1="281" x2="300" y2="281" stroke="#d97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <text x="340" y="272" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#b45309">pre_out 120mm</text>
+  <rect x="336" y="314" width="154" height="58" rx="6" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.2"/>
+  <text x="346" y="331" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#0f766e">grip_min_m = 95 mm</text>
+  <text x="346" y="346" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" fill="#334155">2F-85 pads centered</text>
+  <text x="346" y="361" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#475569">squeeze_to: 0.31</text>
+  <rect x="382" y="140" width="52" height="28" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="408" y="158" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#1e40af">ABOVE</text>
+  <line x1="401" y1="168" x2="401" y2="262" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <text x="454" y="218" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#1d4ed8">rise</text>
+  <text x="454" y="231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#1d4ed8">200mm</text>
+  <line x1="46" y1="138" x2="340" y2="138" stroke="#16a34a" stroke-width="2" stroke-dasharray="6,3"/>
+  <line x1="254" y1="236" x2="254" y2="144" stroke="#16a34a" stroke-width="2.2" marker-end="url(#arr-green)"/>
+  <text x="200" y="131" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="700" fill="#15803d">lift_m = 220 mm (clears 190mm holder + 20mm pad)</text>
+  <line x1="172" y1="283" x2="172" y2="393" stroke="#0d9488" stroke-width="1.5" marker-start="url(#arr-teal)" marker-end="url(#arr-teal)"/>
+  <text x="165" y="344" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#0f766e">95 mm</text>
+  <text x="165" y="357" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" fill="#64748b">clear of</text>
+  <text x="165" y="368" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" fill="#64748b">table</text>
+  <rect x="530" y="72" width="490" height="378" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="546" y="96" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a">Top View — round_fit Silhouette &amp; Stand Corridor</text>
+  <text x="546" y="113" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#64748b">Axis L = s + r along tangent bisector; stand corridor +/-55 mm x 200 mm</text>
+  <circle cx="760" cy="405" r="14" fill="#0f172a"/>
+  <text x="760" y="409" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="700" fill="#ffffff">CAM</text>
+  <text x="760" y="432" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" fill="#334155">Arm Base / Wrist Camera (+x forward, +y left)</text>
+  <circle cx="742" cy="224" r="40" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+  <circle cx="742" cy="224" r="4" fill="#dc2626"/>
+  <text x="742" y="217" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#991b1b">Can Axis</text>
+  <text x="742" y="236" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#991b1b">r = 32.5 mm</text>
+  <line x1="760" y1="405" x2="702" y2="229" stroke="#0d9488" stroke-width="1.8"/>
+  <line x1="760" y1="405" x2="781" y2="220" stroke="#0d9488" stroke-width="1.8"/>
+  <line x1="760" y1="405" x2="742" y2="224" stroke="#2563eb" stroke-width="2" stroke-dasharray="5,3"/>
+  <text x="670" y="318" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#0f766e">ul ray</text>
+  <text x="782" y="318" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#0f766e">ur ray</text>
+  <rect x="556" y="346" width="136" height="36" rx="6" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="566" y="362" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="700" fill="#1d4ed8">bisector L = s + r</text>
+  <text x="566" y="375" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9" fill="#475569">median across rows</text>
+  <polygon points="702,229 781,220 795,356 716,365" fill="#2563eb" opacity="0.08" stroke="#2563eb" stroke-dasharray="4,3"/>
+  <rect x="544" y="128" width="174" height="68" rx="7" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="554" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#1e40af">Bearing turns tried:</text>
+  <text x="554" y="160" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#334155">0, +/-15, +/-30..+/-90°</text>
+  <text x="554" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" fill="#475569">First turn clear of stand</text>
+  <text x="554" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" fill="#475569">&amp; passing down/in/lift IK</text>
+  <rect x="845" y="218" width="64" height="82" rx="5" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="877" y="256" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#1e3a8a">Fork</text>
+  <text x="877" y="270" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#1e3a8a">Stand</text>
+  <text x="877" y="285" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" fill="#1e40af">obstacle</text>
+  <circle cx="966" cy="258" r="36" fill="#fef3c7" stroke="#d97706" stroke-width="1.8" stroke-dasharray="4,3"/>
+  <text x="966" y="255" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#92400e">Food</text>
+  <text x="966" y="268" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10" font-weight="700" fill="#92400e">Bowl</text>
+  <text x="966" y="308" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" fill="#64748b">(-y right)</text>
+  <rect x="830" y="128" width="174" height="66" rx="7" fill="#f0fdfa" stroke="#0d9488"/>
+  <text x="840" y="146" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#0f766e">Close-Range Immunity</text>
+  <text x="840" y="161" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" fill="#334155">At &lt;0.40 m (can_pre), OAK-D</text>
+  <text x="840" y="174" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" fill="#334155">depth bias is bypassed: axis</text>
+  <text x="840" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="9.5" fill="#334155">comes from tangent angle + r.</text>
+</svg>

@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 466" width="1040" height="466" role="img" aria-label="rammp-drinking — End-to-End Drinking Pipeline (v0.2.44)">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#16a34a"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#dc2626"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="1" y="1" width="1038" height="464" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1038" height="56" rx="14" fill="#0f172a"/>
+  <rect x="1" y="42" width="1038" height="15" fill="#0f172a"/>
+  <text x="24" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#f8fafc">rammp-drinking — End-to-End Drinking Pipeline (v0.2.44)</text>
+  <text x="24" y="47" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#94a3b8">Single-goal `drink` runs Phases 1 -> 2 -> 3; orchestrator can repeat Phase 2 (`give_sip`) before Phase 3</text>
+  <rect x="20" y="72" width="1000" height="122" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="34" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#1e40af">PHASE 1 — pick_up_drink  (CLI: rammp-drink detect-drink  -&gt;  pickup-drink)</text>
+  <g filter="url(#shadow)">
+  <rect x="34" y="102" width="180" height="78" rx="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+  <circle cx="51" cy="119" r="10" fill="#2563eb"/>
+  <text x="51" y="123" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">1</text>
+  <text x="67" y="123" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Scan Table</text>
+  <text x="45" y="143" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">home -&gt; drink_scan</text>
+  <text x="45" y="158" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">SAM3 + round_fit</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="232" y="102" width="180" height="78" rx="9" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+  <circle cx="249" cy="119" r="10" fill="#2563eb"/>
+  <text x="249" y="123" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">2</text>
+  <text x="265" y="123" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Approach &amp; Pre</text>
+  <text x="243" y="143" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">can.reach (stand clear)</text>
+  <text x="243" y="158" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">above (+20cm) -&gt; pre</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="430" y="102" width="180" height="78" rx="9" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+  <circle cx="447" cy="119" r="10" fill="#0d9488"/>
+  <text x="447" y="123" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">3</text>
+  <text x="463" y="123" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Close Recal</text>
+  <text x="441" y="143" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">can.centre_check at pre</text>
+  <text x="441" y="158" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">outline fit &lt;= 60mm</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="628" y="102" width="180" height="78" rx="9" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+  <circle cx="645" cy="119" r="10" fill="#d97706"/>
+  <text x="645" y="123" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">4</text>
+  <text x="661" y="123" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Reach &amp; Squeeze</text>
+  <text x="639" y="143" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">in (+25mm, 15N guard)</text>
+  <text x="639" y="158" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">can: 0.31 | mug: 0.0</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="826" y="102" width="180" height="78" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.5"/>
+  <circle cx="843" cy="119" r="10" fill="#16a34a"/>
+  <text x="843" y="123" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">5</text>
+  <text x="859" y="123" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Lift &amp; Carry</text>
+  <text x="837" y="143" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">lift +22cm over holder</text>
+  <text x="837" y="158" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">HOLD_LEVEL -&gt; drink_hold</text>
+  </g>
+  <line x1="214" y1="141" x2="230" y2="141" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="412" y1="141" x2="428" y2="141" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="610" y1="141" x2="626" y2="141" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="808" y1="141" x2="824" y2="141" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <rect x="20" y="208" width="1000" height="114" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2"/>
+  <text x="34" y="228" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#166534">PHASE 2 — give_sip  (repeatable while held; CLI: face-user -&gt; detect-mouth -&gt; approach -&gt; sip-wait -&gt; retract)</text>
+  <g filter="url(#shadow)">
+  <rect x="34" y="238" width="180" height="72" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.5"/>
+  <circle cx="51" cy="255" r="10" fill="#16a34a"/>
+  <text x="51" y="259" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">6</text>
+  <text x="67" y="259" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Face User</text>
+  <text x="45" y="279" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">HOLD_LEVEL swing</text>
+  <text x="45" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">-> drink_deliver</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="232" y="238" width="180" height="72" rx="9" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+  <circle cx="249" cy="255" r="10" fill="#0d9488"/>
+  <text x="249" y="259" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">7</text>
+  <text x="265" y="259" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Detect Mouth</text>
+  <text x="243" y="279" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">MediaPipe open mouth</text>
+  <text x="243" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">3D lip depth saved</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="430" y="238" width="180" height="72" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.5"/>
+  <circle cx="447" cy="255" r="10" fill="#16a34a"/>
+  <text x="447" y="259" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">8</text>
+  <text x="463" y="259" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Approach</text>
+  <text x="441" y="279" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">Straight toward mouth</text>
+  <text x="441" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">stop_m = 10 cm short</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="628" y="238" width="180" height="72" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.5"/>
+  <circle cx="645" cy="255" r="10" fill="#16a34a"/>
+  <text x="645" y="259" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">9</text>
+  <text x="661" y="259" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Sip Hold</text>
+  <text x="639" y="279" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">Hold steady for user</text>
+  <text x="639" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">drinking.sip_s = 5.0 s</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="826" y="238" width="180" height="72" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.5"/>
+  <circle cx="843" cy="255" r="10" fill="#16a34a"/>
+  <text x="843" y="259" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">10</text>
+  <text x="859" y="259" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Retract</text>
+  <text x="837" y="279" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">Straight back &amp; retrace</text>
+  <text x="837" y="294" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">-> drink_hold (no windup)</text>
+  </g>
+  <line x1="214" y1="274" x2="230" y2="274" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-green)"/>
+  <line x1="412" y1="274" x2="428" y2="274" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-green)"/>
+  <line x1="610" y1="274" x2="626" y2="274" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-green)"/>
+  <line x1="808" y1="274" x2="824" y2="274" stroke="#16a34a" stroke-width="2" marker-end="url(#arr-green)"/>
+  <rect x="20" y="336" width="1000" height="114" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="34" y="356" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#92400e">PHASE 3 — put_down_drink  (CLI: rammp-drink place-drink -&gt; release-drink  |  or putdown-drink)</text>
+  <g filter="url(#shadow)">
+  <rect x="34" y="366" width="224" height="72" rx="9" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+  <circle cx="51" cy="383" r="10" fill="#d97706"/>
+  <text x="51" y="387" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">11</text>
+  <text x="67" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Return Over Table</text>
+  <text x="45" y="407" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">HOLD_LEVEL carry back</text>
+  <text x="45" y="422" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">-> lifted over pick spot</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="282" y="366" width="224" height="72" rx="9" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+  <circle cx="299" cy="383" r="10" fill="#d97706"/>
+  <text x="299" y="387" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">12</text>
+  <text x="315" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Lower Straight</text>
+  <text x="293" y="407" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">Set vessel gently on table</text>
+  <text x="293" y="422" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">table_z + grip height</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="530" y="366" width="224" height="72" rx="9" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+  <circle cx="547" cy="383" r="10" fill="#d97706"/>
+  <text x="547" y="387" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">13</text>
+  <text x="563" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Release Gripper</text>
+  <text x="541" y="407" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">can: open 0.0 | mug: close 1.0</text>
+  <text x="541" y="422" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">clear drink_state.json</text>
+  </g>
+  <g filter="url(#shadow)">
+  <rect x="778" y="366" width="228" height="72" rx="9" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+  <circle cx="795" cy="383" r="10" fill="#475569"/>
+  <text x="795" y="387" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700" fill="#ffffff">14</text>
+  <text x="811" y="387" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Back Out &amp; Home</text>
+  <text x="789" y="407" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#334155">Straight out -&gt; up +20cm</text>
+  <text x="789" y="422" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" fill="#64748b">cuRobo -&gt; home + reset</text>
+  </g>
+  <line x1="258" y1="402" x2="280" y2="402" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <line x1="506" y1="402" x2="528" y2="402" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <line x1="754" y1="402" x2="776" y2="402" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+</svg>
