@@ -957,7 +957,7 @@ def give_sip(robot, arm: Arm, face, step: Step = _no_step, out: Path | None = No
              pressed: Callable[[], str | None] | None = None) -> int:
     """0: the sip given; 7: the user did not open their mouth; 8: user tapped Not now at mouth (the cup taken back).
     Steps (SIP_STEPS): swing -> look -> wait -> approach -> sip -> back.
-    Drinking defaults to wait_open=True, pre_approach_wait_s=0.0, stop_m=0.10, sip_s=5.0.
+    Drinking defaults to wait_open=True, pre_approach_wait_s=0.0, stop_m=0.15, aim_dz_m=-0.03, sip_s=5.0.
     fingers: the gripper's position reader, for drinking.grasp.held_check before the swing and before the approach
     (None: not checked, logged).
     pressed: polled during the sip hold at the mouth -> "done" / "not_now" / None."""
