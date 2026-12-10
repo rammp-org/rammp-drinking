@@ -92,9 +92,9 @@ it from the touchscreen: [Drinking from the UI](ui-runbook.md).
 | Action | Label | Available | Result payload |
 | --- | --- | --- | --- |
 | `pick_up_drink` | Pick up the drink | the gripper holds no cup | `holding`, `cup_xyz_m` |
-| `give_sip` | Take a sip | the gripper holds the cup | `sip_given`, `sips` (when choice is on); `declined` when the user did not open their mouth; `put_down` if Put the cup down was tapped |
+| `give_sip` | Take a sip | the gripper holds the cup | `sip_given`, `sips` (when choice is on); `declined` when the user did not open their mouth; `put_down` if Put the drink down was tapped |
 | `put_down_drink` | Put the drink down | the gripper holds the cup | `put_down` |
-| `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down); `sips` with `drinking.sip.panel.use` (several sips) |
+| `drink` | Have a drink | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down); `sips` with `drinking.sip.panel.use` (several sips) |
 
 A goal whose `params_json` has `"meal": true` (rammp-feeding's `meal_mode`, which sends these actions between its own
 panels with its session token) ends without the closing Done notice, so the meal's menu follows at once. Failure and

@@ -391,7 +391,7 @@ def sip_choice(last=None, failed=None, source=None, stage=None):
         src = source if source in SOURCES else "unknown"
         during = state_line(stage or "sip", "I took the drink back.", held=True)
         return panel(sip_failed(failed), src, during, facts(failed, "delivery_failed"),
-                     "Try the sip again, or put the drink down?")
+                     "Try again, or put the drink down?")
     if last == "cancelled":
         return "Sip cancelled; the drink was moved back. " + HELD + " Take another sip, or put the drink down?"
     if last == "declined":

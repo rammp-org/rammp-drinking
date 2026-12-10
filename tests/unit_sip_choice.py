@@ -113,7 +113,7 @@ class Sips(unittest.TestCase):
         ui, out = self.run_sips(["put_down"])
         self.assertEqual(self.calls, ["put_down"])
         self.assertEqual(out, {"sip_given": False, "sips": 0, "put_down": True})
-        self.assertEqual(ui.asked[0][1], ["Take a sip", "Put drink down"])
+        self.assertEqual(ui.asked[0][1], ["Take a sip", "Put the drink down"])
         self.assertIn("back on the table", ui_text.done("give_sip", out, choice=True))
 
     def test_a_sip_then_another_then_put_down(self):
@@ -172,7 +172,7 @@ class Sips(unittest.TestCase):
         e = RuntimeError("the approach: IK fails at 89% (joint 2 at -61.6 deg there) -- the user out of reach from here")
         ui, out = self.run_sips(["sip", "sip", "put_down"], rcs=(e, 0))
         self.assertEqual(self.calls, ["sip", "sip", "put_down"])
-        self.assertEqual(ui.asked[1][1], ["Try again", "Put drink down"])
+        self.assertEqual(ui.asked[1][1], ["Try again", "Put the drink down"])
         self.assertIn("couldn't reach your mouth", ui.asked[1][0])
         self.assertIn("still in the gripper", ui.asked[1][0])
         self.assertEqual(ui.asked[2][1][0], "Another sip")

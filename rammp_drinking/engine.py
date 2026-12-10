@@ -4,8 +4,8 @@ orchestrator, it runs an action only when the orchestrator starts one -- nothing
   pick_up_drink   the wrist camera finds the cup's handle from drink_gaze; the gripper picks the cup up by it and holds it
                   at drink_hold
   give_sip        the cup to the user's mouth (an open mouth, delivery.stop_m short of it), held there sip_s, and back;
-                  with drinking.sip.choice.use, the engine's own buttons first (Give me a sip / Put the cup down) and
-                  after each sip (Another sip / Put the cup down): Put the cup down is put_down_drink's, in this action
+                  with drinking.sip.choice.use, the engine's own buttons first (Take a sip / Put the drink down) and
+                  after each sip (Another sip / Put the drink down): Put the drink down is put_down_drink's, in this action
   put_down_drink  the cup set back where it was picked up, the gripper lets go, and the arm goes home (the gripper
                   holding no cup: Done, nothing moved)
   drink           full drink cycle in one action: pick_up_drink -> give_sip -> put_down_drink (always puts cup down)
@@ -63,7 +63,7 @@ RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_
 SIP_BUTTON = {"button_id": "sip", "label": "Take a sip", "default": True}
 ANOTHER_BUTTON = {"button_id": "sip", "label": "Another sip", "default": True}
 RETRY_BUTTON = {"button_id": "sip", "label": "Try again", "default": True}
-PUT_DOWN_BUTTON = {"button_id": "put_down", "label": "Put drink down"}
+PUT_DOWN_BUTTON = {"button_id": "put_down", "label": "Put the drink down"}
 DONE_SIP_BUTTON = {"button_id": "done", "label": "Done sipping", "default": True}
 NOT_NOW_BUTTON = {"button_id": "not_now", "label": "Not now"}
 CANCEL_SIP_BUTTON = {"button_id": "cancel_sip", "label": "Cancel sip"}
@@ -411,7 +411,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 log.info("  [%s] stale utensil_state.json holding=True (live gripper=%.3f, open/empty): clearing",
                          action_id, live_pos)
                 fork.save_state(dict(fork.state(), holding=False, in_holder=False))
-        if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the cup down)
+        if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the drink down)
             return self._already_down(ctx, action_id, quiet=self._in_meal(params))
         if (is_pick_only or is_full_cycle) and holding and self._choice()["use"]:
             # the held cup is not seen on the table, so the orchestrator drops its selection; the user can only reach
@@ -801,7 +801,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
 
     def _sips(self, ctx, ui, sip, put_down, stage=lambda: "", first_immediate: bool = False,
               finish_put_down: bool = False, high_pct: list | None = None) -> dict:
-        """Run sip() as often as requested, then put_down() when Put the cup down is tapped or timeout_s elapses.
+        """Run sip() as often as requested, then put_down() when Put the drink down is tapped or timeout_s elapses.
         first_immediate=True (used by `drink`): goes straight into the first sip without a redundant pre-sip prompt.
         finish_put_down=True (used by `drink`): always ends with put_down() even when choice is off or no UI."""
         C = self._choice()
@@ -939,7 +939,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
 
     def _already_down(self, ctx, action_id: str, quiet: bool = False) -> dict:
         """put_down_drink with no cup in the gripper (the session's): nothing to do, nothing moved, Done -- after
-        give_sip's own Put the cup down, the orchestrator's put_down_drink is a no-op, not a refusal."""
+        give_sip's own Put the drink down, the orchestrator's put_down_drink is a no-op, not a refusal."""
         log.info("  [%s] the gripper holds no cup: nothing to put down, nothing moved", action_id)
         self._notice_due(ctx, "done")
         if not quiet:
