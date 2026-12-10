@@ -153,9 +153,16 @@ def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m) -> np
         seen.append("%.0f x %.0f" % tuple(1000 * (hi - lo)))
         if not (0.5 * hh <= hi[0] - lo[0] <= 1.2 * hh and 0.5 * ww <= hi[1] - lo[1] <= 1.2 * ww):
             continue
-        side = np.where((o - p) @ R[:, :2] >= 0, 1.0, -1.0)    # the camera's side of the plane's centre, each way
+        rel_o = (o - p) @ R
+        lat_deg = float(np.degrees(np.arctan2(abs(float(rel_o[1])), max(1e-6, float(rel_o[2])))))
+        side = np.where(rel_o[:2] >= 0, 1.0, -1.0)    # the camera's side of the plane's centre, each way
         edge = np.where(side > 0, hi, lo)
-        return p + R[:, :2] @ (edge - side * np.array([hh, ww]) / 2)
+        ctr = edge - side * np.array([hh, ww]) / 2
+        # Straight-on view (< 15 deg horizontal obliqueness): both inner posts are symmetrically visible with no
+        # 3D post-wall occlusion, so the measured horizontal midpoint centers the fingers cleanly inside the opening.
+        if lat_deg < 15.0 and 0.65 * ww <= hi[1] - lo[1] <= 1.15 * ww:
+            ctr[1] = 0.5 * (lo[1] + hi[1])
+        return p + R[:, :2] @ ctr
     raise raised_by("camera", ValueError)("no opening like the handle's %.0f x %.0f mm window in its mask (%s) -- the mask took the window "
                      "in, or the handle is hidden" % (1000 * hh, 1000 * ww, ", ".join(seen) or "none"))
 
@@ -293,8 +300,10 @@ def find(robot, arm, out: Path | None = None) -> Handle:
         bx = d.box if d.box is not None and len(d.box) == 4 else None
         clipped = bool(bx is not None and (bx[0] <= 18 or bx[1] <= 18 or bx[2] >= W_im - 18 or bx[3] >= H_im - 18))
         cam_dist_m = float(np.linalg.norm(p - o))
+        rel_o = (o - p) @ R
+        oblique_deg = float(np.degrees(np.arctan2(abs(float(rel_o[1])), max(1e-6, float(rel_o[2])))))
         best._view = SimpleNamespace(mask=d.mask, q=q, window_m=H.get("window_m", None), box=bx, clipped=clipped,
-                                     cam_dist_m=cam_dist_m)
+                                     cam_dist_m=cam_dist_m, oblique_deg=oblique_deg)
         break
     if whys and whys[-1][1] is None:
         whys[-1] = (whys[-1][0], why)

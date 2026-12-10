@@ -183,31 +183,79 @@ def _look_dir(out: Path | None, n: int, name: str) -> Path | None:
     return d
 
 
+def _close_square_joints(arm: Arm, h: Handle) -> tuple[list[float] | None, str]:
+    """Solve IK for a close-up, horizontally square-on (0 deg oblique) wrist-camera pose directly facing the handle
+    center at ~0.32 m standoff with ~25 deg downward pitch so the full handle projects dead-center in the 640x400
+    image right in the OAK-D Pro's sharpest stereo depth zone."""
+    from scipy.spatial.transform import Rotation
+    from rammp_drinking import reachability
+    from rammp_feeding import scene as fscene
+    t_tc, R_tc = fscene.cam_in_tool(), fscene.cam_rot()
+    if t_tc is None or R_tc is None:
+        return None, "no wrist_mount"
+    t_tc = np.asarray(t_tc, float)
+    R_tc = np.asarray(R_tc, float)
+    _, R_grasp = grasp_poses(h)["pre"]
+    R_th0 = h.R.T @ R_grasp
+    q_now = arm.q()
+    c_xy = cup_axis(h)[0][:2]
+    h_yaw = math.degrees(math.atan2(-float(h.R[1, 2]), -float(h.R[0, 2])))
+    seeds = [q_now] + list(reachability.diverse_seeds(arm, q0=q_now, cup_xy=c_xy, yaw_deg=h_yaw))[:6]
+    for z_cam, pitch_deg in ((0.32, 25.0), (0.35, 30.0), (0.30, 20.0)):
+        R_th = Rotation.from_euler("y", np.radians(pitch_deg)).as_matrix() @ R_th0
+        Rc_h = R_th @ R_tc
+        o_h = -float(z_cam) * Rc_h[:, 2]
+        T_tool = h.p + h.R @ (o_h - R_th @ t_tc)
+        R_tool = h.R @ R_th
+        best_q, best_step = None, float("inf")
+        for sd in seeds:
+            q = arm.ik(T_tool, R_tool, sd)
+            if q is None:
+                continue
+            step_d = max_step(q, q_now)
+            if step_d < best_step:
+                best_q, best_step = q, step_d
+        if best_q is not None:
+            return best_q, "square-on %.0f cm, %.0f deg pitch (%.0f deg step)" % (100 * z_cam, pitch_deg, best_step)
+    return None, "no IK for close-up square look"
+
+
 def _recentre_if_clipped(robot, arm: Arm, h: Handle, step: Step, out: Path | None, n: int) -> Handle:
-    """If the handle detection was clipped near the camera border or seen from too far away (>0.50 m, where stereo
-    depth bias grows), re-center once on h.p for a close, centered full-frame reading."""
+    """When the initial handle detection was clipped, far (>0.38 m), or oblique (>10 deg off straight-on, where 3D
+    post thickness + stereo depth bias cause lateral drift), move to a close-up straight-on pose (~0.32 m, 0 deg
+    oblique) to recalibrate the handle dead-center before insertion."""
     from rammp_drinking import gaze
     v = getattr(h, "_view", None)
     clipped = bool(getattr(v, "clipped", False))
     dist_m = float(getattr(v, "cam_dist_m", 0.0) or 0.0)
-    too_far = dist_m > 0.50
-    if not (clipped or too_far):
+    oblique_deg = float(getattr(v, "oblique_deg", 0.0) or 0.0)
+    if not (clipped or dist_m > 0.38 or oblique_deg > 10.0):
         return h
-    q, how = gaze.joints(arm, h.p)
+    q, how = _close_square_joints(arm, h)
+    if q is None and (clipped or dist_m > 0.50):
+        q, how = gaze.joints(arm, h.p)
     if q is None:
         return h
-    why = "clipped at the image edge" if clipped else "seen from %.0f mm away (> 500 mm)" % (1000 * dist_m)
-    log.info("  the handle was %s: centering on (%.3f, %.3f, %.3f) (%s)", why, *h.p, how)
+    why = ("clipped at the image edge" if clipped else
+           "oblique %.0f deg at %.0f mm" % (oblique_deg, 1000 * dist_m) if oblique_deg > 10.0 else
+           "seen from %.0f mm away" % (1000 * dist_m))
+    log.info("  recalibrating handle close-up (%s): moving to %s", why, how)
     step("find", 0.24, "Centering on the cup's handle")
     try:
-        _travel(arm, q, "to center on the handle", pose=True)
-        h2 = find(robot, arm, _look_dir(out, n + 1, "centred"))
-        log.info("  re-read handle centered at (%.3f %.3f %.3f)", *h2.p)
+        _travel(arm, q, "to recalibrate handle close-up", pose=True)
+        h2 = find(robot, arm, _look_dir(out, n + 1, "closeup"))
+        shift_mm = 1000.0 * float(np.linalg.norm(h2.p - h.p))
+        if shift_mm > 80.0:
+            log.warning("  close-up handle jumped %.0f mm (too far): keeping initial reading", shift_mm)
+            return h
+        dp_h = 1000.0 * ((h2.p - h.p) @ h.R)
+        log.info("  recalibrated handle close-up at (%.3f %.3f %.3f) (shift %.1f mm: up %+.1f, left %+.1f, out %+.1f mm)",
+                 *h2.p, shift_mm, dp_h[0], dp_h[1], dp_h[2])
         return h2
     except Exception as e:  # noqa: BLE001
         if type(e).__name__ == "Cancelled":
             raise
-        log.info("  re-centered handle look failed (%s): keeping initial reading", e)
+        log.info("  close-up handle recalibration failed (%s): keeping initial reading", e)
         return h
 
 
