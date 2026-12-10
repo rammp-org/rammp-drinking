@@ -534,9 +534,50 @@ def _align_before_insert(robot, arm: Arm, h: Handle, tz: float, P: dict, s: dict
                      total_offset_mm=round(1000.0 * total_off, 1))
 
 
+class DirectMiss(MoveError):
+    """The meal's direct path given up where the arm is clear of the can, the fingers closed and empty (no way in from
+    the meal's place, nothing moved; or the close look from in front of it did not place the can within
+    drinking.meal_direct.max_off_m, the arm moved up out of the way): today's search follows."""
+
+
 def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step, out: Path | None = None,
             start_at: str = "", stop_after: str = "", on_handle: Callable | None = None,
-            align_check: Callable | None = None) -> dict:
+            align_check: Callable | None = None, direct: dict | None = None) -> dict:
+    """The pick (module docstring). direct: the meal's drink (meal_direct.validate) -- from where the arm is straight
+    above in front of it, no look from afar, the close look at pre held to drinking.meal_direct.max_off_m; given up
+    (DirectMiss, the arm clear of the can): the pick as without it, from where the arm is."""
+    run = _slice(PICK_STEPS, start_at, stop_after)
+    if direct is None or not vessel.is_can() or "gaze" not in run or "find" not in run:
+        return _pick_up(robot, arm, grip, step, out, start_at, stop_after, on_handle, align_check)
+    try:
+        return _pick_up(robot, arm, grip, step, out, start_at, stop_after, on_handle, align_check, direct=direct)
+    except DirectMiss as e:
+        log.info("  the meal's direct way to the can given up (%s): looking for it as without the meal's place", e)
+        record.event("meal_direct", used=False, stage="given_up", why=str(e)[:500])
+        step("find", 0.15, "Looking over the table for the can")
+        return _pick_up(robot, arm, grip, step, out, start_at, stop_after, on_handle, align_check)
+
+
+def _meal_way_in(arm: Arm, direct: dict, step: Step) -> tuple[dict, Handle]:
+    """The meal's can: its grip and way in from where the arm is (meal_direct.way_in), nothing moved -> (the session's
+    gaze record, source meal; the grip). No way in: DirectMiss."""
+    from rammp_drinking import meal_direct
+    step("gaze", 0.06, "Going to the can")
+    h, how = meal_direct.way_in(arm, direct)
+    if h is None:
+        raise DirectMiss("no way in from the meal's place (%.3f, %.3f): %s" % (*direct["xy"], how))
+    log.info("  the can from the meal's look at (%.3f %.3f) (%s %s, %.0f s old), its grip %.0f mm over the table "
+             "(z %.3f); %s", *direct["xy"], direct.get("label") or "a drink", direct.get("instance_id") or "",
+             float(direct.get("age_s") or 0.0), 1000 * (h.p[2] - float(direct["table_z"])), h.p[2], how)
+    record.event("meal_direct", used=True, stage="way_in", xy=direct["xy"], grip=[float(v) for v in h.p],
+                 age_s=direct.get("age_s"), label=direct.get("label"), instance_id=direct.get("instance_id"),
+                 measured=h.measured, how=how)
+    return dict(source="meal", cup_xy=list(direct["xy"]), instance_id=direct.get("instance_id") or None), h
+
+
+def _pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step, out: Path | None = None,
+             start_at: str = "", stop_after: str = "", on_handle: Callable | None = None,
+             align_check: Callable | None = None, direct: dict | None = None) -> dict:
     G = vessel.G()
     can = vessel.is_can()
     run = _slice(PICK_STEPS, start_at, stop_after)
@@ -545,17 +586,22 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         raise raised_by("held_record", MoveError)("the gripper already holds the cup -- put it down first")
     if not s.get("holding"):
         arm.hold(Gripper())
+    h_direct = None
     if "gaze" in run:
         step("gaze", 0.05, "Looking for the can" if can else "Looking for the cup")
         s.pop("measured", None)                              # (new pick: never carry a prior vessel's height into gaze)
         save_session(s)
         grip(float(G.gripper_closed))
-        s["gaze"] = (_to_scan(robot, arm, step) if _scan_on() else None) or _to_gaze(robot, arm, step)
-        s["to_gaze"] = arm.last_run
+        if direct is not None:                               # (the meal's can: no look from afar, nothing moved yet)
+            s["gaze"], h_direct = _meal_way_in(arm, direct, step)
+            s["to_gaze"] = None
+        else:
+            s["gaze"] = (_to_scan(robot, arm, step) if _scan_on() else None) or _to_gaze(robot, arm, step)
+            s["to_gaze"] = arm.last_run
         save_session(s)
     if "find" in run:
         step("find", 0.2, "Finding the can" if can else "Finding the cup's handle")
-        h = _find_handle(robot, arm, s, step, out)
+        h = h_direct if h_direct is not None else _find_handle(robot, arm, s, step, out)
         from rammp_drinking import gaze
         gaze.found(h, s.get("gaze") or {})
         if on_handle is not None:
@@ -595,16 +641,21 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             if on_handle is not None:
                 on_handle(h)
         try:
-            arm.travel(q_pre, "above in front of the handle")
-        except PlanError as e:                               # (start inside cup/table/stand: rise, or fall back to pose)
-            if rise_off_cup(arm, e) or rise_off_own(arm, e):
-                try:
-                    arm.travel(q_pre, "above in front of the handle")
-                except PlanError:
+            try:
+                arm.travel(q_pre, "above in front of the handle")
+            except PlanError as e:                           # (start inside cup/table/stand: rise, or fall back to pose)
+                if rise_off_cup(arm, e) or rise_off_own(arm, e):
+                    try:
+                        arm.travel(q_pre, "above in front of the handle")
+                    except PlanError:
+                        arm.travel(q_pre, "above in front of the handle", pose=True)
+                else:
+                    log.info("    above in front of the handle (%s): planning to its tool pose instead", e)
                     arm.travel(q_pre, "above in front of the handle", pose=True)
-            else:
-                log.info("    above in front of the handle (%s): planning to its tool pose instead", e)
-                arm.travel(q_pre, "above in front of the handle", pose=True)
+        except PlanError as e:                               # (refused before it moved: the meal's way given up)
+            if h_direct is None:
+                raise
+            raise DirectMiss("the planner refused the way from here to above in front of the can: %s" % e) from e
         # If we moved to a low close-up square look before `above`, don't retrace `to_pre` back down in front of the
         # cup during put_down's `home` step: plan cleanly from high `above` straight to `home`.
         s["to_pre"] = None if getattr(h, "_recalibrated", False) else arm.last_run
@@ -613,15 +664,21 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         step("grasp", 0.42, "Lining up with the can" if can else "Lining up with the handle")
         arm.straight(*P["pre"], float(G.lift_mps), "down in front of the handle", inside=("cup",), links=_links())
         if can:
-            if _can_centre_on():
+            if h_direct is not None:                         # (the meal's place: seen from here, within max_off_m, or
+                from rammp_drinking import meal_direct       # up out of the way and today's search -- never in blind)
+                h2 = _can().centre(robot, arm, h, s, out, step=step, max_m=meal_direct.settings()["max_off_m"],
+                                   required=True, refuse=DirectMiss)
+            elif _can_centre_on():
                 h2 = _can().centre(robot, arm, h, s, out, step=step)
-                if h2 is not h:
-                    h, P = h2, grasp_poses(h2)
-                    if on_handle is not None:
-                        on_handle(h2)
-                    s.update(handle=h2.to_json(), table_z=tz)
-                    save_session(s)
-                    _save_last_cup(h2, tz, holding=False)
+            else:
+                h2 = h
+            if h2 is not h:
+                h, P = h2, grasp_poses(h2)
+                if on_handle is not None:
+                    on_handle(h2)
+                s.update(handle=h2.to_json(), table_z=tz)
+                save_session(s)
+                _save_last_cup(h2, tz, holding=False)
         elif "in" in run and bool((D().handle.get("pre_recal", None) or {}).get("use", True)):
             h, tz, P = _recalibrate_at_pre(robot, arm, h, tz, P, s, step, out, on_handle=on_handle)
     if "in" in run:
@@ -928,6 +985,23 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     arm.swing_ran = None                                 # (no swing of this sip yet: back_along_swing has nothing)
     say_back = lambda text: step("back", 0.85, text)
 
+    def taken_back(e: Exception) -> None:
+        """The cup back to drink_hold after e at the user (the look, the wait, the approach, the sip), whatever e is:
+        a camera or driver error (RobotError) or any other fault leaves the cup in front of the face as a MoveError
+        does, so it is taken back all the same. Not a Stop (Cancelled): the arm stays where it stopped. The take-back
+        failing too: MoveError "<e>; then taking it back: <why>" (the engine's _back_at_hold reads it)."""
+        if type(e).__name__ == "Cancelled" or "back" not in run:
+            return
+        if not isinstance(e, MoveError):
+            log.warning("    %s: %s at the user -- taking the drink back all the same", type(e).__name__, e)
+        step("back", 0.85, "Taking the drink back")
+        try:
+            back(robot, arm, way, say=say_back)
+        except Exception as e2:  # noqa: BLE001  (a Stop during the take-back: the Stop)
+            if type(e2).__name__ == "Cancelled":
+                raise
+            raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+
     if "swing" in run:
         step("swing", 0.1, "Bringing the drink over")
         check_held(fingers, "before the swing to the user", s, then="stopped at drink_hold, nothing taken to the user")
@@ -947,13 +1021,8 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
         try:
             rc, mouth = observe_mouth(robot, arm, face, out, use_wait_open, open_timeout_s,
                                       save_global=("approach" not in run))
-        except MoveError as e:
-            if "back" in run:
-                step("back", 0.85, "Taking the drink back")
-                try:
-                    back(robot, arm, way, say=say_back)
-                except MoveError as e2:
-                    raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+        except Exception as e:  # noqa: BLE001  (any failure here leaves the cup at the user: taken_back)
+            taken_back(e)
             raise
         if rc == 7:
             log.info("    no open mouth -- not approaching; taking the drink back")
@@ -966,7 +1035,11 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             return 7
     if "wait" in run:
         step("wait", 0.4, "Waiting %.1f s before moving near mouth" % wait_s)
-        wait_before_approach(robot, wait_s)
+        try:
+            wait_before_approach(robot, wait_s)
+        except Exception as e:  # noqa: BLE001
+            taken_back(e)
+            raise
     if "approach" in run:
         step("approach", 0.5, "Moving drink near the mouth")
         if mouth is None:
@@ -976,26 +1049,16 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
         try:
             check_held(fingers, "before the approach", s, then="not taken to the mouth")
             approach(arm, mouth)
-        except MoveError as e:
-            if "back" in run:
-                step("back", 0.85, "Taking the drink back")
-                try:
-                    back(robot, arm, way, say=say_back)
-                except MoveError as e2:
-                    raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+        except Exception as e:  # noqa: BLE001  (any failure here leaves the cup at the user: taken_back)
+            taken_back(e)
             raise
     sip_end = "timeout"
     if "sip" in run:
         step("sip", 0.6, "Holding the drink for a sip")
         try:
             sip_end = _sip(robot, arm, pressed=pressed)
-        except MoveError as e:
-            if "back" in run:
-                step("back", 0.85, "Taking the drink back")
-                try:
-                    back(robot, arm, way, say=say_back)
-                except MoveError as e2:
-                    raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+        except Exception as e:  # noqa: BLE001  (any failure here leaves the cup at the user: taken_back)
+            taken_back(e)
             raise
     if "back" in run:
         step("back", 0.85, "Taking the drink back")
@@ -1395,7 +1458,10 @@ def _set_down(arm: Arm, T, R, mps: float) -> float:
 
 
 def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step,
-             start_at: str = "", stop_after: str = "") -> dict:
+             start_at: str = "", stop_after: str = "", end_home: bool = True) -> dict:
+    """The put-down (module docstring). end_home False (a goal inside feeding's meal, params.meal): the arm back along
+    the pick's own way (to_pre: to the meal's look, where the pick came straight from it; else to the look over the
+    table, then to_gaze) and left there, not taken home -- feeding's meal_look is planned from there."""
     G = vessel.G()
     can = vessel.is_can()
     run = _slice(PUT_STEPS, start_at, stop_after)
@@ -1455,11 +1521,16 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         if can:
             grip(float(G.gripper_closed))                    # closed again for the planned way home
     if "home" in run:
-        step("home", 0.80, "Going home")
+        from_meal = (s.get("gaze") or {}).get("source") == "meal"
+        step("home", 0.80, "Going home" if end_home else "Moving back from the table")
         try:
-            if arm.retrace(s.get("to_pre"), "back to drink_gaze"):
+            if arm.retrace(s.get("to_pre"), "back to the meal's look" if from_meal else "back to drink_gaze"):
                 arm.retrace(s.get("to_gaze"), "back to where the pick started")
-            arm.travel(captured("home"), "home")             # (there already: a settle at most)
+            if end_home:
+                arm.travel(captured("home"), "home")         # (there already: a settle at most)
+            else:                                            # (the cup down and let go, the fingers closed, clear of
+                log.info("    inside a meal (params.meal): not home -- the arm left where the pick's way back ends, "
+                         "feeding's meal look next")         # it: nothing here needs home)
         except RuntimeError as e:                            # (MoveError, the planner's RobotError: the cup is down,
             if s.get("holding") or "release" not in run:     # let go and the fingers out of its handle -- a way home
                 raise                                        # refused is not a failed put-down; anything else is)
@@ -1469,8 +1540,11 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
             record.event("put_down", handle=h.to_json(), home=False, why=str(e)[:300])
             return dict(put_down=True, home=False, step_end="out")
         save_session({})
-        record.event("put_down", handle=h.to_json())
-    return dict(put_down=("home" in run or "release" in run), step_end=run[-1])
+        record.event("put_down", handle=h.to_json(), **({} if end_home else {"end": "meal"}))
+    out = dict(put_down=("home" in run or "release" in run), step_end=run[-1])
+    if "home" in run and not end_home:                       # (not home on purpose: never the refused way's home False)
+        out["end"] = "meal"
+    return out
 
 
 def home(robot, arm: Arm) -> None:

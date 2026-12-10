@@ -228,7 +228,7 @@ class AlreadyDown(unittest.TestCase):
 
     def test_execute_takes_it_before_the_not_holding_refusal(self):
         src = ENGINE_PY.read_text()
-        self.assertLess(src.index("self._already_down(ctx, action_id)"), src.index('"already_holding" if holding'))
+        self.assertLess(src.index("self._already_down(ctx, action_id"), src.index('"already_holding" if holding'))
 
 
     def test_a_pick_with_the_cup_held_becomes_the_sip_choice(self):
