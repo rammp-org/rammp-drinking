@@ -41,16 +41,46 @@ def insert_guard_n(G) -> float | None:
 
 
 # ------------------------------------------------------------------ arm_shape
+def _clears_table(arm, qs: list) -> bool:
+    """Whether every arm/forearm sphere over the table footprint stays above the table surface at the given joint
+    states. Prevents arm_shape from picking an elbow-down random seed whose forearm dips through the table (which
+    otherwise has a larger joint-limit margin than elbow-up seeds, then stalls or fails check_world at pre/insert).
+    Returns True for mock arms without `kin` or when no table height is configured."""
+    kin = getattr(arm, "kin", None)
+    if kin is None or not hasattr(kin, "link_poses"):
+        return True
+    try:
+        from rammp_drinking.mug import _arm_spheres_at, cup_table
+        th, ext = cup_table()
+    except Exception:  # noqa: BLE001
+        return True
+    if th is None or ext is None:
+        return True
+    tz = float(th)
+    x0, x1 = float(ext["x"][0]), float(ext["x"][1])
+    y0, y1 = float(ext["y"][0]), float(ext["y"][1])
+    for q in qs:
+        for p, r in _arm_spheres_at(kin, q):
+            if (x0 - r <= p[0] <= x1 + r) and (y0 - r <= p[1] <= y1 + r) and (p[2] - r < tz):
+                return False
+    return True
+
+
 def chain_margin(arm, q_above, P, step_m: float = 0.005) -> float | None:
     """Least joint-limit margin (deg) along the pick's straight moves from q_above: down to pre, into the handle
-    (inside_bottom), up under its top (inside_top), and lifted. None if any segment has no continuous IK path."""
+    (inside_bottom), up under its top (inside_top), and lifted. None if any segment has no continuous IK path or
+    dips an arm link below the table surface."""
     q, m = list(q_above), arm.margin(q_above)
+    key_qs = [q]
     for k in ("pre", "inside_bottom", "inside_top", "lifted"):
         path, _, _ = arm.line(q, *P[k], step_m)
         if path is None:
             return None
         m = min(m, min(arm.margin(p) for p in path))
         q = path[-1]
+        key_qs.append(q)
+    if not _clears_table(arm, key_qs):
+        return None
     return float(m)
 
 

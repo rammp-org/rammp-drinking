@@ -68,8 +68,8 @@ class WindowObliqueAndStrawTests(unittest.TestCase):
         self.assertGreater(0.035 - got_y, 0.022)
 
     def test_learned_opening_mask_bridges_straw_split(self):
-        """Even when a diagonal straw splits the handle's convex-hull hole into two tiny triangles that _holes()
-        would reject, passing `opening_mask` from handle_model succeeds directly and centers accurately."""
+        """When a straw cuts the handle's opening in half, BOTH `opening_mask` (from handle_model) AND SAM3 fallback's
+        two-piece hole union bridge the straw and land dead center — while a solid filled mask still raises ValueError."""
         from rammp_feeding import scene
         arm = self._make_arm()
         p_h = np.array([0.70, 0.0, 0.23])
@@ -83,18 +83,24 @@ class WindowObliqueAndStrawTests(unittest.TestCase):
 
         outer = self._project_rect_mask(o, Rc, p_h, R_h, -0.068, 0.068, -0.050, 0.050, arm)
         opening = self._project_rect_mask(o, Rc, p_h, R_h, -0.0535, 0.0535, -0.035, 0.035, arm)
-        # Simulate a thick straw cutting across the middle of the opening so _holes() fails
-        straw = self._project_rect_mask(o, Rc, p_h, R_h, -0.015, 0.015, -0.050, 0.050, arm)
-        ring_split = (outer & (~opening)) | straw
+        # 1) Straw cutting vertically across the middle (50/50 split) -> both SAM3 fallback union AND opening_mask pass!
+        straw_mid = self._project_rect_mask(o, Rc, p_h, R_h, -0.008, 0.008, -0.050, 0.050, arm)
+        ring_split = (outer & (~opening)) | straw_mid
+        # 2) Off-center vertical straw (65/35 horizontal split) -> SAM3 fallback union bridges instead of shifting!
+        straw_off = self._project_rect_mask(o, Rc, p_h, R_h, -0.068, 0.068, 0.006, 0.014, arm)
+        ring_off = (outer & (~opening)) | straw_off
 
         with patch.object(scene, "camera_pose", return_value=(o, Rc)):
-            # Without learned opening_mask, split holes fail (< 50% of 107 mm height)
+            # Solid filled blob (no opening) must still fail without opening_mask, yet succeed with learned opening_mask
             with self.assertRaises(ValueError):
-                H.window(ring_split, arm, None, p_h, R_h, [0.107, 0.070])
-            # With learned opening_mask, succeeds and lands dead center!
-            got = H.window(ring_split, arm, None, p_h, R_h, [0.107, 0.070], opening_mask=opening)
-        err_mm = 1000.0 * float(np.linalg.norm(got - p_h))
-        self.assertLess(err_mm, 3.0)
+                H.window(outer, arm, None, p_h, R_h, [0.107, 0.070])
+            got_model = H.window(outer, arm, None, p_h, R_h, [0.107, 0.070], opening_mask=opening)
+            # SAM3 fallback (opening_mask=None) bridges both 50/50 and 65/35 straw splits accurately!
+            got_sam_mid = H.window(ring_split, arm, None, p_h, R_h, [0.107, 0.070])
+            got_sam_off = H.window(ring_off, arm, None, p_h, R_h, [0.107, 0.070])
+        self.assertLess(1000.0 * float(np.linalg.norm(got_model - p_h)), 3.0)
+        self.assertLess(1000.0 * float(np.linalg.norm(got_sam_mid - p_h)), 3.0)
+        self.assertLess(1000.0 * float(np.linalg.norm(got_sam_off - p_h)), 3.0)
 
 
 class PreRecalibrationTests(unittest.TestCase):
@@ -193,6 +199,34 @@ class HandleModelDecodeTests(unittest.TestCase):
         dets, said = handle_model.detect(np.zeros((400, 640, 3), np.uint8))
         self.assertEqual(dets, [])
         self.assertIn("no handle", said)
+
+
+class ElbowTableClearanceTests(unittest.TestCase):
+    """Regression test for pick_checks._clears_table catching elbow-down random seeds that dip below table_z."""
+
+    def test_clears_table_rejects_forearm_dipping_into_table(self):
+        from rammp_drinking import mug, pick_checks
+
+        class FakeKin:
+            def link_poses(self, q):
+                return {}
+
+        arm = types.SimpleNamespace(kin=FakeKin())
+        q_ok = [0.0] * 7
+        q_dip = [1.0] * 7
+
+        def fake_spheres(kin, q):
+            if q[0] == 0.0:
+                # Shoulder behind table (x=0.05 < 0.35), forearm well above table (z=0.40)
+                return [(np.array([0.05, 0.0, 0.10]), 0.05), (np.array([0.55, 0.0, 0.40]), 0.05)]
+            # Elbow-down forearm dipping below table_z=0.155 over table footprint!
+            return [(np.array([0.55, 0.0, 0.12]), 0.05)]
+
+        table_info = (0.155, {"x": [0.35, 1.0], "y": [-0.75, 0.45]})
+        with patch.object(mug, "_arm_spheres_at", side_effect=fake_spheres), \
+             patch.object(mug, "cup_table", return_value=table_info):
+            self.assertTrue(pick_checks._clears_table(arm, [q_ok]))
+            self.assertFalse(pick_checks._clears_table(arm, [q_ok, q_dip]))
 
 
 if __name__ == "__main__":

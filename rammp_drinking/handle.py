@@ -146,25 +146,39 @@ def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m,
         raise raised_by("camera", ValueError)("the handle's face is nearly edge-on to the camera")
     c = arm.cam.colour
     min_px = int(D().handle.min_opening_px)
-    regions: list[tuple[np.ndarray, np.ndarray]] = []
+    regions: list[tuple[np.ndarray, np.ndarray, float]] = []
     if opening_mask is not None:
         om = np.asarray(opening_mask, bool)
         if int(om.sum()) >= min_px:
-            regions.append(np.nonzero(om))
+            v, u = np.nonzero(om)
+            regions.append((v, u, 1.25))
     holes = _holes(mask)
     if holes is not None:
-        for i in 1 + np.argsort(-holes[2][1:, 4]):
-            if holes[2][i, 4] < min_px:
-                break
-            regions.append(np.nonzero(holes[1] == i))
+        order = [int(i) for i in 1 + np.argsort(-holes[2][1:, 4]) if holes[2][i, 4] >= min_px]
+        sub_min = max(80, min_px // 4)
+        pieces = [int(i) for i in 1 + np.argsort(-holes[2][1:, 4]) if holes[2][i, 4] >= sub_min]
+        if len(pieces) >= 2 and int(holes[2][pieces[0], 4] + holes[2][pieces[1], 4]) >= min_px:
+            # A straw crossing the opening splits the convex-hull hole into two pieces; if the largest single piece
+            # is clipped below 75% of window_m on either axis, test the union of the top two pieces first (with a
+            # tighter 1.18 upper ceiling so stray concavities outside the opening are never merged).
+            v0, u0 = np.nonzero(holes[1] == pieces[0])
+            d0 = np.stack([(u0 - c.cx) / c.fx, (v0 - c.cy) / c.fy, np.ones(len(u0))], 1) @ Rc.T
+            a0 = (o + d0 * (float((p - o) @ R[:, 2]) / (d0 @ R[:, 2]))[:, None] - p) @ R[:, :2]
+            sp0 = a0.max(0) - a0.min(0)
+            if float(sp0[0]) < 0.75 * hh or float(sp0[1]) < 0.75 * ww:
+                vu = np.nonzero((holes[1] == pieces[0]) | (holes[1] == pieces[1]))
+                regions.append((vu[0], vu[1], 1.18))
+        for i in order:
+            vi, ui = np.nonzero(holes[1] == i)
+            regions.append((vi, ui, 1.25))
     seen = []
-    for v, u in regions:
+    for v, u, max_frac in regions:
         d = np.stack([(u - c.cx) / c.fx, (v - c.cy) / c.fy, np.ones(len(u))], 1) @ Rc.T
         a = (o + d * (float((p - o) @ R[:, 2]) / (d @ R[:, 2]))[:, None] - p) @ R[:, :2]   # on the plane: up, across
         lo, hi = a.min(0), a.max(0)
         span_h, span_w = float(hi[0] - lo[0]), float(hi[1] - lo[1])
         seen.append("%.0f x %.0f" % (1000 * span_h, 1000 * span_w))
-        if not (0.5 * hh <= span_h <= 1.25 * hh and 0.5 * ww <= span_w <= 1.25 * ww):
+        if not (0.5 * hh <= span_h <= max_frac * hh and 0.5 * ww <= span_w <= max_frac * ww):
             continue
         rel_o = (o - p) @ R
         lat_deg = float(np.degrees(np.arctan2(abs(float(rel_o[1])), max(1e-6, float(rel_o[2])))))
