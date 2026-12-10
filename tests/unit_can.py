@@ -438,6 +438,26 @@ class Scan(unittest.TestCase):
         h = actions._held(config.session())[0]
         self.assertTrue(np.allclose(h.p[:2], [0.74, -0.05], atol=1e-3), h.p)   # closer can from left view chosen!
 
+    def test_slice_vertical_joined_masks(self):
+        from types import SimpleNamespace
+        H, W = 400, 640
+        m0 = np.zeros((2 * H, W), bool)
+        m0[120:220, 200:260] = True                  # detection in top half (view 0)
+        m1 = np.zeros((2 * H, W), bool)
+        m1[H + 150:H + 250, 100:170] = True          # detection in bottom half (view 1)
+        dets = [
+            SimpleNamespace(label="can", score=0.95, box=[200, 120, 260, 220], mask=m0),
+            SimpleNamespace(label="can", score=0.92, box=[100, 550, 170, 650], mask=m1),
+        ]
+        sliced = can._slice_vertical_detections(dets, H, W, 2)
+        self.assertEqual(len(sliced), 2)
+        self.assertEqual(len(sliced[0]), 1)
+        self.assertEqual(len(sliced[1]), 1)
+        self.assertEqual(sliced[0][0].mask.shape, (H, W))
+        self.assertEqual(sliced[1][0].mask.shape, (H, W))
+        self.assertEqual(sliced[0][0].box, [200.0, 120.0, 259.0, 219.0])
+        self.assertEqual(sliced[1][0].box, [100.0, 150.0, 169.0, 249.0])
+
 
 class MugUnchanged(unittest.TestCase):
     def test_mug_settings_as_before(self):

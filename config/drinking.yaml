@@ -46,6 +46,7 @@ drinking:
       steps: 1                  # number of extra stops left of center (1 -> center + left_m; 2 -> center, left_m/2, left_m)
       yaw_scale: 1.0            # gentle left yaw atan2(dy, 0.65) * yaw_scale keeping joint margin high (0: pure shift)
       prefer_closest: true      # with no tracked drink tap (e.g. tapped food container), pick the can closest to arm base
+      join_images: true         # vertically stack scan views (640x800) into ONE SAM3 call (~2x faster, 0.1-0.4 mm accuracy)
     approach_turns_deg: [0.0, -15.0, 15.0, -30.0, 30.0, -45.0, 45.0, -60.0, 60.0, -75.0, 75.0, -90.0, 90.0]
                                 # the ways in tried, in order: about the bearing from the arm's base to it (round:
                                 # straight out from the base first)

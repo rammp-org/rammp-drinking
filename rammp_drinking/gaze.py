@@ -125,15 +125,20 @@ def _fresh(robot, k: dict, world: dict) -> dict:
 
     objects = world.get("objects") or {}
     rec = objects.get(tid)
-    if rec is not None and rec.get("perception_class") in classes and selection._xyz(rec) is not None:
-        return dict(at(rec), instance_id=tid, tapped=tid, age_s=selection._age(rec, now),
-                    perception_class=rec.get("perception_class"),
-                    how="the tapped %s in the world state now, seen %.1f s ago" % (tid, selection._age(rec, now)))
+    if rec is not None:
+        if rec.get("perception_class") not in classes:
+            return dict(none="the tapped %s is %r, not a %s" % (tid, rec.get("perception_class"), " or ".join(sorted(classes))))
+        if selection._xyz(rec) is not None:
+            return dict(at(rec), instance_id=tid, tapped=tid, age_s=selection._age(rec, now),
+                        perception_class=rec.get("perception_class"),
+                        how="the tapped %s in the world state now, seen %.1f s ago" % (tid, selection._age(rec, now)))
     ref = _LAST.get(tid)
     if ref is None:
         r0 = (k.get("world") or {}).get("objects", {}).get(tid)
         if r0 is None or selection._xyz(r0) is None:
             return dict(none="the tapped %s is not in the activate's world state" % tid)
+        if r0.get("perception_class") not in classes:
+            return dict(none="the tapped %s is %r, not a %s" % (tid, r0.get("perception_class"), " or ".join(sorted(classes))))
         ref = at(r0)["xy"]
     ref = np.asarray(ref, float)
     cands = []
@@ -160,6 +165,10 @@ def locate(robot) -> dict:
         k = selection.kept()
         if not k:
             return dict(none="no selection kept (no activate since the last goal)")
+        tid = str(k.get("instance_id") or "")
+        r0 = ((k.get("world") or {}).get("objects") or {}).get(tid) if tid else None
+        if r0 is not None and r0.get("perception_class") not in _classes():
+            return dict(none="the tapped %s is %r, not a %s" % (tid, r0.get("perception_class"), " or ".join(sorted(_classes()))))
         world = fresh_world()
         why_now = None
         if world is not None:

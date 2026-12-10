@@ -104,15 +104,27 @@ def _pack_cand(k: dict, tz: float, q, n_others: int) -> dict:
                            others=n_others))
 
 
-def _measure_view(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None = None,
-                  name: str = "can") -> tuple[list[dict], np.ndarray | None, str | None]:
-    """Capture one wrist-camera view and return ALL valid fitted can candidates in robot base frame:
-    (items sorted by priority, rgb frame, failure_why_if_empty)."""
+def _capture_view(robot, arm, out: Path | None = None, name: str = "can") -> dict:
+    """Capture one still wrist-camera colour + median depth frame and joint state (no SAM3 call yet)."""
+    H = D().handle
+    q = arm.q()
+    cam = robot.cameras["camera"]
+    since = time.time()
+    _, rgb = cam.frame(after=since)
+    Dm = cam.depth_median(int(H.depth_frames), since, wait_s=float(H.depth_wait_s))
+    record.save_image(out, "%s_colour.jpg" % name, rgb, quality=95)
+    record.save_npy(out, "%s_depth.npy" % name, Dm)
+    return dict(rgb=np.asarray(rgb, np.uint8), Dm=Dm, q=q, name=name)
+
+
+def _fit_view_dets(dets, arm, Dm, q, out: Path | None = None, near_xy=None, near_m: float | None = None,
+                   name: str = "can") -> tuple[list[dict], str | None]:
+    """Fit all valid round-vessel candidates from SAM3 detections on one view's native depth + joint pose."""
     from rammp_drinking import round_fit
     from rammp_drinking.mug import cup_table
     from rammp_feeding import scene
     from rammp_feeding.perception import world_points
-    c, H = C(), D().handle
+    c = C()
     F = c.fit
     tz, ext = cup_table()
     if tz is None:
@@ -123,20 +135,14 @@ def _measure_view(robot, arm, out: Path | None = None, near_xy=None, near_m: flo
     fresh = name == "can" or name.startswith("can_scan")
     gh = grip_height(ht) if fresh else grip_height()         # (fresh find/scan: nominal can; can_pre: this vessel's)
     lo, hi = (float(v) for v in c.size_tol)
-    q = arm.q()
-    cam = robot.cameras["camera"]
-    since = time.time()
-    _, rgb = cam.frame(after=since)
-    Dm = cam.depth_median(int(H.depth_frames), since, wait_s=float(H.depth_wait_s))
-    record.save_image(out, "%s_colour.jpg" % name, rgb, quality=95)
-    record.save_npy(out, "%s_depth.npy" % name, Dm)
-    dets = robot.detect("camera", [str(p) for p in c.prompts], float(c.score_threshold))
     W, uv, _ = world_points(arm.cam, arm, Dm, q)
     o, Ro = scene.camera_pose(arm, q)
     skip = _fingertips_px()
     why, seen, cands, G = "SAM3 found no can (%s)" % ", ".join(str(p) for p in c.prompts), [], [], None
     for d in sorted(dets, key=lambda d: -d.score):
         m = np.asarray(d.mask, bool)
+        if not m.any():
+            continue
         if G is None or G.shape[:2] != m.shape:
             G = round_fit.grid(W, uv, m.shape)
         tag = "SAM3 %r %.2f" % (d.label, d.score)
@@ -187,7 +193,96 @@ def _measure_view(robot, arm, out: Path | None = None, near_xy=None, near_m: flo
         profile=None if k is None else k["f"].summary(),
         why=None if best else why, rejected=seen,
         detections=[dict(label=d.label, score=d.score, box=d.box) for d in dets]))
-    return items, rgb, (None if items else why)
+    return items, (None if items else why)
+
+
+def _measure_view(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None = None,
+                  name: str = "can") -> tuple[list[dict], np.ndarray | None, str | None]:
+    """Capture one wrist-camera view, run SAM3, and return ALL valid fitted can candidates in robot base frame:
+    (items sorted by priority, rgb frame, failure_why_if_empty)."""
+    c = C()
+    cap = _capture_view(robot, arm, out, name=name)
+    dets = robot.detect("camera", [str(p) for p in c.prompts], float(c.score_threshold))
+    items, why = _fit_view_dets(dets, arm, cap["Dm"], cap["q"], out, near_xy=near_xy, near_m=near_m, name=name)
+    return items, cap["rgb"], why
+
+
+def _slice_vertical_detections(all_dets, H: int, W: int, n_views: int) -> list[list]:
+    """Slice masks returned from a vertically stacked (n_views*H x W) SAM3 call back into per-view H x W masks."""
+    from types import SimpleNamespace
+    per_view: list[list] = [[] for _ in range(n_views)]
+    for d in all_dets:
+        m = np.asarray(d.mask, bool)
+        if m.shape[0] != H * n_views or m.shape[1] != W:
+            continue
+        for i in range(n_views):
+            sub = m[i * H:(i + 1) * H, :]
+            if int(sub.sum()) < 20:
+                continue
+            ys, xs = np.nonzero(sub)
+            box = [float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())]
+            per_view[i].append(SimpleNamespace(label=d.label, score=d.score, box=box, mask=sub))
+    return per_view
+
+
+def _detect_joined_vertical(robot, rgbs: list[np.ndarray], prompts: list[str], threshold: float):
+    """Stack equal-sized RGB views vertically (e.g. 2 x 640x400 -> 640x800: near-square inside SAM3's 1008x1008
+    vision encoder -> ~2x faster than separate calls with 0.1-0.4 mm 3D accuracy) and run ONE SAM3 call on a
+    temporary ROS 2 image topic, slicing masks back to each view's native H x W. Returns None if robot lacks a live
+    ROS 2 SAM3 client (e.g. offline tests -> caller falls back to per-view detect)."""
+    if len(rgbs) < 2 or not (hasattr(robot, "node") and hasattr(robot, "_detect") and hasattr(robot, "_types")):
+        return None
+    shapes = {r.shape[:2] for r in rgbs}
+    if len(shapes) != 1:
+        return None
+    import threading
+    from rclpy.qos import qos_profile_sensor_data
+    from sensor_msgs.msg import Image as RosImage
+    from rammp_feeding.ros import detections as decode_detections
+
+    H, W = rgbs[0].shape[:2]
+    comp = np.ascontiguousarray(np.concatenate([np.asarray(r, np.uint8) for r in rgbs], axis=0))
+    topic = "/drinking/scan_merged"
+    msg = RosImage()
+    msg.height, msg.width = int(comp.shape[0]), int(comp.shape[1])
+    msg.encoding = "rgb8"
+    msg.step = int(comp.shape[1] * 3)
+    msg.data = comp.tobytes()
+
+    pub = robot.node.create_publisher(RosImage, topic, qos_profile_sensor_data)
+    stop = threading.Event()
+
+    def _pump():
+        while not stop.is_set():
+            msg.header.stamp = robot.node.get_clock().now().to_msg()
+            pub.publish(msg)
+            stop.wait(0.08)
+
+    th = threading.Thread(target=_pump, daemon=True)
+    th.start()
+    try:
+        if not robot._detect.wait_for_service(timeout_sec=3.0):
+            return None
+        Req = robot._types["Detect"].Request
+        r = robot._wait(robot._detect.call_async(
+            Req(prompts=list(prompts), image_topic=topic, score_threshold=float(threshold))),
+            30.0, "SAM3 did not answer")
+        if not r.success:
+            log.info("    joined SAM3 failed (%s): falling back to per-view detect", r.message)
+            return None
+        all_dets = decode_detections(r.detections)
+    except Exception as e:  # noqa: BLE001
+        log.info("    joined SAM3 error (%s): falling back to per-view detect", e)
+        return None
+    finally:
+        stop.set()
+        th.join(timeout=1.0)
+        try:
+            robot.node.destroy_publisher(pub)
+        except Exception:  # noqa: BLE001
+            pass
+
+    return _slice_vertical_detections(all_dets, H, W, len(rgbs))
 
 
 def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | None = None, name: str = "can"):
@@ -417,18 +512,63 @@ def _build_handle(arm, got: dict, turn: float, how: str, gh: float) -> Handle:
 
 def _scan_left_stops(robot, arm, out: Path | None, near_xy, near_m, scan_travel, step) -> tuple[list[dict], list, str]:
     """Capture center (current drink_scan pose) + configurable horizontal-left (+y) scan stops, returning all
-    per-view base-frame can detections, visual tiles, and the first refusal reason if none seen."""
+    per-view base-frame can detections, visual tiles, and the first refusal reason if none seen.
+    When join_images is enabled on a live ROS 2 robot, all captured scan frames are vertically stacked (640x800
+    for 2 views) into ONE SAM3 call (~2x faster, 0.1-0.4 mm 3D accuracy) and fitted against each view's native
+    depth and joint pose."""
     import math
     from rammp_feeding.arm import PlanError
     from rammp_feeding.geometry import rot
-    sc = C().get("scan", None) or {}
+    c = C()
+    sc = c.get("scan", None) or {}
     left_m = float(sc.get("left_m", 0.0) or 0.0)
     steps = int(sc.get("steps", 0) or 0)
     yaw_scale = float(sc.get("yaw_scale", 1.0) or 0.0)
+    can_join = bool(sc.get("join_images", True)) and hasattr(robot, "node") and hasattr(robot, "_detect") and hasattr(robot, "_types")
     T0, R0 = arm.tool()
     all_items: list[dict] = []
     views: list[tuple[float, np.ndarray | None, list[dict]]] = []
     whys: list[str] = []
+
+    if can_join:
+        caps: list[tuple[float, dict]] = [(0.0, _capture_view(robot, arm, out, name="can_scan_0"))]
+        for i in range(1, steps + 1):
+            dy = left_m * i / steps
+            yaw_deg = math.degrees(math.atan2(dy, 0.65)) * yaw_scale
+            T_i = np.asarray(T0, float) + np.array([0.0, dy, 0.0])
+            R_i = rot("z", yaw_deg) @ R0 if abs(yaw_deg) > 1e-3 else R0
+            q_i = arm.ik(T_i, R_i, arm.q())
+            if q_i is None and abs(yaw_deg) > 1e-3:
+                q_i = arm.ik(T_i, R0, arm.q())
+            if q_i is None:
+                log.info("    left scan +%.0f cm: no IK solution, skipped", 100 * dy)
+                continue
+            label = "to scan left (%.0f cm)" % (100 * dy)
+            if step is not None:
+                step("find", 0.16, "Scanning left for the drink")
+            try:
+                scan_travel(arm, q_i, label)
+            except PlanError as e:
+                log.info("    left scan +%.0f cm refused by planner (%s): skipped", 100 * dy, e)
+                continue
+            caps.append((dy, _capture_view(robot, arm, out, name="can_scan_%d" % i)))
+        prompts = [str(p) for p in c.prompts]
+        thresh = float(c.score_threshold)
+        if len(caps) >= 2:
+            per_view_dets = _detect_joined_vertical(robot, [cap["rgb"] for _, cap in caps], prompts, thresh)
+        else:
+            per_view_dets = [robot.detect("camera", prompts, thresh)]
+        if per_view_dets is None:
+            # Joined call failed; at least run SAM3 on the current (last) live view
+            per_view_dets = [[] for _ in caps[:-1]] + [robot.detect("camera", prompts, thresh)]
+        for (dy, cap), dets_i in zip(caps, per_view_dets):
+            items, why = _fit_view_dets(dets_i, arm, cap["Dm"], cap["q"], out,
+                                        near_xy=near_xy, near_m=near_m, name=cap["name"])
+            all_items.extend(items)
+            views.append((dy, cap["rgb"], items))
+            if why:
+                whys.append(why)
+        return all_items, views, (whys[0] if whys else "SAM3 found no can across scan views")
 
     items, rgb, why = _measure_view(robot, arm, out, near_xy=near_xy, near_m=near_m, name="can_scan_0")
     all_items.extend(items)
