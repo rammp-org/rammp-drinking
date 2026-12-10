@@ -32,7 +32,7 @@ RUN pip3 install --no-cache-dir "mediapipe==0.10.15" "numpy<2" "opencv-contrib-p
 # ExecuteAction token capability_engine reads come with the base (interfaces v2.1.0 and later).
 # (OpenCV and MediaPipe need libGL and GLib, below; the rest comes from rosdep.)
 ARG FEEDING_REF=ddc919152baabdda037784979456fd5987b6e5ad
-ARG CUROBO_REF=v2.1.0
+ARG CUROBO_REF=v2.2.0
 ARG ENGINES_SHA=4a0ecfaf2c78c191342dfcd6ffad9e9d2d7ae8b9
 ADD https://github.com/rammp-org/rammp-feeding/archive/${FEEDING_REF}.tar.gz /tmp/feeding.tar.gz
 ADD https://github.com/rammp-org/RAMMP-CuRobo/archive/refs/tags/${CUROBO_REF}.tar.gz /tmp/curobo.tar.gz
