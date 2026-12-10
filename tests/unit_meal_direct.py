@@ -90,7 +90,7 @@ class Validate(unittest.TestCase):
         self.refused(params(xy, xyz=[float("nan"), 0.0, 0.3]), "x and y must be numbers")
         self.refused(params(xy, xyz=["a", 0.0, 0.3]), "x and y must be numbers")
         self.refused(params(xy, t=None), "params.drink.t")
-        self.refused(params(xy, t=time.time() - 301.0), "s old (at most 300")
+        self.refused(params(xy, t=time.time() - 3601.0), "s old (at most 3600")
         self.refused(params(xy, t=time.time() + 60.0), "in the future")
         self.refused(params((0.10, 0.05)), "from the arm's base")
         self.refused(params((1.50, 0.0)), "from the arm's base")
@@ -105,9 +105,9 @@ class Validate(unittest.TestCase):
 
     def test_its_age_limit_is_the_settings(self):
         p = params(self.xy, t=1000.0)
-        self.refused(p, "at most 300", now=1400.0)
-        with mock.patch.dict(cfg["drinking"], {"meal_direct": dict(cfg.drinking.meal_direct, max_age_s=600.0)}):
-            self.assertIsNotNone(meal_direct.validate(p, now=1400.0)[0])
+        self.refused(p, "at most 3600", now=5000.0)
+        with mock.patch.dict(cfg["drinking"], {"meal_direct": dict(cfg.drinking.meal_direct, max_age_s=6000.0)}):
+            self.assertIsNotNone(meal_direct.validate(p, now=5000.0)[0])
 
     def test_the_grip_height_from_its_height_within_the_cans_tolerance(self):
         d, _ = meal_direct.validate(params(self.xy, height_m=0.122))
@@ -298,7 +298,7 @@ class Engine(unittest.TestCase):
         self.assertIsNotNone(E._meal_direct("drink", params(xy)))
         self.assertIsNone(E._meal_direct("drink", {"meal": True}))                      # no drink: home first
         self.assertIsNone(E._meal_direct("drink", dict(params(xy), meal=False)))        # not a meal
-        self.assertIsNone(E._meal_direct("drink", params(xy, t=time.time() - 3600.0)))  # stale
+        self.assertIsNone(E._meal_direct("drink", params(xy, t=time.time() - 7200.0)))  # stale
 
     def test_execute_skips_home_only_with_the_meals_can_and_ends_there_in_a_meal(self):
         src = ENGINE_PY.read_text()

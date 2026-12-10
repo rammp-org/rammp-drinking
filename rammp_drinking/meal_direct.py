@@ -20,7 +20,7 @@ from rammp_drinking.config import D, cfg
 
 log = logging.getLogger("rammp")
 
-DEFAULTS = dict(use=True, max_age_s=300.0, max_off_m=0.04, future_s=5.0)
+DEFAULTS = dict(use=True, max_age_s=3600.0, max_off_m=0.04, future_s=5.0)
 
 
 def settings() -> dict:

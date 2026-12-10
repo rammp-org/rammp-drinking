@@ -86,7 +86,9 @@ drinking:
                                 # is straight above in front of it -- no home first, no drink_scan, no SAM3 from afar --
                                 # then the close look at pre (can.centre) places the grip before the fingers go in.
                                 # false, or params.drink missing / invalid: today's pick, home first
-    max_age_s: 300.0            # params.drink.t older than this: not used (the menu may wait; the close look still checks)
+    max_age_s: 3600.0           # params.drink.t older than this: not used. A meal long: feeding keeps one look for the
+                                # whole meal while the chair stays put (no SAM3 after each leg), and the close look from
+                                # in front of the can (max_off_m) is what checks the place, not its age
     future_s: 5.0               # ... or this far ahead of our clock: not used
     max_off_m: 0.04             # the close look places the can further than this from the meal's place, or does not see
                                 # it: up out of the way and today's search from there (never in on the meal's place alone)

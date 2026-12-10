@@ -122,7 +122,7 @@ that is the meal's look itself (the pick's path from it, reversed).
 | --- | --- | --- |
 | `drink.xyz` | yes | `meal_look.Item.xyz` as measured: the can's centre x, y and its top z (m), in `frame`. z may be `null` (placed by its foot) |
 | `drink.frame` | yes | Must be the arm's base frame (`arm.base_frame`, `arm_mount`); a leading `/` is ignored. Anything else: not used |
-| `drink.t` | yes | When the look measured it (`time.time()`, epoch s, the same host's clock). Older than `max_age_s` (300 s), or more than `future_s` (5 s) ahead: not used |
+| `drink.t` | yes | When the look measured it (`time.time()`, epoch s, the same host's clock). Older than `max_age_s` (3600 s: feeding keeps one look for the whole meal; the close look checks the place), or more than `future_s` (5 s) ahead: not used |
 | `drink.height_m` | no | Its top over the table (m). Used for the grip's height and the carried can's model where within `drinking.can.size_tol` (0.75-1.3) of the can's 130 mm; else (or `null`/missing: from `xyz`'s top z, then) the can's own |
 | `drink.radius_m` | no | Logged and shown; the grip uses the can's own radius |
 | `drink.label`, `drink.how`, `drink.instance_id` | no | Logged and in the run record (event `meal_direct`) |
