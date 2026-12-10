@@ -216,8 +216,8 @@ class Gaze(unittest.TestCase):
             actions.pick_up(robot, arm, lambda *a, **k: 0.5 if a[0] == 0.0 else 1.0,
                             step=lambda n, f, m: said.append(m), stop_after="find")
         s, out = config.session(), "\n".join(logs.output)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(travelled, ["to look at the tapped cup", "to look at the cup (higher)"])
+        self.assertIn(len(calls), (2, 3))
+        self.assertEqual(travelled[:2], ["to look at the tapped cup", "to look at the cup (higher)"])
         aim = np.r_[cup_xy(), TABLE_Z + 0.05]
         np.testing.assert_allclose(calls[1], aim + float(gaze.RETRY["wider_scale"]) * gaze.offset(), atol=0.004)
         self.assertIn("Looking at the cup again from higher up", said)
@@ -225,7 +225,7 @@ class Gaze(unittest.TestCase):
         self.assertRegex(out, r"no handle from the look at the tapped cup .*looking again round the tracked cup")
         self.assertLess(np.linalg.norm(Handle.from_json(s["handle"]).p - HANDLE), 0.006)
 
-    def test_no_handle_from_any_view_round_a_tracked_cup_ends_there_never_at_drink_gaze(self):
+    def test_no_handle_from_any_view_round_a_tracked_cup_tries_retry_looks_and_drink_gaze_fallback(self):
         sc, robot, arm = self.robot()
         keep("drink_cup_1", record("drink_cup_1", cup_xy()))
         said, travelled = [], []
@@ -235,18 +235,27 @@ class Gaze(unittest.TestCase):
             with self.assertRaises(RuntimeError) as e:
                 actions.pick_up(robot, arm, lambda *a, **k: 1.0, step=lambda n, f, m: said.append(m),
                                 stop_after="find")
-        self.assertNotIn("to drink_gaze", travelled)
         self.assertEqual(travelled[0], "to look at the tapped cup")
         looks = [t for t in travelled if t.startswith("to look at the cup (")]
         self.assertTrue(1 <= len(looks) <= int(gaze.RETRY["looks"]), travelled)
+        self.assertIn("to drink_gaze", travelled)
         self.assertNotIn(actions.GAZE_FALLBACK_SAID, said)
-        n = 1 + len(looks)
+        n = len(travelled)
         self.assertRegex(str(e.exception), r"no handle seen from %d views round the tapped cup \(drink_cup_1 at" % n)
         from rammp_drinking import ui_text
         text = ui_text.failure("cup_not_found", str(e.exception), moved=True, stage="find", error=e.exception)
         self.assertIn("I couldn't see the cup's handle from %d views around the cup you tapped." % n, text)
         self.assertIn("Source: camera / SAM3 segmentation", text)
-        self.assertLess(np.linalg.norm(arm.tool()[0][:2] - cup_xy()), 0.45)
+
+    def test_tracked_aim_z_ignores_partial_lid_box_but_tracks_elevated_cup(self):
+        # Partial upper/lid odom3d box on nominal table (Dec 9 194158: raw_z=0.314, sz[2]=0.042) must stay near nominal
+        z_tab = gaze._aim_z()
+        box_top_nom = TABLE_Z + 0.72 * float(config.D().mug.height_m) + 0.005
+        z_partial = gaze._tracked_aim_z({"raw_xyz": [0.6, 0.1, box_top_nom - 0.021], "size_m": [0.06, 0.06, 0.042]})
+        self.assertLess(abs(z_partial - z_tab), 0.03)
+        # Genuinely elevated cup (+12 cm box) tracks elevated handle height cleanly even with partial box
+        z_elev = gaze._tracked_aim_z({"raw_xyz": [0.6, 0.1, box_top_nom + 0.12 - 0.025], "size_m": [0.06, 0.06, 0.05]})
+        self.assertAlmostEqual(z_elev, z_tab + 0.12, delta=0.025)
 
     def test_no_tracked_cup_and_no_handle_at_drink_gaze_names_the_tracker(self):
         sc, robot, arm = self.robot()

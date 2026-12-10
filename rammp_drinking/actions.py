@@ -1091,7 +1091,7 @@ def recover(robot, arm: Arm, say: Callable[[str], None] | None = None) -> None:
     if last is not None:
         T0, _ = arm.tool()
         x = last.R.T @ (T0 - last.p)                     # the tool in the handle's frame
-        if abs(x[1]) < 0.06 and -0.05 < x[0] < 0.30 and 0.0 < x[2] < 0.12:   # (in front of the handle, closer than pre)
+        if abs(x[1]) < 0.06 and -0.05 < x[0] < 0.30 and -0.04 < x[2] < 0.12:   # (inside or in front of the handle, closer than pre)
             if say is not None:
                 say("Backing away from the handle")
             out_of_handle(arm, last, down=False)

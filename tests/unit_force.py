@@ -423,7 +423,7 @@ class Sip(unittest.TestCase):
 
         def felt(r):
             T, R = r.kin.fk(r.joints())
-            return CUP_N + noise() + (np.r_[-3.0 * R[:, 2], 0, 0, 0] if still[0] > 2 else 0)
+            return CUP_N + noise() + (np.r_[-5.0 * R[:, 2], 0, 0, 0] if still[0] > 2 else 0)
         check = robot.check
 
         def counted():                                         # the arm still at the mouth: the sip's own polling

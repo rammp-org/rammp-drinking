@@ -179,7 +179,9 @@ def locate(robot) -> dict:
 
 
 def _tracked_aim_z(got: dict) -> float | None:
-    """Handle aim height estimated directly from the tracker's 3D box (generalizes to any surface height)."""
+    """Handle aim height estimated directly from the tracker's 3D box (generalizes to any surface height).
+    Anchored from the box top using at least the cup body height (~0.72 * height_m) so a partially occluded
+    upper/lid box (e.g. sz[2] = 4-6 cm) never falsely inflates aim_z above the table."""
     raw = got.get("raw_xyz")
     if raw is None or len(raw) < 3 or not np.isfinite(raw[2]):
         return None
@@ -188,8 +190,10 @@ def _tracked_aim_z(got: dict) -> float | None:
     if up is None:
         return float(raw[2])
     sz = got.get("size_m") or [0.0, 0.0, 0.0]
-    box_h = float(sz[2]) if len(sz) >= 3 and float(sz[2]) > 0.02 else float(M.get("height_m", 0.0) or 0.0)
-    return float(raw[2]) - 0.5 * box_h + float(up)
+    nom_h = float(M.get("height_m", 0.0) or 0.0)
+    box_h = float(sz[2]) if len(sz) >= 3 and float(sz[2]) > 0.02 else nom_h
+    eff_h = max(box_h, 0.72 * nom_h) if nom_h > 0.02 else box_h
+    return float(raw[2]) + 0.5 * box_h - eff_h + float(up)
 
 
 def aim(robot, arm) -> dict:
