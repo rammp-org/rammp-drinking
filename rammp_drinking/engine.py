@@ -412,7 +412,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                          action_id, live_pos)
                 fork.save_state(dict(fork.state(), holding=False, in_holder=False))
         if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the cup down)
-            return self._already_down(ctx, action_id)
+            return self._already_down(ctx, action_id, quiet=self._in_meal(params))
         if (is_pick_only or is_full_cycle) and holding and self._choice()["use"]:
             # the held cup is not seen on the table, so the orchestrator drops its selection; the user can only reach
             # the drink actions through another cup track: a second pick is never tried, give_sip's choice instead
@@ -624,7 +624,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                         log.error("  the planner's own world was not restored (%s): it still holds ours", e)
                 robot.close()
         self._notice_due(ctx, "done")
-        ui.done(ui_text.done(action_id, result, choice=self._choice()["use"]))
+        if self._in_meal(params):                            # (feeding's meal_mode: its menu comes next, with no Done
+            log.info("  [%s] inside a meal (params.meal): no Done notice, the caller's panel is next", action_id)
+        else:                                                # to tap between a drink and the next bite)
+            ui.done(ui_text.done(action_id, result, choice=self._choice()["use"]))
         return result
 
     @staticmethod
@@ -898,12 +901,20 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             if time.monotonic() - t0 < 0.5:                  # the question not sent (the bridge not ready): no busy loop
                 time.sleep(1.0)
 
-    def _already_down(self, ctx, action_id: str) -> dict:
+    @staticmethod
+    def _in_meal(params) -> bool:
+        """The goal's params say {"meal": true}: rammp-feeding's meal_mode sent this action between its own panels
+        (same session token). Only the closing Done notice differs: skipped, so the meal's menu follows at once.
+        Failures and Stop show their notices as ever."""
+        return isinstance(params, dict) and bool(params.get("meal"))
+
+    def _already_down(self, ctx, action_id: str, quiet: bool = False) -> dict:
         """put_down_drink with no cup in the gripper (the session's): nothing to do, nothing moved, Done -- after
         give_sip's own Put the cup down, the orchestrator's put_down_drink is a no-op, not a refusal."""
         log.info("  [%s] the gripper holds no cup: nothing to put down, nothing moved", action_id)
         self._notice_due(ctx, "done")
-        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(ui_text.ALREADY_DOWN)
+        if not quiet:
+            RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(ui_text.ALREADY_DOWN)
         return {"put_down": True, "already_down": True}
 
     def _label(self, action_id: str) -> str:

@@ -96,6 +96,10 @@ it from the touchscreen: [Drinking from the UI](ui-runbook.md).
 | `put_down_drink` | Put the drink down | the gripper holds the cup | `put_down` |
 | `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down); `sips` with `drinking.sip.panel.use` (several sips) |
 
+A goal whose `params_json` has `"meal": true` (rammp-feeding's `meal_mode`, which sends these actions between its own
+panels with its session token) ends without the closing Done notice, so the meal's menu follows at once. Failure and
+Stop notices are unchanged.
+
 Whether the gripper holds the cup is `drink_state.json` in the state folder: written as the gripper takes the cup,
 removed as it lets go, so a restarted node still knows. An action refuses on it before anything moves
 (`already_holding`, `not_holding`). "Available" above is the gating `availability()` reports from the world state
