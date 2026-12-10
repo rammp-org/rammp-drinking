@@ -78,9 +78,9 @@ drinking:
     z_from_table: false         # the found handle moved up or down its own face to the cup's table (drinking.table.
                                 # height_m, else workspace.table_height_m: a touch-off) + mug.handle_centre_above_bottom_m,
                                 # across and its turn as found (its plane kept); refused without the table's height
-    pre_recal:                  # close-up square-on recalibration right at PRE before insertion: pitches wrist down
-      use: true                 # slightly via local arm.straight() (no cuRobo), measures handle at ~28 cm / 0 deg oblique,
-      back_m: 0.04              # updates handle & PRE, and levels back before sliding straight in
+    pre_recal:                  # close-up square-on recalibration right at PRE before insertion (off by default: at
+      use: false                # ~28 cm OAK-D Pro is near its 24 cm min stereo range, causing L/R depth skew; gaze
+      back_m: 0.04              # handle_seg.onnx + centered window() already lands cleanly inside the opening)
       up_m: 0.02
       pitch_deg: 18.0
       max_step_deg: 45.0
