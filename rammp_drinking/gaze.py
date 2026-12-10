@@ -32,8 +32,11 @@ def _g(key: str, default):
 
 
 def _retry() -> dict:
+    from rammp_drinking import vessel
     d = dict(RETRY)
     d.update({k: v for k, v in dict(_g("retry", {}) or {}).items() if v is not None})
+    if vessel.is_can():
+        d["cup_prompts"] = vessel.body_prompts()
     return d
 
 
@@ -87,9 +90,10 @@ def offset() -> np.ndarray:
 
 
 def _aim_z() -> float | None:
+    from rammp_drinking import vessel
     from rammp_drinking.mug import cup_table
     tz = cup_table()[0]
-    up = D().mug.get("handle_centre_above_bottom_m", None)
+    up = vessel.M().get("handle_centre_above_bottom_m", None)
     return None if tz is None or up is None else float(tz) + float(up)
 
 
@@ -99,7 +103,7 @@ def captured_aim(arm) -> np.ndarray:
 
 
 def _classes() -> set:
-    return {str(c) for c in _g("classes", ["drink cup", "cup", "mug"])}
+    return {str(c) for c in _g("classes", ["drink cup", "cup", "mug", "can", "soda can", "drink can"])}
 
 
 def _fresh(robot, k: dict, world: dict) -> dict:
@@ -185,7 +189,8 @@ def _tracked_aim_z(got: dict) -> float | None:
     raw = got.get("raw_xyz")
     if raw is None or len(raw) < 3 or not np.isfinite(raw[2]):
         return None
-    M = D().mug
+    from rammp_drinking import vessel
+    M = vessel.M()
     up = M.get("handle_centre_above_bottom_m", None)
     if up is None:
         return float(raw[2])
@@ -248,7 +253,8 @@ def _look_tool_pos(p, R: np.ndarray, Z: np.ndarray, scale: float) -> np.ndarray:
 def joints(arm, p, scale: float = 1.0, yaw_deg: float = 0.0) -> tuple[list[float] | None, str]:
     """IK for the tool looking at p in drink_gaze's orientation (turned yaw_deg about z), seeded from drink_gaze,
     current joints, teacher seeds, and grasp.ik_seeds_deg; accepts any valid in-limit IK solution nearest drink_gaze."""
-    G = D().grasp
+    from rammp_drinking import vessel
+    G = vessel.G()
     q0 = captured("drink_gaze")
     _, R0 = arm.tool(q0)
     t_seeds: list[list[float]] = []
@@ -336,7 +342,8 @@ def cup_body_xy(robot, arm, near_xy) -> tuple[np.ndarray | None, str]:
     W, uv, _ = world_points(arm.cam, arm, Dm, q)
     o, _ = scene.camera_pose(arm, q)
     tz = cup_table()[0]
-    r = float(D().mug.get("radius_m", 0.04) or 0.04)
+    from rammp_drinking import vessel
+    r = float(vessel.M().get("radius_m", 0.04) or 0.04)
     seen = []
     for d in sorted(dets, key=lambda d: -d.score):
         pts = W[_in(d.mask, uv)]
@@ -402,7 +409,8 @@ def found(h, g: dict) -> None:
     if g.get("source") != "selection" or not g.get("cup_xy"):
         return
     d = float(np.hypot(*(np.asarray(h.p[:2], float) - np.asarray(g["cup_xy"], float))))
-    ax = D().mug.get("handle_to_axis_m", None)
+    from rammp_drinking import vessel
+    ax = vessel.M().get("handle_to_axis_m", None)
     ax = float(np.linalg.norm(ax)) if isinstance(ax, (list, tuple)) else (None if ax is None else float(ax))
     log.info("  the handle %.0f mm from the tracker's cup (%s)%s", 1000 * d, g.get("instance_id"),
              "" if ax is None else "; the handle is %.0f mm off the cup's axis, so the tracker %.0f-%.0f mm off" % (

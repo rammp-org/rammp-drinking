@@ -370,6 +370,9 @@ class SwingArm:
     def q(self):
         return list(self.qv)
 
+    def tool(self, q=None):
+        return np.zeros(3), np.eye(3)
+
     def run(self, path, label, durations=None, **kw):
         self.runs.append(label)
         for p in path:
@@ -624,15 +627,17 @@ class DefaultsOffTests(unittest.TestCase):
         held = {"gripper": {"holding": "cup_1"}, "objects": {"cup_1": {"perception_class": "drink cup"}}}
         got = self.node.availability("cup_1", dict(held))    # bypass true (the orchestrator's default): all offered
         self.assertEqual([(a.action_id, a.available) for a in got],
-                         [("pick_up_drink", True), ("give_sip", True), ("put_down_drink", True), ("drink", True)])
+                         [("pick_up_drink", True), ("give_sip", True), ("put_down_drink", True),
+                          ("drink", True)])
         got = self.node.availability("cup_1", dict(held, world_state_checking_bypass=False))
         self.assertEqual([(a.action_id, a.available) for a in got],
-                         [("pick_up_drink", False), ("give_sip", True), ("put_down_drink", True), ("drink", False)])
-        with setting("drinking.sip.panel.use", True):        # on: drink first, a pick hidden while holding
+                         [("pick_up_drink", False), ("give_sip", True),
+                          ("put_down_drink", True), ("drink", False)])
+        with setting("drinking.sip.panel.use", True):        # on: drink first, picks hidden while holding
             got = self.node.availability("cup_1", dict(held))
             self.assertEqual([(a.action_id, a.available) for a in got],
-                             [("drink", False), ("pick_up_drink", False), ("give_sip", True),
-                              ("put_down_drink", True)])
+                             [("drink", False), ("pick_up_drink", False),
+                              ("give_sip", True), ("put_down_drink", True)])
 
     def test_no_pick_retry_and_no_default_key(self):
         ui = FakePanelUI(answers=["retry"])

@@ -42,7 +42,9 @@ for t in \
   tests/unit_gaze.py \
   tests/unit_reachability.py \
   tests/unit_spline.py \
-  tests/unit_handle_pre_recal.py; do
+  tests/unit_handle_pre_recal.py \
+  tests/unit_can.py \
+  tests/unit_round_fit.py; do
   n=$((n + 1))
   queue "u$n" "$t" "$PY" -W ignore "$t"
 done

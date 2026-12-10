@@ -233,9 +233,9 @@ class AlreadyDown(unittest.TestCase):
 
     def test_a_pick_with_the_cup_held_becomes_the_sip_choice(self):
         src = ENGINE_PY.read_text()
-        remap = src.index('if action_id in ("pick_up_drink", "drink") and holding and self._choice()["use"]:')
+        remap = src.index('if (is_pick_only or is_full_cycle) and holding and self._choice()["use"]:')
         self.assertLess(remap, src.index('action_id = "give_sip"'))
-        self.assertLess(src.index('action_id = "give_sip"'), src.index("needs_empty = action_id in"))
+        self.assertLess(src.index('action_id = "give_sip"'), src.index("needs_empty = is_pick_only or is_full_cycle"))
 
 
 class Words(unittest.TestCase):

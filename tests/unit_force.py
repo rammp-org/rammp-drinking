@@ -276,10 +276,18 @@ class HeldCheck(unittest.TestCase):
         self.assertEqual(g.calls[-1], 0.0)                     # (the fingers not commanded)
         return str(e.exception)
 
-    def test_the_put_down_refused_with_the_fingers_open(self):
-        msg = self._put_down(0.02)
-        self.assertRegex(msg, "before the set-down: .* REFUSED, nothing moved toward the table.* not in the fingers "
-                              "\\(open\\).* run pick_up_drink again")
+    def test_the_put_down_clears_stale_hold_with_the_fingers_open(self):
+        reading = [0.74]
+        robot, arm, g = self._picked(reading)
+        actions.pick_up(robot, arm, g, start_at="lift")
+        reading[0] = 0.02
+        n, T0 = len(robot.moves), arm.tool()[0]
+        res = actions.put_down(robot, arm, g)
+        self.assertEqual(res, {"put_down": True, "already_down": True})
+        self.assertEqual(len(robot.moves), n)                  # nothing moved toward the table
+        self.assertLess(float(np.linalg.norm(arm.tool()[0] - T0)), 1e-6)
+        self.assertFalse(config.session()["holding"])          # (pick_up_drink may run again)
+        self.assertEqual(g.calls[-1], 0.0)                     # (the fingers not commanded)
 
     def test_the_put_down_refused_with_the_fingers_drifted_past_tol(self):
         msg = self._put_down(0.67)
@@ -289,7 +297,7 @@ class HeldCheck(unittest.TestCase):
         reading = [0.74]
         robot, arm, g = self._picked(reading)
         actions.pick_up(robot, arm, g, start_at="lift")
-        reading[0] = 0.02
+        reading[0] = 0.67
         with setting({"drinking.grasp.held_check.put_down": False}):
             self.assertTrue(actions.put_down(robot, arm, g)["put_down"])
 

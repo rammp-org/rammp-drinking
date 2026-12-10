@@ -123,4 +123,5 @@ rammp-drink capture home              # home pose
 rammp-drink capture drink_gaze        # cup-handle hover pose
 rammp-drink capture drink_hold        # upright carry pose (auto-leveled)
 rammp-drink capture drink_deliver     # user-facing delivery pose (auto-leveled)
+rammp-drink capture drink_scan        # optional (the can): the wrist camera over the whole table
 ```

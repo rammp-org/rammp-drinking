@@ -6,6 +6,7 @@ Never alongside sheppy's drinking node: one program commands the arm at a time.
     rammp-drink state                   where the arm is, the gripper, and the cup this session; never moves
     rammp-drink site show|set ...       inspect or update shared site config (/config/local.yaml); never moves
     rammp-drink capture NAME            capture home | drink_gaze | drink_hold | drink_deliver (levels hold/deliver)
+                                        | drink_scan (optional: the can's look over the whole table)
     rammp-drink gripper open|close      open (lock inside handle) or close (release) the fingertips
     rammp-drink find-handle             read-only: detect handle & hole from current pose; never moves
 
@@ -154,7 +155,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="rammp-drink", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=COMMANDS)
-    ap.add_argument("name", nargs="*", help="capture: " + " | ".join(cfg.drinking.poses) + "; gripper: open | close")
+    names = list(cfg.drinking.poses) + list(cfg.drinking.get("optional_poses", None) or [])
+    ap.add_argument("name", nargs="*", help="capture: " + " | ".join(names) + "; gripper: open | close")
     ap.add_argument("--start-at", default="", help="pick | sip | put-down: step to start at")
     ap.add_argument("--stop-after", default="", help="pick | sip | put-down: step to stop after")
     ap.add_argument("--wait-s", type=float, default=None, help="sip/drink: optional extra wait before approach (default 0.0 s)")
@@ -175,8 +177,8 @@ def main(argv=None) -> int:
             ap.error("rammp-drink %s: steps are %s" % (cmd, " | ".join(valid)))
     elif start_at or stop_after:
         ap.error("--start-at / --stop-after only apply to pick, sip, put-down")
-    if cmd == "capture" and (len(a.name) != 1 or a.name[0] not in cfg.drinking.poses):
-        ap.error("rammp-drink capture " + " | ".join(cfg.drinking.poses))
+    if cmd == "capture" and (len(a.name) != 1 or a.name[0] not in names):
+        ap.error("rammp-drink capture " + " | ".join(names))
     if cmd == "gripper" and (len(a.name) != 1 or a.name[0] not in ("open", "close")):
         ap.error("rammp-drink gripper open | close")
     import signal

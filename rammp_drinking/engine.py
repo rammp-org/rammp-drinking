@@ -199,7 +199,7 @@ class _SipPress:
 
 class Drinking(UiGoalRetry, CapabilityEngine):
     display_name = "Drinking"
-    perception_classes = ["drink cup", "cup", "mug"]           # "drink cup": perception's label for a cup or mug
+    perception_classes = ["drink cup", "cup", "mug", "can", "soda can", "drink can"]
     required_resources = ["arm", "gripper"]                  # the gripper holds the cup: commanded here, through self.arm
     actions = [
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
@@ -242,8 +242,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Exception as e:  # noqa: BLE001
                 log.debug("  reachability live topic publisher skipped: %s", e)
             try:
-                from rammp_drinking import handle_model
-                if handle_model.available():
+                from rammp_drinking import handle_model, vessel
+                if vessel.kind() == "mug" and handle_model.available():   # (the handle's model: the mug's only)
                     threading.Thread(target=handle_model.warm, kwargs={"log_fn": lambda m: log.info("  %s", m)},
                                      name="handle_model_warm", daemon=True).start()
             except Exception as e:  # noqa: BLE001
@@ -306,11 +306,16 @@ class Drinking(UiGoalRetry, CapabilityEngine):
     def execute(self, action_id, params, ctx):
         """Run the action and log its duration + outcome (mirrors rammp_feeding.Feeding.execute). The look at the cup
         reads the orchestrator's world state afresh at every look of this goal (gaze.bind)."""
-        from rammp_drinking import gaze
+        from rammp_drinking import gaze, vessel
         t0 = time.time()
+        if action_id in ("pick_up_drink", "drink"):
+            active_vessel = vessel.kind()                    # drinking.vessel: the can (a mug only where a site says)
+        else:                                                # (give_sip, put_down_drink: what was picked up)
+            active_vessel = config.session().get("vessel") or vessel.kind()
         gaze.bind(lambda: self._world_now(ctx), t0)
         try:
-            result = self._execute(action_id, params, ctx)
+            with vessel.using(active_vessel):
+                result = self._execute(action_id, params, ctx)
         except BaseException as e:
             self._returned(action_id, t0, "raised %s: %s" % (type(e).__name__, e))
             raise
@@ -390,30 +395,33 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
             self._refuse(ctx, action_id, EngineError("unknown_action", "unknown action: %s" % action_id,
                                                      recoverable=False))
+        is_full_cycle = action_id == "drink"
+        is_pick_only = action_id == "pick_up_drink"
         # Reconcile stale drink_state.json / utensil_state.json against the live gripper encoder so a canceled run or
         # manually removed fork/cup never falsely blocks a fresh drink pick.
         from rammp_feeding import fork
         live_pos = actions.fingers(getattr(self, "arm", None))
-        if action_id in ("pick_up_drink", "drink") and live_pos is not None:
-            g_closed = float(config.D().grasp.gripper_closed)
-            if holding and (live_pos < 0.15 or live_pos > g_closed - 0.04):
+        if live_pos is not None:                             # (every action: a cup taken out by hand is not held)
+            if holding and actions.no_cup(live_pos):
                 log.info("  [%s] stale drink_state.json holding=True (live gripper=%.3f, empty): clearing to empty",
                          action_id, live_pos)
                 config.save_session(dict(config.session(), holding=False))
                 holding = False
-            if not holding and fork.holding() and live_pos < 0.15:
+            if (is_pick_only or is_full_cycle) and not holding and fork.holding() and live_pos < 0.15:
                 log.info("  [%s] stale utensil_state.json holding=True (live gripper=%.3f, open/empty): clearing",
                          action_id, live_pos)
                 fork.save_state(dict(fork.state(), holding=False, in_holder=False))
         if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the cup down)
             return self._already_down(ctx, action_id)
-        if action_id in ("pick_up_drink", "drink") and holding and self._choice()["use"]:
+        if (is_pick_only or is_full_cycle) and holding and self._choice()["use"]:
             # the held cup is not seen on the table, so the orchestrator drops its selection; the user can only reach
             # the drink actions through another cup track: a second pick is never tried, give_sip's choice instead
             log.info("  [%s] the gripper already holds the cup: give_sip's choice (a sip or the cup put down) "
                      "instead of a second pick", action_id)
             action_id = "give_sip"
-        needs_empty = action_id in ("pick_up_drink", "drink")
+            is_full_cycle = False
+            is_pick_only = False
+        needs_empty = is_pick_only or is_full_cycle
         if needs_empty and not holding and fork.holding():   # (one gripper: the pick would open it on the fork)
             self._refuse(ctx, action_id, EngineError(
                 "fork_held", "REFUSED, nothing moved: the gripper holds the fork (utensil_state.json) -- put it back "
@@ -454,13 +462,15 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         def grip(position: float, speed: float | None = None, force: float | None = None) -> float | None:
             return self._grip(position, speed, force)
         grip.position = lambda: actions.fingers(self.arm)    # (re-read: the hold judged where the fingers come to rest)
+        grip.state = lambda: actions.finger_state(self.arm)  # (position + current trace for can.squeeze contact check)
         robot = arm = None
         from rammp_feeding import record
         record.end_session()
         record.session("drink_" + RUN_NAMES[action_id])      # (record.enabled: the run record, named as the CLI's)
 
         def do_pick() -> dict | None:
-            align_on = bool(((config.D().grasp.get("align_check", None) or {}).get("use", False))) and getattr(ui, "connected", False)
+            from rammp_drinking import vessel
+            align_on = bool(((vessel.G().get("align_check", None) or {}).get("use", False))) and getattr(ui, "connected", False)
             view = wrist_view.WristView(ui, robot, arm) if (wrist_view.on() or align_on) and getattr(ui, "connected", False) else None
             if view is not None:
                 view.look()
@@ -468,7 +478,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             def pick_step(name, pct, message):
                 if view is not None and name == "hold":
                     view.close()
-                scaled = 0.40 * float(pct) if action_id == "drink" else float(pct)
+                scaled = 0.40 * float(pct) if is_full_cycle else float(pct)
                 step(name, scaled, message)
 
             def ask_align(offset_mm: float, gap_m: float, timeout_s: float):
@@ -479,7 +489,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 else:
                     off_txt = "%s %.0f mm" % ("left" if offset_mm > 0 else "right", abs(offset_mm))
                 msg = "Check gripper line with handle (%s). Nudge 3 mm or press Insert." % off_txt
-                scaled = 0.40 * 0.50 if action_id == "drink" else 0.50
+                scaled = 0.40 * 0.50 if is_full_cycle else 0.50
                 ctx.progress("grasp", scaled, msg, pausable=False)
                 ans = ui.ask(msg, [ALIGN_LEFT_BUTTON, ALIGN_RIGHT_BUTTON, ALIGN_INSERT_BUTTON],
                              title="Check Handle Alignment", timeout_s=timeout_s)
@@ -504,7 +514,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 self._carry = press
                 press.open("Bringing the drink over")
             def sip_step(name, pct, message):
-                scaled = 0.40 + 0.40 * float(pct) if action_id == "drink" else float(pct)
+                scaled = 0.40 + 0.40 * float(pct) if is_full_cycle else float(pct)
                 step(name, scaled, message)
 
             try:
@@ -515,7 +525,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 if press is not None:
                     press.close()
                 self._carry = None
-                back_pct = 0.85 if action_id != "drink" else 0.74
+                back_pct = 0.85 if not is_full_cycle else 0.74
                 step("back", back_pct, "Taking the drink back")
                 self._cancel_sip_back(robot, arm, say=lambda text: step("back", back_pct, text))
                 return 8
@@ -526,7 +536,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
 
         def do_put_down() -> dict:
             def put_step(name, pct, message):
-                scaled = 0.80 + 0.18 * float(pct) if action_id == "drink" else float(pct)
+                scaled = 0.80 + 0.18 * float(pct) if is_full_cycle else float(pct)
                 step(name, scaled, message)
             put = actions.put_down(robot, arm, grip, put_step)
             self._write_put_down(ctx, put)
@@ -546,14 +556,15 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Exception:  # noqa: BLE001
                 pass
             actions.recover(robot, arm, say=lambda text: step("setup", 0.05, text))
-            if action_id == "pick_up_drink":
+            actions.start_from_home(robot, arm, say=lambda text: step("setup", 0.06, text))
+            if is_pick_only:
                 self._align_before_pick(robot, arm, ctx, ui)
                 picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
                 self._write_holding(ctx, picked)
                 return picked
             if action_id == "give_sip":
                 return self._sips(ctx, ui, do_sip, do_put_down, stage=lambda: stage[0], high_pct=high_pct)
-            if action_id == "drink" and not self._panels():   # (as before #37: one pick, one sip, the put-down)
+            if is_full_cycle and not self._panels():   # (as before #37: one pick, one sip, the put-down)
                 picked = do_pick()
                 self._write_holding(ctx, picked)
                 rc = do_sip()
@@ -565,7 +576,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 if rc != 0:
                     out["declined"] = True
                 return out
-            if action_id == "drink":
+            if is_full_cycle:
                 self._align_before_pick(robot, arm, ctx, ui)
                 picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
                 self._write_holding(ctx, picked)

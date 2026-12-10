@@ -18,7 +18,7 @@ DEFAULTS = {
         min_margin_deg=28.0,
         seeds=80,
         spread_deg=35.0,
-        approach_yaws_deg=(-6.0, 6.0, -12.0, 12.0, -16.0, 16.0, -20.0, 20.0),
+        approach_yaws_deg=[-6.0, 6.0, -12.0, 12.0, -16.0, 16.0, -20.0, 20.0],
         yaw_fallback_margin_deg=4.0,
     ),
 }
@@ -175,6 +175,32 @@ def arm_shape(arm, P, rise_m: float, q0, seeds_deg, min_margin_deg: float = 28.0
         return None, info
     info.update(margin=best_m, step_deg=max_step(q0, sols[best_i]))
     return sols[best_i], info
+
+
+def reachable(arm, P, rise_m: float, q0, seeds_deg, floor_deg: float = 0.0, n_random: int = 80,
+              spread_deg: float = 35.0, rng_seed: int = 1, distinct_deg: float = 5.0,
+              deadline: float | None = None) -> bool | None:
+    """Whether any arm shape reaches P's full chain with margin >= floor_deg (stopping on the first hit, or None
+    if deadline passed). Used by can.reach() to pick the first reachable approach turn."""
+    import time as _time
+    above = (P["pre"][0] + np.array([0.0, 0.0, float(rise_m)]), P["pre"][1])
+    rng = np.random.default_rng(int(rng_seed))
+    q0 = [float(v) for v in q0]
+    seeds = [q0, *[list(map(float, s)) for s in seeds_deg]] + [
+        list(np.asarray(q0) + rng.normal(0.0, float(spread_deg), 7)) for _ in range(int(n_random))
+    ]
+    seen: list[list[float]] = []
+    for sd in seeds:
+        if deadline is not None and _time.time() >= deadline:
+            return None
+        q = arm.ik(*above, sd)
+        if q is None or arm.margin(q) < float(floor_deg) or any(max_step(q, s) < distinct_deg for s in seen):
+            continue
+        seen.append(q)
+        m = chain_margin(arm, q, P)
+        if m is not None and m >= float(floor_deg):
+            return True
+    return False
 
 
 def _arm_shape_batched(arm, bk, above, P, q0: list[float], det_seeds: list[list[float]],

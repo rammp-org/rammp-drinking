@@ -193,8 +193,9 @@ def nominal_handle(xy, turn_deg: float = 0.0):
     """Synthesize a nominal upright handle at cup xy facing straight back (-x), rotated by turn_deg about +z."""
     from rammp_drinking import gaze
     from rammp_drinking.handle import Handle
+    from rammp_drinking import vessel
     from rammp_drinking.mug import cup_table
-    M = D().mug
+    M = vessel.M()
     tz = cup_table()[0]
     z = (0.0 if tz is None else float(tz)) + float(M.get("handle_centre_above_bottom_m", 0.075) or 0.075)
     R = gaze._rz(turn_deg) @ np.array([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
@@ -213,9 +214,11 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
     if bk is None:
         return None
 
+    from rammp_drinking import vessel
     t0 = time.time()
-    G = D().grasp
-    M = D().mug
+    G = vessel.G()
+    M = vessel.M()
+    can = vessel.is_can()
     floor_deg = 0.0
     tz, ext = cup_table()
     table_z = 0.0 if tz is None else float(tz)
@@ -277,6 +280,9 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
     # 2. Batched full pick + lift chain across standard & wide handle turns
     turns_std = [0.0, -20.0, 20.0]
     turns_wide = [-45.0, 45.0]
+    if can:                                          # (a can: its own ways in about the base's bearing, all standard)
+        turns_std = [float(v) for v in (vessel.C().get("approach_turns_deg", None) or [0.0])]
+        turns_wide = []
     all_turns = turns_std + [t for t in turns_wide if all(abs(t - s) > 5.0 for s in turns_std)]
     n_std = len(turns_std)
     rise = np.array([0.0, 0.0, float(G.rise_m)])
@@ -294,7 +300,7 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
         if not gaze_ok[i]:
             continue
         for ti, td in enumerate(all_turns):
-            P = grasp_poses(nominal_handle((x, y), turn_deg=td))
+            P = grasp_poses(nominal_handle((x, y), turn_deg=td + (np.degrees(np.arctan2(y, x)) if can else 0.0)))
             if has_table_z and float(P["pre"][0][2]) < float(min_tcp_z):
                 continue
             if has_table_z and float(P["lifted"][0][2]) - mug_drop < table_z + 0.02:
@@ -347,7 +353,7 @@ def compute_reach_map(arm, nx: int = 8, ny: int = 13) -> ReachMap | None:
                 if ti < n_std:
                     if mg > std_m[pt_i]:
                         std_m[pt_i] = mg
-                        best_turn[pt_i] = all_turns[ti]
+                        best_turn[pt_i] = all_turns[ti] + (np.degrees(np.arctan2(*pts_xy[pt_i][::-1])) if can else 0.0)
                 else:
                     if mg > wide_m[pt_i]:
                         wide_m[pt_i] = mg
@@ -400,8 +406,9 @@ _MAP_CACHE: tuple[tuple, ReachMap] | None = None
 
 
 def _cache_key(arm) -> tuple:
+    from rammp_drinking import vessel
     from rammp_drinking.mug import cup_table
-    G = D().grasp
+    G = vessel.G()
     tz, ext = cup_table()
     tff = tuple(np.round(arm.kin.tool_from_flange_m, 4).tolist()) if getattr(arm, "kin", None) is not None else ()
     ex_k = None if not isinstance(ext, dict) else (tuple(ext.get("x") or ()), tuple(ext.get("y") or ()))
@@ -413,6 +420,9 @@ def _cache_key(arm) -> tuple:
         tuple(float(v) for v in G.inside_top_m),
         tuple(float(v) for v in G.lifted_m),
         float(G.rise_m),
+        vessel.kind(),
+        float(vessel.M().get("handle_centre_above_bottom_m", 0.0) or 0.0),
+        tuple(float(v) for v in ((vessel.C().get("approach_turns_deg", None) or ()) if vessel.is_can() else ())),
     )
 
 

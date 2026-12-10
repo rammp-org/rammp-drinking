@@ -162,7 +162,7 @@ class Gaze(unittest.TestCase):
     def test_each_doubt_is_drink_gaze_in_the_same_action(self):
         cases = (
             (lambda: keep("food_container_1", record("food_container_1", cup_xy(), cls="food container")),
-             r"'food container', not a cup or drink cup or mug"),
+             r"'food container', not a can or cup or drink can or drink cup or mug or soda can"),
             (lambda: keep("drink_cup_2", record("drink_cup_1", cup_xy())), r"not in the orchestrator's world state"),
             (lambda: selection.forget(), r"no selection kept"),
         )

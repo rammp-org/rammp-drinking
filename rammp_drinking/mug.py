@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from rammp_drinking import vessel
 from rammp_drinking.config import D, cfg
 from rammp_drinking.handle import Handle, handle_in_tool, nominal
 from rammp_feeding.arm import Held
@@ -62,12 +63,13 @@ def _table_boxes(top: float | None, raise_m: float, every: bool = True, clear_ba
 
 def table_z(h: Handle) -> float:
     """The support surface directly under the cup, measured from its detected handle."""
-    return float(h.p[2]) - float(D().mug.handle_centre_above_bottom_m)
+    th = cup_table()[0]
+    return float(h.p[2]) - float(vessel.M().handle_centre_above_bottom_m) if th is None else float(th)
 
 
 def cup_axis(h: Handle) -> tuple[np.ndarray, np.ndarray]:
     """(the cup's bottom centre, its up axis) in the handle's frame's parent, from its handle."""
-    M = D().mug
+    M = vessel.M()
     v = M.handle_to_axis_m                                      # behind its face (a number), or [x, y, z] in its frame
     a = h.p + h.R @ np.asarray(v, float) if isinstance(v, (list, tuple)) else h.p - h.R[:, 2] * float(v)
     up = h.R[:, 0]
@@ -111,11 +113,31 @@ def _arm_spheres_at(kin, q, world_pad: float = 0.0) -> list[tuple[np.ndarray, fl
     return out
 
 
+def holder_box(h, box, table_z: float | None, pad: float) -> dict:
+    """The fork's holder with the Fjork in it, as one box about its opening h (fork.Hole): along_m each way along the
+    opening's long side, across_m each way across it, from the table up to height_m over it -- the holder's body
+    (95 x 60 mm, 130 mm high) and the fork's thin handle rising to 190 mm at one end of it, both inside -- grown by pad
+    all round."""
+    a = np.array([float(h.long_axis[0]), float(h.long_axis[1]), 0.0])
+    a /= np.linalg.norm(a)
+    c = np.asarray(h.centre, float)
+    bottom = float(table_z) if table_z is not None else c[2] - float(box.get("rim_above_table_m", 0.12))
+    top = bottom + float(box["height_m"]) + pad
+    return dict(name="fork_stand", position=[float(c[0]), float(c[1]), float((top + bottom) / 2)],
+                dims=[2 * (float(box["along_m"]) + pad), 2 * (float(box["across_m"]) + pad), float(top - bottom)],
+                rpy_deg=[0.0, 0.0, float(np.degrees(np.arctan2(a[1], a[0])))])
+
+
 def stand_obstacles() -> list[dict]:
-    """rammp_feeding's fork stand where its utensil_state.json places it, as boxes: the stand and (while the fork
-    stands in it) a column over the opening for the standing fork, padded by drinking.stand.padding_m."""
+    """rammp_feeding's fork stand where its utensil_state.json places it (the last fork pick or put-back's; none there:
+    drinking.stand.default_centre_m, where it usually stands, if set), as boxes: the holder (holder_box, from
+    drinking.stand.outline_m; null: rammp_feeding's stand_outline and, where fork_above_rim_m is over 0 and the fork
+    is not in the gripper, a column over the opening for a fork standing upright in it) -- padded by
+    drinking.stand.padding_m. Where drinking.stand.use (or, picking the can,
+    drinking.can.stand.in_world)."""
     S = D().get("stand", None) or {}
-    if not bool(S.get("use", True)):
+    can = vessel.is_can() and bool((vessel.C().get("stand", None) or {}).get("in_world", True))
+    if not (bool(S.get("use", True)) or can):              # (the can's ways in pass near it: always in, for the can)
         return []
     from rammp_feeding import fork, scene
     try:
@@ -123,16 +145,28 @@ def stand_obstacles() -> list[dict]:
         known = s.get("hole") or s.get("stand")
         h = fork.Hole.from_json(known) if known else None
     except (OSError, ValueError, KeyError, TypeError):
-        h = None
+        s, h = {}, None
+    outline = S.get("outline_m", None)
+    d = S.get("default_centre_m", None)
+    if h is None and d is not None:                          # (no feeding run has placed it: where it usually stands)
+        tz = cup_table()[0]
+        up = float((outline or {}).get("rim_above_table_m", 0.12))
+        a = [float(v) for v in (S.get("default_long_axis", None) or [0.0, 1.0])]
+        h = fork.Hole(np.array([float(d[0]), float(d[1]), (float(tz) if tz is not None else 0.0) + up]),
+                      np.array([a[0], a[1], 0.0]), (0.03, 0.056))
     if h is None:
         return []
-    pad = float(S.get("padding_m", 0.02))
-    box = scene.stand_outline(h)
-    box["dims"] = [float(box["dims"][0]) + 2 * pad, float(box["dims"][1]) + 2 * pad, float(box["dims"][2]) + pad]
-    box["position"] = [float(box["position"][0]), float(box["position"][1]), float(box["position"][2]) + pad / 2]
-    out = [box]
-    if not bool(s.get("holding")):
-        up, r = float(S.get("fork_above_rim_m", 0.24)), float(S.get("fork_radius_m", 0.03)) + pad
+    pad = float(S.get("padding_m", 0.01))
+    if outline is not None:
+        out = [holder_box(h, outline, cup_table()[0], pad)]
+    else:
+        box = scene.stand_outline(h)
+        box["dims"] = [float(box["dims"][0]) + 2 * pad, float(box["dims"][1]) + 2 * pad, float(box["dims"][2]) + pad]
+        box["position"] = [float(box["position"][0]), float(box["position"][1]), float(box["position"][2]) + pad / 2]
+        out = [box]
+    up = float(S.get("fork_above_rim_m", 0.0) or 0.0)
+    if outline is None and up > 0 and not bool(s.get("holding")):  # (outline_m's box holds the Fjork's handle: no column)
+        r = float(S.get("fork_radius_m", 0.03)) + pad
         c = np.asarray(h.centre, float)
         out.append(dict(name="fork_standing", position=[float(c[0]), float(c[1]), float(c[2]) + up / 2],
                         dims=[2 * r, 2 * r, up], rpy_deg=[0.0, 0.0, 0.0]))
@@ -145,7 +179,7 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
     obs = [dict(name="pedestal", position=[0.0, 0.0, -0.05], dims=[0.14, 0.14, 0.04])]
     obs += _table_boxes(table, raise_m, every=False, clear_base=True)
     if cup is not None:
-        M = D().mug
+        M = vessel.M()
         b, up = cup_axis(cup)
         r, h = float(M.radius_m), float(M.height_m)
         obs.append(dict(name="cup", position=[float(v) for v in b + up * h / 2], dims=[2 * r, 2 * r, h]))
@@ -187,7 +221,7 @@ def straw_spheres(b: np.ndarray, up: np.ndarray, tip: np.ndarray, r: float, pad:
     straw_radius_m or less, each straw_radius_m + pad. None where the tip is inside the cylinder, or
     drinking.mug.straw_radius_m is null. (2026-12-07: the site's tip is 0.123 m from the cup's axis, a bent straw
     toward the user, 0.07 m outside the cylinder the planner and our checks saw.)"""
-    sr = D().mug.get("straw_radius_m", None)
+    sr = vessel.M().get("straw_radius_m", None)
     if sr is None:
         return []
     sr = float(sr)
@@ -222,9 +256,9 @@ class Gripper(Held):
         """Contact-zone exemptions for Arm.check_world: 'cup' around the handle/cup, 'user' around the mouth."""
         cols = []
         if "cup" in inside and self.cup is not None:
-            M = D().mug
+            M = vessel.M()
             b, _ = cup_axis(self.cup)
-            pre = float(np.linalg.norm(D().grasp.pre_m))
+            pre = float(np.linalg.norm(vessel.G().pre_m))
             cols.append((float(b[0]), float(b[1]), float(M.radius_m) + pre + 0.05))
             cols.append((float(self.cup.p[0]), float(self.cup.p[1]), pre + 0.05))
         skip = tuple({"cup": "cup", "user": "user_"}[k] for k in inside if k in ("cup", "user"))
@@ -236,7 +270,7 @@ class Mug(Held):
     name = "the drink"
 
     def __init__(self, h: Handle | None, table: float | None, kin=None):
-        M = D().mug
+        M = vessel.M()
         self.table = table
         self.h, self.kin = h, kin
         self.tip_in_tool = np.asarray(M.tip_in_tool_m, float)

@@ -10,6 +10,77 @@ drinking:
                                 # drink_gaze  the wrist camera looking at the cup where the operator puts it
                                 # drink_hold  holding the cup upright, clear of the table and of the user
                                 # drink_deliver  holding the cup upright facing the user, the camera on their face
+  optional_poses: [drink_scan]  # captured where used: drink_scan, the wrist camera over the whole table (the can's first
+                                # look, drinking.can.scan)
+  vessel: can                   # the drink every action handles: can (drinking.can -- a soda can, or a cup as wide at its
+                                # grip); mug (the cup with a handle, drinking.mug) only where a site sets it
+  can:                          # a 12 oz soda can standing upright on the table (2026-12-10: 130 x 65 mm, measured)
+    radius_m: 0.0325            # 65 mm across at the grip's height (a cup gripped there is as wide); near the camera its
+                                # axis is placed from its outline's angle with this radius (round_fit)
+    height_m: 0.130             # base to lid rim; the shoulder's taper starts ~20 mm under the rim
+    grip_from_top_frac: 0.30    # the grip 30% of its height under its top (its height as measured from afar; else
+    grip_min_m: 0.095           # height_m), never under grip_min_m: a 122 mm can 95 mm up, a 156 mm cup 109 mm up -- the
+                                # gripper's underside well over the table (at 72 mm it passed 3-4 mm over it, Snorlax
+                                # 2026-12-10, the table there 6 mm over the site's)
+    weight_n: null
+    max_tilt_deg: 15.0
+    padding_m: 0.01
+    mouth_above_top_m: 0.0      # the mouth point: the centre of its top, straight to the user's face (like feeding)
+    mouth_off_axis_m: [0.0, 0.0]
+    prompts: [can, soda can, cup, drink cup, paper cup]   # SAM3: the can first; a cup as wide at the grip's height
+                                # (a paper or plastic cup) too -- the size check keeps the bowl and bottles out
+    score_threshold: 0.3
+    size_tol: [0.75, 1.3]       # its width at the grip's height and its height from the depth (seen from
+                                # fit.depth_from_m or further) within these x the can's: the bowl, a bottle refused
+    fit:                        # round_fit on each SAM3 mask
+      table_tol_m: 0.04         # the view's table round it within this of the site's (else the site's)
+      min_rows: 8               # outline rows with a depth at their front
+      depth_from_m: 0.40        # from the depth this far out or further (its size checked, its height kept); nearer,
+                                # where the OAK-D Pro reads it ~25% too far, its place from its outline's angle with
+      band_m: 0.02              # radius_m, the rows within band_m of the grip's height (where a cup is the can's width)
+    scan:                       # the look over the whole table first (drink_scan, captured; skipped where not
+      use: true                 # captured): its captured arm shape, else its view in the shape the planner picks. The
+                                # can nearest the tapped cup's tracked place (the tracker reads up to 0.2 m off), else
+                                # SAM3's best; none seen there: the look at the tapped cup
+    approach_turns_deg: [0.0, -15.0, 15.0, -30.0, 30.0, -45.0, 45.0, -60.0, 60.0, -75.0, 75.0, -90.0, 90.0]
+                                # the ways in tried, in order: about the bearing from the arm's base to it (round:
+                                # straight out from the base first)
+    stand:                      # the fork's stand (utensil_state.json; near the arm's base) and the fork standing in it
+      in_world: true            # in the planner's world and our checks while the can is picked (drinking.stand.use or not)
+      back_m: 0.20              # the ways in tried are those clear of it: seen from above, the corridor from the can's
+      half_width_m: 0.055       # axis back past pre by back_m (the gripper and the wrist), half_width_m either side (the
+                                # open fingers' own half span) -- the planner and our link checks, the holder in their
+                                # world, judge the rest
+    reach:
+      check_s: 3.0              # the reach check's time before the look (tests: how long a refusal may take)
+    grasp:                      # over drinking.grasp while active vessel is 'can' (site mug offsets never leak in)
+      inside_m: [0.0, 0.0, 0.025]   # can axis 25 mm past tool frame (23 mm behind fingertips -> middle of 2F-85 pads)
+      insert_guard_n: 15.0      # the way in round the can stopped at this force (the mug's 3.5 tripped brushing a can)
+      held_check:               # no slip check on the can: where the fingers stopped is the hold, all the way round
+        use: false
+      level_roll_deg: 90.0      # the gripper level: the carry's level hold to drink_hold (captured level) agrees with it
+                                # (the site's mug trim, drinking.grasp.level_roll_deg, never reaches the can)
+      pre_out_m: 0.12
+      lift_m: 0.22              # its bottom 22 cm up: over the fork's holder (its handle 19 cm) and the planner's 2 cm
+                                # round it, so the carry starts clear wherever it stood beside the holder
+      rise_m: 0.20
+      slow_within_m: 0.030
+      align_check:
+        use: false
+      arm_shape:
+        seeds: 24
+    grip:                       # 2F-85: gap = stroke_m * (pads_meet_at - position)
+      open: 0.0                 # fully open round the can
+      pads_meet_at: 0.93
+      stroke_m: 0.085
+      squeeze_to: 0.31          # ~31% closed: a firm grip on a 65 mm can (0.30 only reached it, Snorlax 2026-12-10)
+      force: 0.05               # the squeeze's force ceiling: gentle (a full or an opened can held, not crushed)
+      speed: 0.2
+      limit_band: 0.02          # (stopped within this of squeeze_to: logged as at the limit)
+    centre_check:               # at pre: one more look from right in front of it, the grip moved there
+      use: true
+      max_m: 0.06               # further from where the find placed it: not the same can (or it moved) -- refused
+      required: false           # not seen there: the find's place kept (true: refused)
   mug:                          # SITE: the cup in use (a ruler; docs/porting.md)
     tip_in_tool_m: null         # REQUIRED [x, y, z]: the point that goes to the mouth (the straw's end, or the rim nearest
                                 # the user), tool frame, the cup held as picked (the old system's cup: [0.070, 0.100, 0.180])
@@ -38,7 +109,7 @@ drinking:
                                 # the fallback; 2026-12-08 trial 21 ran with it off and every pick went to drink_gaze,
                                 # unsaid). 2026-12-07: seven "drink cup" tracks, none on the real cup, ids re-born
                                 # within two minutes -- each such doubt is drink_gaze, in the log and on the screen
-    classes: [drink cup, cup, mug]   # the tracker's perception_class(es) for the cup
+    classes: [drink cup, cup, mug, can, soda can, drink can]   # the tracker's perception_class(es) for the drink
     nearest_m: 0.10             # re-associate to nearest cup track within this if tapped id vanished
     moved_m: 0.25               # else the unique cup track within this (if moved during retry)
     front_bias_frac: 0.5        # the tracker's box is fitted to the cup's front: its centre moved this x the radius away
@@ -114,6 +185,9 @@ drinking:
       min_margin_deg: 28.0      # preferred joint-limit margin (soft preference; any continuous in-limit chain is accepted)
       seeds: 80                 # random IK seeds scattered round the arm's joints
       spread_deg: 35.0
+      approach_yaws_deg: [-6.0, 6.0, -12.0, 12.0, -16.0, 16.0, -20.0, 20.0]   # the handle: ways in turned this much
+                                # about it, tried where straight on has no shape (or under yaw_fallback_margin_deg)
+      yaw_fallback_margin_deg: 4.0
     insert_guard_n: 2.5         # into the handle under the force estimate: at most this back along the way in or across
                                 # it, else stopped, backed out and up. null: no guard
     gripper_closed: 0.9         # closed fingers to enter/release the handle (0.9 avoids crushing foam pads)
@@ -163,10 +237,17 @@ drinking:
                                 # straw, approach_across_n across it), against its zero there: a push stops the sip and
                                 # the cup is taken back
   stand:                        # rammp_feeding's fork stand (its utensil_state.json) in the planner's world and in our
-    use: true                   # checks of the carried cup: the stand's box, and a column for the fork standing in it
-    fork_above_rim_m: 0.24      # how far the standing fork reaches over the opening's rim
-    fork_radius_m: 0.03         # the column's half width
-    padding_m: 0.02             # both grown by this
+    use: true                   # checks of the carried cup: the holder with the Fjork seated in it, as one box
+    outline_m:                  # the holder about its opening, as one box (null: rammp_feeding's utensil.pick outline):
+      along_m: 0.0475           # its body 95 x 60 mm and 130 mm high, the fork's thin handle rising to 190 mm over the
+      across_m: 0.03            # table at one end of it -- each way along the opening's long side, each way across it,
+      height_m: 0.19            # and up from the table
+    default_centre_m: null      # SITE [x, y]: where the holder usually stands, while no fork pick or put-back has placed
+    default_long_axis: null     # it (utensil_state.json: the latest measured place always wins); its long side
+                                # (null: along y)
+    fork_above_rim_m: 0.0       # outline_m null only: a column this tall over the opening, for a fork standing upright
+    fork_radius_m: 0.03         # in it (the Fjork's handle is inside outline_m's box)
+    padding_m: 0.01             # the box (and a column) grown by this
   user_boxes:                   # the user in the planner's world for the swing to drink_deliver, before the sip's own
     use: true                   # look measures the mouth: rammp_feeding's user boxes round the last measured mouth
     max_age_s: 14400.0          # (last_mouth.json) at most this old; dropped as the sip ends
@@ -175,6 +256,9 @@ drinking:
     along_n: 2.5
     across_n: 3.0
     landed_within_m: 0.015
+  level_first_deg: 1.0          # a level carry starting further than this off its goal's tilt (the arm moved from its
+                               # panel): the cup turned upright where it stands first (the planner's hold limit is 2)
+  level_first_dps: 15.0        # ... that turn's joint speed
   put_down_up_first_m: 0.03     # put_down_drink starting under the lift's top within this across of it (Stop mid-lift
                                 # or mid-set-down): straight up to the lift's top first (actions.up_to_lifted)
   level_tol_deg: 10.0          # rammp-drink capture drink_hold / drink_deliver: levelled exactly if within this
