@@ -395,9 +395,11 @@ class Sip(unittest.TestCase):
         mouth = np.asarray(sc.mouth, float)
         tip = np.asarray(cfg.drinking.mug.tip_in_tool_m, float)
 
-        def felt(r):                                           # the user's chin 15 cm from the mouth: 6 N back
+        hit_m = float(cfg.delivery.stop_m) + 0.05
+
+        def felt(r):                                           # contact 5 cm before stop_m: 6 N back
             T, R = r.kin.fk(r.joints())
-            return CUP_N + noise() + (np.r_[0, 0, 6.0, 0, 0, 0] if np.linalg.norm(T + R @ tip - mouth) < 0.15 else 0)
+            return CUP_N + noise() + (np.r_[0, 0, 6.0, 0, 0, 0] if np.linalg.norm(T + R @ tip - mouth) < hit_m else 0)
         robot.wrench_fn = felt
         with setting({"delivery.guard_approach": True}):
             with self.assertRaisesRegex(MoveError, "backed off \\d+ mm along the approach"):
