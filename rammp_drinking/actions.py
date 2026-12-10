@@ -684,7 +684,7 @@ def _pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
     if "in" in run:
         from_check = False
         if can:
-            step("grasp", 0.52, "Reaching round the can")
+            step("grasp", 0.52, "Reaching around the can")
             cg = vessel.C().grip
             grip(float(cg.open), float(cg.speed), float(cg.force))
             _insert(robot, arm, h, P, grip=grip)
@@ -1041,7 +1041,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             taken_back(e)
             raise
     if "approach" in run:
-        step("approach", 0.5, "Moving drink near the mouth")
+        step("approach", 0.5, "Bringing the drink to your mouth")
         if mouth is None:
             mouth = _load_mouth(out)
         if mouth is None:
@@ -1466,8 +1466,8 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
     can = vessel.is_can()
     run = _slice(PUT_STEPS, start_at, stop_after)
     if "place" in run and drop_stale_hold(getattr(grip, "position", None), "before the put-down"):
-        step("place", 1.0, "No can in the fingers: nothing to put down" if can else
-             "No cup in the fingers: nothing to put down")
+        step("place", 1.0, "No can in the gripper — nothing to put down" if can else
+             "No cup in the gripper — nothing to put down")
         return {"put_down": True, "already_down": True}
     s = dict(session())
     if "place" in run and not s.get("holding"):
@@ -1481,7 +1481,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
     else:
         arm.hold(Gripper(tz, h))
     if "place" in run:
-        step("place", 0.15, "Taking the cup back to the table")
+        step("place", 0.15, "Taking the can back to the table" if can else "Taking the cup back to the table")
         if bool((G.get("held_check", None) or {}).get("put_down", True)):
             check_held(getattr(grip, "position", None), "before the set-down", s, put_down=True,
                        then="the put-down REFUSED, nothing moved toward the table (open or slipped fingers come down "
@@ -1497,7 +1497,7 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
                 if not by_hold(arm, s, q_lift, e):       # drink_hold, instead)
                     raise
     if "lower" in run:
-        step("place", 0.40, "Lowering the cup onto the table")
+        step("place", 0.40, "Lowering the can onto the table" if can else "Lowering the cup onto the table")
         short = _set_down(arm, *P["inside_top"], float(G.lift_mps))
         if short > 0.0:                                      # landed higher: the handle (and the table) is that much
             h = Handle(h.p + short * h.R[:, 0], h.R, h.points, h.score, h.size_m)   # higher (up the handle) -- the

@@ -60,10 +60,10 @@ def _pick_record():
 RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_down", "drink": "drink"}
 
 # give_sip's and drink's own buttons (drinking.sip.choice / drinking.sip.panel): RunUI.ask adds Stop
-SIP_BUTTON = {"button_id": "sip", "label": "Give me a sip", "default": True}
+SIP_BUTTON = {"button_id": "sip", "label": "Take a sip", "default": True}
 ANOTHER_BUTTON = {"button_id": "sip", "label": "Another sip", "default": True}
-RETRY_BUTTON = {"button_id": "sip", "label": "Try the sip again", "default": True}
-PUT_DOWN_BUTTON = {"button_id": "put_down", "label": "Put the cup down"}
+RETRY_BUTTON = {"button_id": "sip", "label": "Try again", "default": True}
+PUT_DOWN_BUTTON = {"button_id": "put_down", "label": "Put drink down"}
 DONE_SIP_BUTTON = {"button_id": "done", "label": "Done sipping", "default": True}
 NOT_NOW_BUTTON = {"button_id": "not_now", "label": "Not now"}
 CANCEL_SIP_BUTTON = {"button_id": "cancel_sip", "label": "Cancel sip"}
@@ -205,7 +205,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
         Action("give_sip", "Take a sip", sticky_followup=True),
         Action("put_down_drink", "Put the drink down"),
-        Action("drink", "Give a drink (full cycle)"),
+        Action("drink", "Have a drink"),
     ]
 
     def __init__(self, engine_id: str = "drinking"):
