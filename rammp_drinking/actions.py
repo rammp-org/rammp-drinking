@@ -463,7 +463,17 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         arm.hold(Gripper(tz, h))
     if "above" in run:
         step("grasp", 0.30, "Moving in front of the handle")
-        q_pre = _arm_shape(arm, P, h)
+        q_pre, h_use, P_use, yaw_off = _arm_shape_for_handle(arm, P, h)
+        if yaw_off != 0.0:
+            h, P = h_use, P_use
+            arm.hold(Gripper(tz, h))
+            if "lift" in run and not s.get("holding") and ("in" in run or "find" in run):
+                lift_clear(arm, h, tz)
+            s.update(handle=h.to_json())
+            save_session(s)
+            _save_last_cup(h, tz, holding=False)
+            if on_handle is not None:
+                on_handle(h)
         try:
             arm.travel(q_pre, "above in front of the handle")
         except PlanError as e:                               # (start inside cup/table/stand: rise, or fall back to pose)
@@ -978,27 +988,71 @@ def _save_last_cup(h: Handle | None, tz: float | None, holding: bool) -> None:
         pass
 
 
-def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
-    """Choose the arm shape above the handle with a continuous in-limit IK chain down, in, up, and lifted."""
-    from rammp_drinking import pick_checks, reachability
+def _arm_shape_for_handle(arm: Arm, P, h: Handle | None = None) -> tuple[list[float], Handle | None, dict, float]:
+    """Choose the arm shape above the handle with a continuous in-limit IK chain down, in, up, and lifted.
+    Tries the exact handle normal (yaw_off = 0) first; if unreachable or razor-thin (< yaw_fallback_margin_deg),
+    searches small horizontal approach yaws (up to +-20 deg around the handle centre, which still clears the
+    58 mm handle opening with >16 mm per side for the closed 2F-85 fingers) to clear J4 elbow fold limits on
+    closer cup placements."""
+    from rammp_drinking import gaze, pick_checks, reachability
     G = D().grasp
     A = pick_checks.setting(G, "arm_shape")
     t0 = time.time()
+    q_now = arm.q()
     c_xy = None if h is None else cup_axis(h)[0][:2]
     h_yaw = None if h is None else math.degrees(math.atan2(-float(h.R[1, 2]), -float(h.R[0, 2])))
-    seeds = reachability.diverse_seeds(arm, q0=arm.q(), cup_xy=c_xy, yaw_deg=h_yaw)
-    q, info = pick_checks.arm_shape(arm, P, float(G.rise_m), arm.q(), seeds, float(A["min_margin_deg"]),
+    seeds = reachability.diverse_seeds(arm, q0=q_now, cup_xy=c_xy, yaw_deg=h_yaw)
+    q, info = pick_checks.arm_shape(arm, P, float(G.rise_m), q_now, seeds, float(A["min_margin_deg"]),
                                     n_random=int(A["seeds"]), spread_deg=float(A["spread_deg"]))
-    record.event("arm_shape", seconds=round(time.time() - t0, 2), **info)
-    if q is None:
+
+    best_q, best_info, best_h, best_P, best_yaw = q, info, h, P, 0.0
+    fb_margin = float(A.get("yaw_fallback_margin_deg", 4.0) or 0.0)
+    yaws = tuple(float(y) for y in (A.get("approach_yaws_deg", None) or ()))
+    need_yaw = (h is not None and bool(yaws) and (best_q is None or float(best_info.get("margin") or 0.0) < fb_margin))
+    if need_yaw:
+        target_margin = max(6.0, fb_margin)
+        total_sols = int(info.get("solutions") or 0)
+        for dy in yaws:
+            R2 = gaze._rz(dy) @ h.R
+            h2 = Handle(h.p.copy(), R2, h.points, h.score, h.size_m)
+            if hasattr(h, "_view"):
+                h2._view = h._view
+            if hasattr(h, "_recalibrated"):
+                h2._recalibrated = h._recalibrated
+            P2 = grasp_poses(h2)
+            yaw2 = math.degrees(math.atan2(-float(R2[1, 2]), -float(R2[0, 2])))
+            seeds2 = reachability.diverse_seeds(arm, q0=q_now, cup_xy=c_xy, yaw_deg=yaw2)
+            q2, info2 = pick_checks.arm_shape(arm, P2, float(G.rise_m), q_now, seeds2, float(A["min_margin_deg"]),
+                                              n_random=int(A["seeds"]), spread_deg=float(A["spread_deg"]))
+            total_sols += int(info2.get("solutions") or 0)
+            if q2 is None:
+                continue
+            m2 = float(info2.get("margin") or 0.0)
+            if best_q is None or m2 > float(best_info.get("margin") or -1.0):
+                best_q, best_info, best_h, best_P, best_yaw = q2, info2, h2, P2, dy
+            if m2 >= target_margin:
+                break
+        if best_q is None:
+            best_info = dict(best_info, solutions=total_sols)
+
+    record.event("arm_shape", seconds=round(time.time() - t0, 2), yaw_off_deg=round(best_yaw, 1), **best_info)
+    if best_q is None:
         raise raised_by("engine_check", MoveError)(
             "in front of the handle is out of the arm's reach: no continuous arm shape from above the handle "
-            "down, in and up (%d shapes tried) -- Move the cup nearer the front of the arm." % info["solutions"])
+            "down, in and up (%d shapes tried) -- Move the cup nearer the front of the arm." % best_info["solutions"])
+    if best_yaw != 0.0:
+        log.info("    handle approach yaw adjusted %+.0f deg to clear joint limits (margin %.1f deg)",
+                 best_yaw, best_info["margin"])
     log.info("    the arm's shape above the handle: %.1f deg from every joint limit all the way in and up%s, %.0f deg "
-             "from the arm's own (%d of %d shapes tried, %.1f s)", info["margin"],
-             "" if info["roomy"] else " (less than arm_shape.min_margin_deg %.0f: the roomiest)" % float(A["min_margin_deg"]),
-             info["step_deg"], info["tried"], info["solutions"], time.time() - t0)
-    return q
+             "from the arm's own (%d of %d shapes tried, %.1f s)", best_info["margin"],
+             "" if best_info["roomy"] else " (less than arm_shape.min_margin_deg %.0f: the roomiest)" % float(A["min_margin_deg"]),
+             best_info["step_deg"], best_info["tried"], best_info["solutions"], time.time() - t0)
+    return best_q, best_h, best_P, best_yaw
+
+
+def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
+    """Choose the arm shape above the handle with a continuous in-limit IK chain down, in, up, and lifted."""
+    return _arm_shape_for_handle(arm, P, h)[0]
 
 
 def _insert(robot, arm: Arm, h: Handle, P, skip_fast: bool = False) -> None:

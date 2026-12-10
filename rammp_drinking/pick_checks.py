@@ -14,7 +14,13 @@ from rammp_feeding.geometry import max_step
 log = logging.getLogger("rammp")
 
 DEFAULTS = {
-    "arm_shape": dict(min_margin_deg=28.0, seeds=80, spread_deg=35.0),
+    "arm_shape": dict(
+        min_margin_deg=28.0,
+        seeds=80,
+        spread_deg=35.0,
+        approach_yaws_deg=(-6.0, 6.0, -12.0, 12.0, -16.0, 16.0, -20.0, 20.0),
+        yaw_fallback_margin_deg=4.0,
+    ),
 }
 INSERT_GUARD_N = 2.5
 FAST = dict(approach_fast_mps=0.04, slow_within_m=0.030, fingertip_m=0.048)

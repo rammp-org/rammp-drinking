@@ -193,7 +193,7 @@ def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m,
         #    post have only one blue run (skipped), outside convex-hull slivers never enter, and vertical straws
         #    inside the window are bridged by taking [first gap's left wall .. last gap's right wall].
         used_inner_wall = False
-        if oblique_deg < 20.0:
+        if oblique_deg < 25.0:
             vh, uh = np.nonzero(np.asarray(mask, bool))
             if len(uh) >= 40:
                 dh = np.stack([(uh - c.cx) / c.fx, (vh - c.cy) / c.fy, np.ones(len(uh))], 1) @ Rc.T

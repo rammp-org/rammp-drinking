@@ -4,7 +4,7 @@ from setuptools import setup
 
 setup(
     name="rammp_drinking",
-    version="0.2.42",
+    version="0.2.43",
     packages=["rammp_drinking"],
     package_data={"rammp_drinking": ["models/*.onnx"]},
     data_files=[
