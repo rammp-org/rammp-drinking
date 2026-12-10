@@ -77,8 +77,8 @@ STAGE_SOURCES = {"find": "camera", "look": "face"}
 STAGES = {
     "starting": "starting", "setup": "getting the arm ready", "gaze": "looking for the cup",
     "find": "finding the cup's handle", "grasp": "gripping the cup handle", "hold": "lifting the cup",
-    "swing": "bringing the drink over", "present": "bringing the drink to your mouth",
-    "look": "looking for your mouth", "wait": "waiting before the approach", "approach": "moving the drink to your mouth",
+    "swing": "bringing the drink over", "present": "bringing the drink close to your mouth",
+    "look": "looking for your mouth", "wait": "waiting before the approach", "approach": "moving the drink close to your mouth",
     "sip": "holding the drink for a sip", "back": "taking the drink back", "place": "putting the cup down",
     "home": "going home", "pick_retry": "picking up the cup", "choice": "waiting for a choice",
 }

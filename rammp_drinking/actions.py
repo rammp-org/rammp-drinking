@@ -1041,7 +1041,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             taken_back(e)
             raise
     if "approach" in run:
-        step("approach", 0.5, "Bringing the drink to your mouth")
+        step("approach", 0.5, "Bringing the drink close to your mouth")
         if mouth is None:
             mouth = _load_mouth(out)
         if mouth is None:
