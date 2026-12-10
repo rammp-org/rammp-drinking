@@ -19,8 +19,8 @@ from rammp_feeding.ros import Detection
 @dataclass
 class CanScene(CupScene):
     can_xy: tuple = (0.80, -0.05)
-    can_r: float = 0.033
-    can_h: float = 0.122
+    can_r: float = float(cfg.drinking.can.radius_m)
+    can_h: float = float(cfg.drinking.can.height_m)
     can_here: bool = True               # False: the can taken away (SAM3 sees none, the fingers close on air)
     handle_p: tuple = (5.0, 5.0, TABLE_Z + 0.05)   # (the cup's handle plate: far out of view)
     posts: bool = False
@@ -80,7 +80,7 @@ class FakeGripper:
     commanded position (an empty can that yields, or nothing between the pads: can False, free all the way). Its
     commands kept (grips); state() the /gripper_state now (position, current)."""
 
-    def __init__(self, touch_at: float = 0.154, stop_at: float | None = 0.17, can: bool = True, trace: bool = True,
+    def __init__(self, touch_at: float = 0.165, stop_at: float | None = 0.18, can: bool = True, trace: bool = True,
                  free_dp: float = 0.006, slow_dp: float = 0.0008):
         self.pos, self.cur = 0.9, 0.0
         self.touch_at, self.stop_at, self.can, self.trace = touch_at, stop_at, can, trace

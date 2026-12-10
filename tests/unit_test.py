@@ -287,33 +287,76 @@ class Cup(unittest.TestCase):
         self.assertEqual(Gripper(0.01, h).floor(0.4, 0.0), 0.01 + float(cfg.drinking.min_tcp_above_table_m))
         self.assertEqual(Gripper(None).floor(0.4, 0.0), -math.inf)
 
-    def test_the_fork_stand_and_its_standing_fork_are_in_the_world(self):
+    def test_the_fork_stand_is_in_the_world(self):
+        """The holder with the Fjork in it (drinking.stand.outline_m): one box about its opening from the table up to
+        the fork's handle (190 mm); no column over the opening unless fork_above_rim_m asks for one (a fork standing
+        upright), and none while the fork is in the gripper."""
         import json
+        from rammp_feeding import config as feeding_config
         from rammp_feeding.config import state_dir
         f = state_dir() / "utensil_state.json"
         h = Handle(np.array([0.4, 0.3, 0.06]), nominal().R)
-        stand = dict(centre=[0.6, 0.15, 0.284], long_axis=[0.0, 1.0, 0.0], size_m=[0.031, 0.058], depth_m=0.046)
+        stand = dict(centre=[0.6, 0.15, 0.284], long_axis=[0.0, 1.0, 0.0], size_m=[0.031, 0.058], depth_m=0.046,
+                     notch=[-1.0, 0.0, 0.0])
+        S, pad = cfg.drinking.stand, float(cfg.drinking.stand.padding_m)
         try:
             f.write_text(json.dumps(dict(holding=False, stand=stand)))
             obs = {o["name"]: o for o in world(0.168, h, 0.03)["obstacles"]}
-            self.assertIn("fork_stand", obs)
-            st, fk = obs["fork_stand"], obs["fork_standing"]
-            self.assertAlmostEqual(st["position"][2] + st["dims"][2] / 2, 0.284 + float(cfg.drinking.stand.padding_m))
-            self.assertAlmostEqual(fk["position"][2] + fk["dims"][2] / 2, 0.284 + float(cfg.drinking.stand.fork_above_rim_m))
-            self.assertLess(abs(fk["position"][0] - 0.6) + abs(fk["position"][1] - 0.15), 1e-9)
+            st = obs["fork_stand"]
+            self.assertNotIn("fork_standing", obs)
+            from rammp_drinking.mug import cup_table
+            tz = cup_table()[0]
+            tz = 0.284 - float(S.outline_m.get("rim_above_table_m", 0.12)) if tz is None else float(tz)
+            self.assertAlmostEqual(st["position"][2] - st["dims"][2] / 2, tz)                  # on the table ...
+            self.assertAlmostEqual(st["position"][2] + st["dims"][2] / 2, tz + float(S.outline_m.height_m) + pad)
+            self.assertAlmostEqual(st["dims"][0], 2 * (float(S.outline_m.along_m) + pad))      # along the opening
+            self.assertAlmostEqual(st["dims"][1], 2 * (float(S.outline_m.across_m) + pad))
+            self.assertAlmostEqual(st["rpy_deg"][2], 90.0)                                     # (its long side: +y)
+            self.assertLess(abs(st["position"][0] - 0.6) + abs(st["position"][1] - 0.15), 1e-9)
             self.assertIn("fork_stand", Mug(h, 0.168).boxes()[3])                 # our own checks of the carry too
-            self.assertIn("fork_standing", Mug(h, 0.168).boxes()[3])
-            f.write_text(json.dumps(dict(holding=True, hole=stand)))              # the fork in the gripper: the stand only
-            names = [o["name"] for o in world(0.168, h, 0.03)["obstacles"]]
-            self.assertIn("fork_stand", names)
-            self.assertNotIn("fork_standing", names)
-            from rammp_feeding import config as feeding_config
+            feeding_config._set(cfg, "drinking.stand.fork_above_rim_m", 0.20)    # (outline_m's box set: never a column)
+            self.assertNotIn("fork_standing", [o["name"] for o in world(0.168, h, 0.03)["obstacles"]])
+            outline = dict(S.outline_m)
+            feeding_config._set(cfg, "drinking.stand.outline_m", None)            # (feeding's outline, a fork upright)
+            try:
+                fk = {o["name"]: o for o in world(0.168, h, 0.03)["obstacles"]}["fork_standing"]
+                self.assertAlmostEqual(fk["position"][2] + fk["dims"][2] / 2, 0.284 + 0.20)
+                f.write_text(json.dumps(dict(holding=True, hole=stand)))          # the fork in the gripper: the stand only
+                names = [o["name"] for o in world(0.168, h, 0.03)["obstacles"]]
+                self.assertIn("fork_stand", names)
+                self.assertNotIn("fork_standing", names)
+            finally:
+                feeding_config._set(cfg, "drinking.stand.fork_above_rim_m", 0.0)
+                feeding_config._set(cfg, "drinking.stand.outline_m", outline)
             feeding_config._set(cfg, "drinking.stand.use", False)
             try:
                 self.assertNotIn("fork_stand", [o["name"] for o in world(0.168, h, 0.03)["obstacles"]])
             finally:
                 feeding_config._set(cfg, "drinking.stand.use", True)
         finally:
+            f.unlink(missing_ok=True)
+
+    def test_the_holders_usual_place_until_feeding_places_it(self):
+        """No utensil_state.json: the holder at drinking.stand.default_centre_m (none set: not in the world); once a
+        fork pick or put-back has placed it, there."""
+        import json
+        from rammp_feeding import config as feeding_config
+        from rammp_feeding.config import state_dir
+        f = state_dir() / "utensil_state.json"
+        h = Handle(np.array([0.4, 0.3, 0.06]), nominal().R)
+        f.unlink(missing_ok=True)
+        self.assertNotIn("fork_stand", [o["name"] for o in world(0.168, h, 0.03)["obstacles"]])
+        feeding_config._set(cfg, "drinking.stand.default_centre_m", [0.48, -0.093])
+        try:
+            st = {o["name"]: o for o in world(0.168, h, 0.03)["obstacles"]}["fork_stand"]
+            self.assertLess(abs(st["position"][0] - 0.48) + abs(st["position"][1] + 0.093), 1e-9)
+            self.assertAlmostEqual(st["rpy_deg"][2], 90.0)
+            f.write_text(json.dumps(dict(holding=False, stand=dict(centre=[0.55, -0.12, 0.27], long_axis=[0.0, 1.0],
+                                                                   size_m=[0.03, 0.056], depth_m=0.046))))
+            st = {o["name"]: o for o in world(0.168, h, 0.03)["obstacles"]}["fork_stand"]
+            self.assertLess(abs(st["position"][0] - 0.55) + abs(st["position"][1] + 0.12), 1e-9)
+        finally:
+            feeding_config._set(cfg, "drinking.stand.default_centre_m", None)
             f.unlink(missing_ok=True)
 
     def test_the_pushed_world_lists_the_planner_layers_it_names(self):
@@ -599,7 +642,7 @@ class Availability(unittest.TestCase):
     def test_bypass_defaults_true_and_reports_everything_available(self):
         got = self.node.availability("cup_1", {})
         self.assertEqual({a.action_id for a in got},
-                         {"pick_up_drink", "pick_up_can", "give_sip", "put_down_drink", "drink", "drink_can"})
+                         {"pick_up_drink", "give_sip", "put_down_drink", "drink"})
         self.assertTrue(all(a.available for a in got))
 
     def test_an_empty_gripper_allows_pick_up_and_drink_refuses_sip_and_put_down(self):

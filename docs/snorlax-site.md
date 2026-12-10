@@ -93,3 +93,27 @@ frame on every 12-07 find, against 0.058 m over the table in the camera's own de
 is about 0.035 m higher than 0.168 or the wrist camera's z is off by that much. A touch on the table beside the cup
 settles it.
 
+
+## The can (2026-12-10)
+
+The drink in use from 2026-12-10 is a 12 oz soda can, 130 x 65 mm (`drinking.can`). A cup as wide at the grip's
+height (72 mm over the table) is gripped the same way. In the 08:30 wrist recordings, a Starbucks cup was 68-70 mm
+across there and 158 mm tall.
+
+- **Pick the can.** Set `drinking.vessel: can` in `local.yaml`. "Pick up the drink" and "Give a drink" then pick the
+  can.
+- **Capture the scan.** Capture `drink_scan` (`rammp-drink capture drink_scan`) to make the first look a view over the
+  whole table. From the 08:32 recording, this is the camera at (0.15, -0.02, 0.70) looking 47 deg down. It sees the
+  table from x 0.3 to 1.4 m, across y -0.4 to +0.4 at the near edge.
+- **Fingers.** They open fully at pre and close toward 0.30 (`can.grip.squeeze_to`, about 30% closed) under
+  `can.grip.force` 0.05. They stop on the can's side.
+- **How the can is placed.** Its place comes from its outline (`round_fit`), not the depth's points. On 12-08 the depth
+  put the same can 36-41 mm apart between the look and pre. The OAK-D Pro read the can, 0.26 m away, as 0.31 m. From
+  the outline, the two agree within 15 mm, and pre's one look is the one kept.
+- **The fork's holder** is one box about its opening (`drinking.stand.outline_m`). The holder's body is 95 x 60 mm and
+  130 mm high, and the Fjork's thin handle rises to 190 mm at one end, so the box covers the footprint up to 190 mm.
+  The holder is in the world for every can pick (`drinking.can.stand.in_world`). A way in to the can is taken only
+  where, seen from above, the open fingers and the wrist (`can.stand.half_width_m` 0.07 m either side, back to
+  `can.stand.back_m` 0.20 m past pre) keep clear of it. The 0.2 m column straight up over the opening
+  (`fork_above_rim_m`) is the reason `drinking.stand.use` was off. It is not drawn while `outline_m` is set: the
+  Fjork's fork points down into the holder.

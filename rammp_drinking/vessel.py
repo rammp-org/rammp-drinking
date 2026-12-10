@@ -4,7 +4,7 @@ them.
   mug   the cup with a handle: the closed fingers go into the handle's loop and OPEN to hold it (handle.py, the grasp in
         actions.py) -- M() is drinking.mug, G() drinking.grasp, exactly as before
   can   a soda can standing on the table: the open fingers come level round its side and CLOSE on it (can.py). Its grip
-        is kept as a Handle-shaped frame -- the can's axis at the grip height (grip_frac of its height above the table),
+        is kept as a Handle-shaped frame -- the can's axis at the grip height (grip_from_top_frac of its height under its top),
         x up, y right to left, z level out toward the gripper -- so the grasp's poses (handle.grasp_poses), the carried
         model (mug.Mug: a cylinder), the planner's world, the lift's check, the carry, the held check and the put-down's
         set-down are the mug's own code on the can's numbers:
@@ -69,10 +69,47 @@ def C():
     return cfg.drinking.can
 
 
-def grip_height() -> float:
-    """The can's grip above its bottom (the table): grip_frac x its height -- just under the shoulder's taper."""
+_MEASURED: dict = {"mtime": None, "v": {}}
+
+
+def measured() -> dict:
+    """The can's own height and widest radius as the find measured them from afar (the session's "measured": a cup as
+    wide at the grip's height may be taller and wider at its lid than the can), else {} -- drinking.can's then."""
+    if not is_can():
+        return {}
+    from rammp_drinking.config import STATE
+    from rammp_feeding.config import read_json, state_dir
+    p = state_dir() / STATE
+    try:
+        mt = p.stat().st_mtime_ns
+    except OSError:
+        return {}
+    if _MEASURED["mtime"] != mt:
+        try:
+            v = read_json(p).get("measured") or {}
+        except (OSError, ValueError):
+            v = {}
+        _MEASURED.update(mtime=mt, v=dict(v) if isinstance(v, dict) else {})
+    return _MEASURED["v"]
+
+
+def height() -> float:
+    """The can's height: measured, else drinking.can.height_m."""
+    return float(measured().get("height_m") or C().height_m)
+
+
+def grip_height(height_m: float | None = None) -> float:
+    """The can's grip above its bottom (the table): can.grip_from_top_frac of its height under its top. Its height:
+    height_m where given (the find's own measurement), else the grip the find chose (the session's), else as measured,
+    else drinking.can.height_m."""
     c = C()
-    return float(c.grip_frac) * float(c.height_m)
+    if height_m is None:
+        m = measured()
+        if m.get("grip_h_m"):
+            return float(m["grip_h_m"])
+        height_m = m.get("height_m") or c.height_m
+    lo = float(c.get("grip_min_m", 0.0) or 0.0)           # (never lower: the gripper's underside over the table)
+    return max((1.0 - float(c.grip_from_top_frac)) * float(height_m), min(lo, float(height_m) - 0.025))
 
 
 def G():
@@ -86,7 +123,8 @@ def G():
     for k, v in cg.items():                              # (a section -- arm_shape -- merged key by key)
         g[k] = dict(copy.deepcopy(dict(g.get(k) or {})), **copy.deepcopy(dict(v))) if isinstance(v, dict) else \
             copy.deepcopy(v)
-    g["inside_bottom_m"] = list(inside)
+    g["gripper_open"] = float(C().grip.open)            # (the fingers open: the can's own, never the mug's opened-in-
+    g["inside_bottom_m"] = list(inside)                  # its-handle value -- the held check's "nothing between them")
     g["inside_top_m"] = list(inside)
     g["pre_m"] = [inside[0], inside[1], inside[2] + pre_out]
     g["lifted_m"] = [inside[0] + lift, inside[1], inside[2]]
@@ -100,7 +138,7 @@ def mouth_in_grip() -> np.ndarray:
     (a straw's tip above the lid), mouth_off_axis_m [across, out toward the gripper] off the axis."""
     c = C()
     off = [float(v) for v in (c.get("mouth_off_axis_m", None) or [0.0, 0.0])]
-    up = float(c.height_m) + float(c.get("mouth_above_top_m", 0.0) or 0.0) - grip_height()
+    up = height() + float(c.get("mouth_above_top_m", 0.0) or 0.0) - grip_height()
     return np.array([up, off[0], off[1]])
 
 
@@ -112,8 +150,9 @@ def M():
     c = C()
     X = handle_in_tool(nominal())
     tip = X[:3, :3] @ mouth_in_grip() + X[:3, 3]
-    top = float(c.height_m) + max(0.0, float(c.get("mouth_above_top_m", 0.0) or 0.0))
-    return Cfg(dict(radius_m=float(c.radius_m), height_m=top, handle_centre_above_bottom_m=grip_height(),
+    top = height() + max(0.0, float(c.get("mouth_above_top_m", 0.0) or 0.0))
+    r = max(float(c.radius_m), float(measured().get("radius_m") or 0.0))
+    return Cfg(dict(radius_m=r, height_m=top, handle_centre_above_bottom_m=grip_height(),
                     handle_to_axis_m=0.0, tip_in_tool_m=[float(v) for v in tip], weight_n=c.get("weight_n", None),
                     max_tilt_deg=float(c.get("max_tilt_deg", 15.0)), padding_m=float(c.get("padding_m", 0.01)),
                     straw_radius_m=None))
@@ -129,7 +168,7 @@ def find(robot, arm, out=None, **kw):
     """The vessel's grip frame from the wrist camera where the arm is: the handle (handle.find) or the can (can.find)."""
     if is_can():
         from rammp_drinking import can
-        return can.find(robot, arm, out)
+        return can.find(robot, arm, out, near_xy=kw.get("near_xy"), near_m=kw.get("near_m"))
     from rammp_drinking.handle import find as find_handle
     return find_handle(robot, arm, out, **kw)
 

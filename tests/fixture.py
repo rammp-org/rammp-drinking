@@ -40,11 +40,11 @@ MUG = dict(tip_in_tool_m=[0.07, 0.10, 0.18], radius_m=0.04, height_m=0.10, handl
            handle_to_axis_m=0.06)
 os.environ.update(RAMMP_NO_LOCAL="1", RAMMP_STATE_DIR=str(STATE),
                   RAMMP_SET=SITE_SET + ",".join("drinking.mug.%s=%s" % kv for kv in MUG.items()) + ","
-                            + ("drinking.vessel=%s," % os.environ["RAMMP_TEST_VESSEL"]
-                               if os.environ.get("RAMMP_TEST_VESSEL") else "") +
+                            + "drinking.vessel=%s," % os.environ.get("RAMMP_TEST_VESSEL", "mug") +
                             "drinking.sip_s=0.5,drinking.delivery.pre_approach_wait_s=0.05,"
                             "drinking.grasp.settle_s=0.0,drinking.grasp.hold_settle.window_s=0.05,"
                             "deployment.runs_dir=%s,record.enabled=true,"
                             "planner.world_file=%s,planner.world_file_in_planner=" % (WORK / "runs", STATE / "drink_world.yaml")
                             + ("," + os.environ["RAMMP_TEST_SET"] if os.environ.get("RAMMP_TEST_SET") else ""))
-# (RAMMP_TEST_SET: keys for one run on top of the site's, e.g. planner.world_via=update_scene)
+# (RAMMP_TEST_SET: keys for one run on top of the site's, e.g. planner.world_via=update_scene; RAMMP_TEST_VESSEL: the
+# drink the tests handle -- mug, the handle's tests, unless a test says can)

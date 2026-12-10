@@ -18,7 +18,7 @@ DEFAULTS = {
         min_margin_deg=28.0,
         seeds=80,
         spread_deg=35.0,
-        approach_yaws_deg=(-6.0, 6.0, -12.0, 12.0, -16.0, 16.0, -20.0, 20.0),
+        approach_yaws_deg=[-6.0, 6.0, -12.0, 12.0, -16.0, 16.0, -20.0, 20.0],
         yaw_fallback_margin_deg=4.0,
     ),
 }

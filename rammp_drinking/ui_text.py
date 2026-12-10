@@ -113,7 +113,8 @@ OWN = (
     (r"missed the can", "I missed the can.", "Check the can stands upright where it was, then try again."),
     (r"the can not lined up", "I couldn't line the fingers up with the can.",
      "Check the can stands upright where it was, then try again."),
-    (r"SAM3 found no can|not a \d+ x \d+ mm can|the can's mask", "I couldn't make out the can.",
+    (r"SAM3 found no can|mm high: not \d+ mm across|its mask is cut|rows of its outline", "I couldn't make out the "
+     "can.",
      "Check the can stands upright on the table in view of the arm's camera, then try again."),
     (r"the can is not held", "The can slipped in the gripper or fell out of it.", None),
     (r"the tracker gave no place for the tapped cup", "I couldn't find the cup you tapped: the object tracker had no "
@@ -408,7 +409,7 @@ def done(action_id, result, choice=False):
     if result.get("home") is False and result.get("put_down"):   # (actions.put_down: the way home refused, cup down)
         return ("The cup is back on the table and the arm has let go of it. The arm could not go home from there: "
                 "it is stopped beside the cup.")
-    if action_id in ("pick_up_drink", "pick_up_can"):
+    if action_id == "pick_up_drink":
         if choice:
             return "The cup is in the gripper. Tap Take a sip next: it asks whether you want a sip or the cup put down."
         return "The cup is in the gripper. Tap Take a sip when you are ready."
@@ -421,7 +422,7 @@ def done(action_id, result, choice=False):
         return "Done. The arm has taken the drink back and still holds the cup."
     if action_id == "put_down_drink":
         return "The cup is back on the table and the arm is home."
-    if action_id in ("drink", "drink_can"):
+    if action_id == "drink":
         sips = result.get("sips")
         if result.get("put_down"):
             down = "The cup is back on the table and the arm is home."

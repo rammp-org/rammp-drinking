@@ -57,14 +57,7 @@ def _pick_record():
 
 
 # the run record's folder per action: the CLI command's name (rammp kit eval drink reads drink_<command>)
-RUN_NAMES = {
-    "pick_up_drink": "pick",
-    "pick_up_can": "pick",
-    "give_sip": "sip",
-    "put_down_drink": "put_down",
-    "drink": "drink",
-    "drink_can": "drink",
-}
+RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_down", "drink": "drink"}
 
 # give_sip's and drink's own buttons (drinking.sip.choice / drinking.sip.panel): RunUI.ask adds Stop
 SIP_BUTTON = {"button_id": "sip", "label": "Give me a sip", "default": True}
@@ -210,11 +203,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
     required_resources = ["arm", "gripper"]                  # the gripper holds the cup: commanded here, through self.arm
     actions = [
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
-        Action("pick_up_can", "Pick up the can", sticky_followup=True),
         Action("give_sip", "Take a sip", sticky_followup=True),
         Action("put_down_drink", "Put the drink down"),
         Action("drink", "Give a drink (full cycle)"),
-        Action("drink_can", "Drink from can (full cycle)"),
     ]
 
     def __init__(self, engine_id: str = "drinking"):
@@ -251,8 +242,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Exception as e:  # noqa: BLE001
                 log.debug("  reachability live topic publisher skipped: %s", e)
             try:
-                from rammp_drinking import handle_model
-                if handle_model.available():
+                from rammp_drinking import handle_model, vessel
+                if vessel.kind() == "mug" and handle_model.available():   # (the handle's model: the mug's only)
                     threading.Thread(target=handle_model.warm, kwargs={"log_fn": lambda m: log.info("  %s", m)},
                                      name="handle_model_warm", daemon=True).start()
             except Exception as e:  # noqa: BLE001
@@ -276,18 +267,14 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         empty_why = "the gripper already holds %s" % holding if holding else ""
         if world_state.get("world_state_checking_bypass", True):
             return [ActionAvailability(action_id="drink", available=not holding, reason=empty_why),
-                    ActionAvailability(action_id="drink_can", available=not holding, reason=empty_why),
                     ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
-                    ActionAvailability(action_id="pick_up_can", available=not holding, reason=empty_why),
                     ActionAvailability(action_id="give_sip", available=True, reason=""),
                     ActionAvailability(action_id="put_down_drink", available=True, reason="")]
         holding_drink = held_class in self.perception_classes
         holding_why = "" if holding_drink else ("the gripper holds nothing to drink from" if not holding else
                                                 "the gripper holds something else, not a drink")
         return [ActionAvailability(action_id="drink", available=not holding, reason=empty_why),
-                ActionAvailability(action_id="drink_can", available=not holding, reason=empty_why),
                 ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
-                ActionAvailability(action_id="pick_up_can", available=not holding, reason=empty_why),
                 ActionAvailability(action_id="give_sip", available=holding_drink, reason=holding_why),
                 ActionAvailability(action_id="put_down_drink", available=holding_drink, reason=holding_why)]
 
@@ -304,11 +291,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         holding_why = "" if holding_drink else ("the gripper holds nothing to drink from" if not holding else
                                                 "the gripper holds something else, not a drink")
         return [ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
-                ActionAvailability(action_id="pick_up_can", available=not holding, reason=empty_why),
                 ActionAvailability(action_id="give_sip", available=holding_drink, reason=holding_why),
                 ActionAvailability(action_id="put_down_drink", available=holding_drink, reason=holding_why),
-                ActionAvailability(action_id="drink", available=not holding, reason=empty_why),
-                ActionAvailability(action_id="drink_can", available=not holding, reason=empty_why)]
+                ActionAvailability(action_id="drink", available=not holding, reason=empty_why)]
 
     @staticmethod
     def _panels() -> bool:
@@ -323,11 +308,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         reads the orchestrator's world state afresh at every look of this goal (gaze.bind)."""
         from rammp_drinking import gaze, vessel
         t0 = time.time()
-        if action_id in ("pick_up_can", "drink_can"):
-            active_vessel = "can"
-        elif action_id in ("pick_up_drink", "drink"):
-            active_vessel = "mug"
-        else:
+        if action_id in ("pick_up_drink", "drink"):
+            active_vessel = vessel.kind()                    # drinking.vessel: the can (a mug only where a site says)
+        else:                                                # (give_sip, put_down_drink: what was picked up)
             active_vessel = config.session().get("vessel") or vessel.kind()
         gaze.bind(lambda: self._world_now(ctx), t0)
         try:
@@ -409,23 +392,22 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if missing:                                          # (before the gripper or the arm is commanded)
             self._refuse(ctx, action_id, EngineError("not_set_up", "; ".join(missing), recoverable=False))
         holding = self._holding()
-        if action_id not in ("pick_up_drink", "pick_up_can", "give_sip", "put_down_drink", "drink", "drink_can"):
+        if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
             self._refuse(ctx, action_id, EngineError("unknown_action", "unknown action: %s" % action_id,
                                                      recoverable=False))
-        is_full_cycle = action_id in ("drink", "drink_can")
-        is_pick_only = action_id in ("pick_up_drink", "pick_up_can")
+        is_full_cycle = action_id == "drink"
+        is_pick_only = action_id == "pick_up_drink"
         # Reconcile stale drink_state.json / utensil_state.json against the live gripper encoder so a canceled run or
         # manually removed fork/cup never falsely blocks a fresh drink pick.
         from rammp_feeding import fork
         live_pos = actions.fingers(getattr(self, "arm", None))
-        if (is_pick_only or is_full_cycle) and live_pos is not None:
-            g_closed = float(config.D().grasp.gripper_closed)
-            if holding and (live_pos < 0.15 or live_pos > g_closed - 0.04):
+        if live_pos is not None:                             # (every action: a cup taken out by hand is not held)
+            if holding and actions.no_cup(live_pos):
                 log.info("  [%s] stale drink_state.json holding=True (live gripper=%.3f, empty): clearing to empty",
                          action_id, live_pos)
                 config.save_session(dict(config.session(), holding=False))
                 holding = False
-            if not holding and fork.holding() and live_pos < 0.15:
+            if (is_pick_only or is_full_cycle) and not holding and fork.holding() and live_pos < 0.15:
                 log.info("  [%s] stale utensil_state.json holding=True (live gripper=%.3f, open/empty): clearing",
                          action_id, live_pos)
                 fork.save_state(dict(fork.state(), holding=False, in_holder=False))
@@ -574,6 +556,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Exception:  # noqa: BLE001
                 pass
             actions.recover(robot, arm, say=lambda text: step("setup", 0.05, text))
+            actions.start_from_home(robot, arm, say=lambda text: step("setup", 0.06, text))
             if is_pick_only:
                 self._align_before_pick(robot, arm, ctx, ui)
                 picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
@@ -1038,8 +1021,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 time.sleep(0.3)
 
         def do_work():
-            if action_id in ("pick_up_drink", "pick_up_can"):
-                _fake_move("Picking up the can" if action_id == "pick_up_can" else "Picking up the cup", 0.4, 0.9)
+            if action_id == "pick_up_drink":
+                _fake_move("Picking up the cup", 0.4, 0.9)
                 self._mock_holding = True
                 self._write_holding(ctx, {"holding": True})
                 return {"holding": True}

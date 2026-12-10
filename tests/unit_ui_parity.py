@@ -620,21 +620,21 @@ class DefaultsOffTests(unittest.TestCase):
 
     def test_button_order_and_availability_as_before(self):
         self.assertEqual([a.action_id for a in self.node.actions],
-                         ["pick_up_drink", "pick_up_can", "give_sip", "put_down_drink", "drink", "drink_can"])
+                         ["pick_up_drink", "give_sip", "put_down_drink", "drink"])
         held = {"gripper": {"holding": "cup_1"}, "objects": {"cup_1": {"perception_class": "drink cup"}}}
         got = self.node.availability("cup_1", dict(held))    # bypass true (the orchestrator's default): all offered
         self.assertEqual([(a.action_id, a.available) for a in got],
-                         [("pick_up_drink", True), ("pick_up_can", True), ("give_sip", True), ("put_down_drink", True),
-                          ("drink", True), ("drink_can", True)])
+                         [("pick_up_drink", True), ("give_sip", True), ("put_down_drink", True),
+                          ("drink", True)])
         got = self.node.availability("cup_1", dict(held, world_state_checking_bypass=False))
         self.assertEqual([(a.action_id, a.available) for a in got],
-                         [("pick_up_drink", False), ("pick_up_can", False), ("give_sip", True),
-                          ("put_down_drink", True), ("drink", False), ("drink_can", False)])
-        with setting("drinking.sip.panel.use", True):        # on: drink/drink_can first, picks hidden while holding
+                         [("pick_up_drink", False), ("give_sip", True),
+                          ("put_down_drink", True), ("drink", False)])
+        with setting("drinking.sip.panel.use", True):        # on: drink first, picks hidden while holding
             got = self.node.availability("cup_1", dict(held))
             self.assertEqual([(a.action_id, a.available) for a in got],
-                             [("drink", False), ("drink_can", False), ("pick_up_drink", False),
-                              ("pick_up_can", False), ("give_sip", True), ("put_down_drink", True)])
+                             [("drink", False), ("pick_up_drink", False),
+                              ("give_sip", True), ("put_down_drink", True)])
 
     def test_no_pick_retry_and_no_default_key(self):
         ui = FakePanelUI(answers=["retry"])

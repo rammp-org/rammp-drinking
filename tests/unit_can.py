@@ -1,11 +1,13 @@
 """The soda can (drinking.vessel can; rammp_drinking/can.py) against the fake robot (tests/can_robot.py): found from its
-mask and depth (the axis from the seen front, the grip 75% up from the table), the squeeze (stopped by the can; an
-empty can pushed to the 55 mm target with contact in the close's trace; nothing between the pads: a miss, opened and
-backed out; no trace: the wrist camera's check), the 55 mm limit never passed, the held check, the put-down (the
-fingers OPEN, back out level, then up) -- and the mug's settings untouched with vessel: mug."""
+mask's outline (round_fit, the can's radius; the grip 55% up from the table), the squeeze to ~30% closed (stopped by
+the can; an empty can pushed to it with contact in the close's trace; nothing between the pads: a miss, opened and
+backed out; no trace: the wrist camera's check), never closed past it, the held check, the put-down (the fingers OPEN,
+back out level, then up), the look over the table first (drink_scan) and its fall-backs -- and the mug's settings
+untouched with vessel: mug."""
 
 from __future__ import annotations
 
+import json
 import os
 import unittest
 from unittest import mock
@@ -19,7 +21,7 @@ from rammp_drinking.config import captured, cfg  # noqa: E402
 from rammp_drinking.handle import grasp_poses  # noqa: E402
 from rammp_drinking.mug import Gripper, Mug  # noqa: E402
 from can_robot import CanRobot, CanScene, FakeGripper  # noqa: E402
-from rammp_feeding.arm import Arm, MoveError  # noqa: E402
+from rammp_feeding.arm import Arm, MoveError, PlanError  # noqa: E402
 
 CLOSED = float(cfg.drinking.grasp.gripper_closed)
 
@@ -38,11 +40,12 @@ def setup(**grip_kw):
 class Numbers(unittest.TestCase):
     def test_vessel_and_gap_mapping(self):
         self.assertTrue(vessel.is_can())
-        self.assertAlmostEqual(can.target(), 0.93 - 0.054 / 0.085, places=6)          # ~0.295 (30% slight dent)
-        self.assertAlmostEqual(can.position_for(0.066), 0.93 - 0.066 / 0.085, places=6)   # 0.154
+        self.assertAlmostEqual(can.target(), 0.30, places=6)                           # ~30% closed: a firm grip
+        self.assertLess(can.gap_at(can.target()), 0.065)                               # (narrower than the can)
+        self.assertAlmostEqual(can.position_for(0.065), 0.93 - 0.065 / 0.085, places=6)   # 0.165
         self.assertAlmostEqual(can.gap_at(0.0), 0.085 * 0.93, places=6)                # 79 mm open
-        self.assertAlmostEqual(vessel.grip_height(), 0.75 * 0.122, places=6)
-        self.assertAlmostEqual(float(cfg.drinking.can.grip.force), 0.05, places=4)     # ~31 N firm gentle grip
+        self.assertAlmostEqual(vessel.grip_height(), 0.73 * 0.130, places=6)           # 95 mm, under the shoulder
+        self.assertAlmostEqual(float(cfg.drinking.can.grip.force), 0.05, places=4)     # gentle force ceiling
 
     def test_dynamic_vessel_using_switches_between_mug_and_can(self):
         """vessel.using('mug') and vessel.using('can') isolate grasp/mug geometry dynamically per action."""
@@ -58,31 +61,51 @@ class Numbers(unittest.TestCase):
     def test_can_model_is_a_cylinder_at_its_place(self):
         M = vessel.M()
         self.assertEqual(float(M.handle_to_axis_m), 0.0)
-        self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.0915, places=4)
+        self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.0949, places=4)
         h = can.grip_at((0.6, 0.1), 0.15)
         b, up = actions.cup_axis(h)
         self.assertTrue(np.allclose(b, [0.6, 0.1, 0.15]))                               # its base on the table
         P = grasp_poses(h)
         T, R = P["inside_top"]
-        self.assertAlmostEqual(T[2], 0.15 + 0.0915, places=4)
+        self.assertAlmostEqual(T[2], 0.15 + 0.0949, places=4)
         self.assertTrue(np.allclose(T[:2], [0.6 - 0.025, 0.1], atol=1e-6))              # 25 mm toward the arm
         self.assertAlmostEqual(float(R[:, 2] @ np.array([1.0, 0.0, 0.0])), 1.0, places=6)   # level, along +x
         self.assertTrue(np.allclose(P["pre"][0], T - [0.12, 0.0, 0.0], atol=1e-6))
-        self.assertTrue(np.allclose(P["lifted"][0], T + [0.0, 0.0, 0.15], atol=1e-6))
+        self.assertTrue(np.allclose(P["lifted"][0], T + [0.0, 0.0, 0.22], atol=1e-6))
         tip = np.asarray(M.tip_in_tool_m, float)                                       # the top's centre, in the tool
-        self.assertTrue(np.allclose(T + R @ tip, [0.6, 0.1, 0.15 + 0.122], atol=1e-6))
+        self.assertTrue(np.allclose(T + R @ tip, [0.6, 0.1, 0.15 + 0.130], atol=1e-6))
         sp = np.asarray(Mug(h, 0.15)._spheres, float)                                  # the carried cylinder's spheres
-        self.assertTrue(np.all(sp[:, 3] > 0.033))
+        self.assertTrue(np.all(sp[:, 3] > 0.0325))
 
-    def test_axis_from_front(self):
-        rng = np.random.default_rng(3)
-        c, r = np.array([0.7, 0.2]), 0.033
-        cam = np.array([0.3, 0.1])
-        look = np.arctan2(*(cam - c)[::-1])
-        a = look + rng.uniform(-1.0, 1.0, 300)                                         # the front's +-57 deg
-        pts = c + r * np.stack([np.cos(a), np.sin(a)], 1) + rng.normal(0.0, 0.0015, (300, 2))
-        xy, how = can.axis_from_front(pts, cam, r, 0.015)
-        self.assertLess(np.linalg.norm(xy - c), 0.003, how)
+    def test_a_taller_wider_topped_cup_as_measured(self):
+        """The find's own height and widest radius (the session's "measured": a cup as wide at the grip but taller,
+        its lid wider) for the carried cylinder and the mouth point; none: the can's."""
+        config.save_session(dict(measured=dict(height_m=0.155, radius_m=0.042)))
+        try:
+            M = vessel.M()
+            self.assertAlmostEqual(float(M.height_m), 0.155, places=4)
+            self.assertAlmostEqual(float(M.radius_m), 0.042, places=4)
+            self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.0949, places=4)   # gripped as the can
+            h = can.grip_at((0.6, 0.1), 0.15)
+            T, R = grasp_poses(h)["inside_top"]
+            self.assertTrue(np.allclose(T + R @ np.asarray(M.tip_in_tool_m, float), [0.6, 0.1, 0.15 + 0.155], atol=1e-6))
+        finally:
+            config.save_session({})
+        self.assertAlmostEqual(float(vessel.M().height_m), 0.130, places=4)
+
+    def test_the_can_is_gripped_level_whatever_the_mugs_trim(self):
+        """The site's mug trim (drinking.grasp.level_roll_deg, Snorlax 92.1) never reaches the can: gripped level (90),
+        as drink_hold was captured, so the carry's level hold starts as it ends (the planner refuses more than 2 deg)."""
+        with mock.patch.dict(cfg["drinking"]["grasp"], {"level_roll_deg": 92.1}):
+            self.assertEqual(float(vessel.G().level_roll_deg), 90.0)
+            with vessel.using("mug"):
+                self.assertEqual(float(vessel.G().level_roll_deg), 92.1)
+
+    def test_squeeze_to_outside_its_band_is_a_site_error(self):
+        for bad in (0.10, 0.70):                                                       # no squeeze / through the can
+            with mock.patch.dict(cfg["drinking"]["can"]["grip"], {"squeeze_to": bad}):
+                with self.assertRaises(ValueError):
+                    can.target()
 
     def test_contact_in_trace(self):
         g = cfg.drinking.can.grip.contact
@@ -108,17 +131,17 @@ class Pick(unittest.TestCase):
         self.assertTrue(all(p <= tgt + 1e-9 for p, _, _ in g.grips if p not in (CLOSED, 0.0)), g.grips)
 
     def test_full_can_found_held_and_put_down(self):
-        sc, robot, arm, g = setup(stop_at=0.17)
+        sc, robot, arm, g = setup(stop_at=0.18)
         out = actions.pick_up(robot, arm, g)
         s = config.session()
         h = actions._held(s)[0]
         self.assertTrue(s["holding"])
         self.assertLess(np.linalg.norm(h.p[:2] - np.asarray(sc.can_xy)), 0.004, h.p)
-        self.assertAlmostEqual(h.p[2], sc.table_z + 0.75 * 0.122, places=3)
-        self.assertAlmostEqual(s["held_at"], 0.17, places=3)
+        self.assertAlmostEqual(h.p[2], sc.table_z + 0.73 * 0.130, places=3)
+        self.assertAlmostEqual(s["held_at"], 0.18, places=3)
         self.assertFalse(s["held_at_limit"])
         self.assertEqual([p for p, _, _ in g.grips], [CLOSED, 0.0, can.target()])   # closed travel; open at pre; squeeze
-        self.assertAlmostEqual(g.grips[-1][2], float(cfg.drinking.can.grip.force))   # configured gentle firm force (~31 N)
+        self.assertAlmostEqual(g.grips[-1][2], float(cfg.drinking.can.grip.force))   # the configured gentle force
         self._no_finger_close_past_target(g)
         self.assertTrue(out["holding"])
         actions.check_held(g.position, "a re-check", s)                             # held where they stopped: passes
@@ -138,7 +161,7 @@ class Pick(unittest.TestCase):
     def test_whole_drink_with_a_can(self):
         from fake_robot import FakeFace
         from rammp_feeding.geometry import max_step
-        sc, robot, arm, g = setup(stop_at=0.17)
+        sc, robot, arm, g = setup(stop_at=0.18)
         actions.pick_up(robot, arm, g)
         rc = actions.give_sip(robot, arm, FakeFace(robot), fingers=g.position)
         self.assertEqual(rc, 0)
@@ -190,7 +213,7 @@ class Pick(unittest.TestCase):
         self.assertIn("wrist camera", str(e.exception))
 
     def test_slip_after_the_hold_is_caught(self):
-        sc, robot, arm, g = setup(stop_at=0.17)
+        sc, robot, arm, g = setup(stop_at=0.18)
         actions.pick_up(robot, arm, g, stop_after="hold")
         s = config.session()
         g.pos = can.target()                                                        # slipped out: on to the target
@@ -199,19 +222,21 @@ class Pick(unittest.TestCase):
 
 
 class LiningUp(unittest.TestCase):
-    """can.centre: looks from further out (the camera beyond its depth's minimum) until two in a row agree."""
+    """can.centre: one more look from right in front of it (pre), the grip moved there."""
 
-    def run_pick(self, off, stop_after="hold", **grip_kw):
-        """pick_up with can.measure's answers moved: off(name, k) -> the xy offset of the k-th measurement named name
-        ("can" -- the find; "can_pre", "can_pre1", ... -- centre's looks). -> (sc, arm, g, the looks' events, steps, error)."""
+    def run_pick(self, off, stop_after="hold", seen=True, **grip_kw):
+        """pick_up with can.measure's answers moved: off(name) -> the xy offset of the measurement named name ("can" --
+        the find; "can_pre" -- centre's look); seen False: centre's look sees nothing. -> (sc, arm, g, the look's
+        events, steps, error)."""
         sc, robot, arm, g = setup(**grip_kw)
-        real, seen, events, steps = can.measure, {}, [], []
+        real, events, steps = can.measure, [], []
 
         def measure(robot_, arm_, out=None, near_xy=None, near_m=None, name="can"):
+            if name == "can_pre" and not seen:
+                return None, "SAM3 found no can (test)"
             got, why = real(robot_, arm_, out, near_xy, near_m, name)
             if got is not None:
-                k = seen[name] = seen.get(name, -1) + 1
-                got["xy"] = [float(v) for v in np.asarray(got["xy"]) + np.asarray(off(name, k), float)]
+                got["xy"] = [float(v) for v in np.asarray(got["xy"]) + np.asarray(off(name), float)]
             return got, why
         rec = can.record.event
 
@@ -227,66 +252,126 @@ class LiningUp(unittest.TestCase):
                 err = e
         return sc, arm, g, events, steps, err
 
-    def test_agrees_at_the_first_look(self):
-        sc, arm, g, ev, steps, err = self.run_pick(lambda n, k: (0.0, 0.0), stop_after="pre")
+    def test_one_look_from_pre(self):
+        sc, arm, g, ev, steps, err = self.run_pick(lambda n: (0.0, 0.0), stop_after="pre")
         self.assertIsNone(err)
-        self.assertEqual(len(ev), 1, ev)                                            # the find and one look: agreed
-        self.assertNotIn("Lining up with the can again", steps)
-        self.assertGreater(ev[0]["back_m"], 0.02)                                   # backed out for it: the camera
-        self.assertGreaterEqual(ev[0]["range_m"], 0.29, ev[0])                      # beyond its depth's minimum
-        self.assertFalse(ev[0]["inside_min"])
-        for k in ("valid_frac", "fit_rms_m", "fell_back"):
+        self.assertEqual(len(ev), 1, ev)
+        for k in ("range_m", "spread_m", "rows", "from_depth"):
             self.assertIn(k, ev[0])
+        self.assertLess(ev[0]["spread_m"], 0.003, ev[0])                            # one round thing
+        self.assertLess(ev[0]["off_m"], 0.004, ev[0])
         h = actions._held(config.session())[0]
         T, _ = arm.tool()
-        self.assertLess(np.linalg.norm(T - grasp_poses(h)["pre"][0]), 0.002)       # and in again to pre
+        self.assertLess(np.linalg.norm(T - grasp_poses(h)["pre"][0]), 0.002)       # at pre
 
-    def test_36_mm_off_then_agreeing_goes_in(self):
-        # the find 36 mm off along the view (Snorlax 2026-12-08: +32 mm x, -17 mm y); the looks from in front right
+    def test_find_36_mm_off_the_look_from_pre_is_taken(self):
+        # the find 36 mm off (Snorlax 2026-12-08: +32 mm x, -17 mm y); the look from in front right: moved there, in
         sc, arm, g, ev, steps, err = self.run_pick(
-            lambda n, k: (-0.032, 0.017) if n == "can" else (0.0, 0.0), stop_after="hold", stop_at=0.17)
+            lambda n: (-0.032, 0.017) if n == "can" else (0.0, 0.0), stop_after="hold", stop_at=0.18)
         self.assertIsNone(err)
-        self.assertEqual(len(ev), 2, ev)
+        self.assertEqual(len(ev), 1, ev)
         self.assertAlmostEqual(ev[0]["off_m"], 0.0362, delta=0.004)
-        self.assertLess(ev[1]["off_m"], 0.008)
-        self.assertIn("Lining up with the can again", steps)
         s = config.session()
         self.assertTrue(s["holding"])
         h = actions._held(s)[0]
         self.assertLess(np.linalg.norm(h.p[:2] - np.asarray(sc.can_xy)), 0.004, h.p)
 
-    def test_converges_in_two_looks(self):
-        # each look nearer the true place: 20 mm, then 3 mm further on -- in at the second
-        sc, arm, g, ev, steps, err = self.run_pick(
-            lambda n, k: (0.020, 0.0) if n == "can" else ((0.0, 0.0) if n == "can_pre" else (-0.003, 0.0)),
-            stop_after="pre")
+    def test_not_seen_from_pre_keeps_the_find(self):
+        sc, arm, g, ev, steps, err = self.run_pick(lambda n: (0.0, 0.0), stop_after="pre", seen=False)
         self.assertIsNone(err)
-        self.assertEqual(len(ev), 2, ev)
-        self.assertAlmostEqual(ev[0]["off_m"], 0.020, delta=0.003)
-        self.assertAlmostEqual(ev[1]["off_m"], 0.003, delta=0.0015)
-        self.assertIn("Lining up with the can again", steps)
+        self.assertEqual(ev[0]["seen"], False)
         h = actions._held(config.session())[0]
-        self.assertLess(np.linalg.norm(h.p[:2] - (np.asarray(sc.can_xy) - [0.003, 0.0])), 0.003, h.p)
+        self.assertLess(np.linalg.norm(h.p[:2] - np.asarray(sc.can_xy)), 0.004, h.p)
 
-    def test_never_agreeing_is_refused_in_can_words(self):
-        sc, arm, g, ev, steps, err = self.run_pick(
-            lambda n, k: (0.0, 0.0) if n == "can" else (0.02 * (1 + int(n[7:] or 0)), 0.0), stop_after="hold")
+    def test_beyond_max_m_refused_in_can_words(self):
+        sc, arm, g, ev, steps, err = self.run_pick(lambda n: (0.0, 0.0) if n == "can" else (0.07, 0.0),
+                                                   stop_after="hold")
         self.assertIsNotNone(err)
-        self.assertEqual(len(ev), 3, ev)                                            # max_rounds looks, then refused
+        self.assertEqual(len(ev), 1)
+        self.assertIn("at most 60", str(err))
         self.assertIn("the can not lined up", str(err))
-        self.assertIn("between looks", str(err))
         said = ui_text.pick_retry("pickup_failed", str(err))
         self.assertIn("can", said)
         self.assertNotIn("handle", said)
         self.assertFalse(config.session().get("holding"))
         self.assertTrue(all(p == CLOSED for p, _, _ in g.grips), g.grips)          # never opened, never went in
 
-    def test_beyond_max_m_refused_at_once(self):
-        sc, arm, g, ev, steps, err = self.run_pick(lambda n, k: (0.0, 0.0) if n == "can" else (0.07, 0.0),
-                                                   stop_after="hold")
-        self.assertIsNotNone(err)
-        self.assertEqual(len(ev), 1)
-        self.assertIn("at most 60", str(err))
+
+class Scan(unittest.TestCase):
+    """drink_scan captured: the look over the whole table first and the can found there -- no look at the tapped cup.
+    The planner refusing the scan's pose, or no can seen from it: the look at the tapped cup (here, no tap: drink_gaze),
+    as without a scan."""
+
+    def setUp(self):
+        from rammp_feeding.config import state_dir
+        self.f = state_dir() / "drink_scan.json"                    # (the test site's scan: drink_gaze's view)
+        self.f.write_text(json.dumps(dict(label="drink_scan (test)", joints_deg=captured("drink_gaze"))))
+
+    def tearDown(self):
+        self.f.unlink()
+
+    def run_pick(self, refuse=False, miss_first=False, tracked=None):
+        sc, robot, arm, g = setup(stop_at=0.18)
+        labels, real_travel, real_find = [], actions._travel, can.find
+        calls = []
+
+        def travel(arm_, goal, label, **kw):
+            labels.append(label)
+            if refuse and label == "to look over the table" and (refuse == "both" or not kw.get("pose")):
+                raise PlanError("cuRobo: goal collides with seat (test)")
+            return real_travel(arm_, goal, label, **kw)
+
+        def find(*a, **kw):
+            calls.append(kw)
+            if miss_first and len(calls) == 1:
+                raise RuntimeError("SAM3 found no can (test)")
+            return real_find(*a, **kw)
+        loc = (lambda robot_: dict(xy=tracked, instance_id="drink_cup_7")) if tracked else \
+            (lambda robot_: dict(none="no selection kept (test)"))
+        with mock.patch.object(actions, "_travel", travel), mock.patch.object(can, "find", find), \
+                mock.patch("rammp_drinking.gaze.locate", loc):
+            actions.pick_up(robot, arm, g, stop_after="hold")
+        s = config.session()
+        h = actions._held(s)[0]
+        self.assertTrue(s["holding"])
+        self.assertLess(np.linalg.norm(h.p[:2] - np.asarray(sc.can_xy)), 0.004, h.p)
+        return s, labels, calls
+
+    def test_found_from_the_look_over_the_table(self):
+        s, labels, calls = self.run_pick()
+        self.assertEqual(s["gaze"]["source"], "scan")
+        self.assertEqual(labels[0], "to look over the table")
+        self.assertNotIn("to drink_gaze", labels)
+        self.assertIsNone(calls[0]["near_xy"])                       # (no tap: SAM3's best)
+
+    def test_nearest_the_tapped_cup_the_tracker_reads_off(self):
+        s, labels, calls = self.run_pick(tracked=[0.98, -0.05])      # the tracker 0.18 m out (odom3d's +x bias)
+        self.assertEqual(s["gaze"]["source"], "scan")
+        self.assertEqual(calls[0]["near_xy"], [0.98, -0.05])
+        self.assertIsNone(calls[0].get("near_m"))                    # (the nearest: no limit on how far)
+
+    def test_scan_shape_refused_its_view_planned(self):
+        s, labels, calls = self.run_pick(refuse="joints")
+        self.assertEqual(labels[:2], ["to look over the table", "to look over the table"])
+        self.assertEqual(s["gaze"]["source"], "scan")
+
+    def test_scan_refused_by_the_planner_looks_at_the_cup(self):
+        s, labels, calls = self.run_pick(refuse="both")
+        self.assertEqual(labels[:3], ["to look over the table", "to look over the table", "to drink_gaze"])
+        self.assertEqual(s["gaze"]["source"], "captured")
+
+    def test_no_can_seen_from_the_scan_looks_at_the_cup(self):
+        s, labels, calls = self.run_pick(miss_first=True)
+        self.assertEqual(labels[:2], ["to look over the table", "to drink_gaze"])
+        self.assertEqual(s["gaze"]["source"], "captured")
+        self.assertEqual(len(calls), 2)
+
+    def test_mug_never_scans(self):
+        cfg["drinking"]["vessel"] = "mug"
+        try:
+            self.assertFalse(actions._scan_on())
+        finally:
+            cfg["drinking"]["vessel"] = "can"
 
 
 class MugUnchanged(unittest.TestCase):

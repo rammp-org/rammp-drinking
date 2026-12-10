@@ -10,7 +10,6 @@ import json
 import os
 import time
 import unittest
-from unittest import mock
 
 os.environ["RAMMP_TEST_VESSEL"] = "can"
 os.environ["RAMMP_TEST_SITE"] = "snorlax"
@@ -71,32 +70,39 @@ class Reach(unittest.TestCase):
                                              n_random=int(A["seeds"]), spread_deg=float(A["spread_deg"]))
             self.assertIsNotNone(qs, info)
 
-    def test_the_look_backed_out_from_pre_is_reachable(self):
-        g = vessel.G()
-        A = pick_checks.setting(g, "arm_shape")
-        for xy in ((0.659, 0.075), (0.690, 0.242), (0.7766, 0.0993)):
+    def test_the_way_in_goes_round_the_forks_stand(self):
+        """The fork's stand between the arm's base and the can: the straight-out way in passes over it, so the first way
+        in clear of it (and reached) is taken; the stand in the planner's world for the can even with drinking.stand
+        off -- the mug's world as the site set it."""
+        from rammp_drinking import mug
+        from rammp_feeding.config import state_dir
+        xy = (0.690, 0.242)
+        b = np.degrees(np.arctan2(xy[1], xy[0]))
+        c = np.asarray(xy) - 0.20 * np.array([np.cos(np.radians(b)), np.sin(np.radians(b))])   # 0.2 m toward the base
+        f = state_dir() / "utensil_state.json"
+        f.write_text(json.dumps(dict(holding=False, stand=dict(centre=[float(c[0]), float(c[1]), TABLE + 0.12],
+                                                               long_axis=[0.0, 1.0, 0.0], size_m=[0.029, 0.056],
+                                                               depth_m=0.046, notch=[-1.0, 0.0, 0.0]))))
+        cfg["drinking"]["stand"]["use"] = False
+        try:
+            self.assertTrue(mug.stand_obstacles())                       # (the can: in the world all the same)
+            ok, why = can.clear_of_stand(xy, can.turns_for(xy)[0])
+            self.assertFalse(ok, why)
+            self.assertIn("fork", why)
             arm, q = self.look(xy)
-            _, arm2 = arm_at(q)
-            turn, _ = can.choose_turn(arm2, xy, TABLE)
-            h = can.grip_at(xy, TABLE, turn)
-            P = grasp_poses(h)
-            qs, info = pick_checks.arm_shape(arm2, P, float(g.rise_m), q, g.ik_seeds_deg, float(A["min_margin_deg"]),
-                                             n_random=int(A["seeds"]),
-                                             spread_deg=float(A["spread_deg"]))
-            self.assertIsNotNone(qs, "%s: %s" % (xy, info))
-            q_pre = arm2.ik(*P["pre"], qs)
-            self.assertIsNotNone(q_pre, xy)
-            want = can.look_extra(arm2, h)[0]
-            e, how = can.look_back(arm2, h, q_pre)
-            self.assertGreater(e, 0.04, "%s: %s" % (xy, how))
-            self.assertLessEqual(e, want + 1e-9)
-            with mock.patch.object(can, "look_extra", lambda arm, h: (0.09, "90 mm (the tilt30 mount's ~86)")):
-                e, how = can.look_back(arm2, h, q_pre)
-            self.assertGreater(e, 0.04, "%s: %s" % (xy, how))
+            t, ok2, how = can.reach(arm, xy, TABLE, q, time.time() + 10.0)
+            self.assertTrue(ok2, how)
+            self.assertTrue(can.clear_of_stand(xy, t)[0], (t, how))
+            self.assertGreaterEqual(abs(t - b), 15.0 - 1e-6)
+            with vessel.using("mug"):
+                self.assertEqual(mug.stand_obstacles(), [])              # (the mug: the site's drinking.stand.use)
+        finally:
+            f.unlink()
+            cfg["drinking"]["stand"]["use"] = True
 
     def test_unreachable_can_returns_false_fast(self):
-        xy = (0.55, 0.0)
-        arm, q = self.look(xy)
+        arm, q = self.look((0.690, 0.242))
+        xy = (1.40, 0.0)                                             # (past the arm's reach from every way in)
         t0 = time.time()
         turn, ok, why = can.reach(arm, xy, TABLE, q, time.time() + float(cfg.drinking.can.reach.check_s))
         took = time.time() - t0

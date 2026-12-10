@@ -189,7 +189,8 @@ def _tracked_aim_z(got: dict) -> float | None:
     raw = got.get("raw_xyz")
     if raw is None or len(raw) < 3 or not np.isfinite(raw[2]):
         return None
-    M = D().mug
+    from rammp_drinking import vessel
+    M = vessel.M()
     up = M.get("handle_centre_above_bottom_m", None)
     if up is None:
         return float(raw[2])
@@ -341,7 +342,8 @@ def cup_body_xy(robot, arm, near_xy) -> tuple[np.ndarray | None, str]:
     W, uv, _ = world_points(arm.cam, arm, Dm, q)
     o, _ = scene.camera_pose(arm, q)
     tz = cup_table()[0]
-    r = float(D().mug.get("radius_m", 0.04) or 0.04)
+    from rammp_drinking import vessel
+    r = float(vessel.M().get("radius_m", 0.04) or 0.04)
     seen = []
     for d in sorted(dets, key=lambda d: -d.score):
         pts = W[_in(d.mask, uv)]
@@ -407,7 +409,8 @@ def found(h, g: dict) -> None:
     if g.get("source") != "selection" or not g.get("cup_xy"):
         return
     d = float(np.hypot(*(np.asarray(h.p[:2], float) - np.asarray(g["cup_xy"], float))))
-    ax = D().mug.get("handle_to_axis_m", None)
+    from rammp_drinking import vessel
+    ax = vessel.M().get("handle_to_axis_m", None)
     ax = float(np.linalg.norm(ax)) if isinstance(ax, (list, tuple)) else (None if ax is None else float(ax))
     log.info("  the handle %.0f mm from the tracker's cup (%s)%s", 1000 * d, g.get("instance_id"),
              "" if ax is None else "; the handle is %.0f mm off the cup's axis, so the tracker %.0f-%.0f mm off" % (
