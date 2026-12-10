@@ -135,10 +135,11 @@ def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m,
     Uses a learned `opening_mask` first when provided (which cleanly bridges straws crossing the opening), else the
     opening inside the mask's outline (_holes, largest first, at least handle.min_opening_px). Vertically, anchors from
     the camera's side (the top bar's underside, which is always a solid blue bar, since the sill's top hides the bottom
-    from above). Horizontally, uses the visible opening midpoint whenever the view is mild/straight-on (< 20 deg
-    oblique) or the visible width is a healthy fraction of ww (>= 0.65 * ww) — and clamps inside [lo + 0.40*span,
-    hi - 0.40*span] even at steeper angles so a straw or cup rim clipping the open cup-side edge can never push the
-    fingers into the outer post. ValueError without a matching opening: fingers are never sent to a guess."""
+    from above). Horizontally, on head-on/mild views (< 20 deg oblique), measures the true inner gap directly between
+    the left & right blue posts of `mask` across 2 mm vertical slices (immune to Velcro-strap gaps, outside convex-hull
+    slivers, and grip notches, landing within ~1 mm of the physical centre); at steeper oblique angles where the cup
+    body occludes the cup-side wall, anchors from the un-occluded outer post using per-slice median edges. ValueError
+    without a matching opening: fingers are never sent to a guess."""
     from rammp_feeding import scene
     hh, ww = (float(v) for v in size_m)
     o, Rc = scene.camera_pose(arm, q)
@@ -181,17 +182,63 @@ def window(mask: np.ndarray, arm, q, p: np.ndarray, R: np.ndarray, size_m,
         if not (0.5 * hh <= span_h <= max_frac * hh and 0.5 * ww <= span_w <= max_frac * ww):
             continue
         rel_o = (o - p) @ R
-        lat_deg = float(np.degrees(np.arctan2(abs(float(rel_o[1])), max(1e-6, float(rel_o[2])))))
         side = np.where(rel_o[:2] >= 0, 1.0, -1.0)    # the camera's side of the plane's centre, each way
         edge = np.where(side > 0, hi, lo)
         ctr = edge - side * np.array([hh, ww]) / 2
-        # Horizontally: a C-handle has a solid outer post on one side and the open cup/straw side on the other.
-        # Center on the visible opening midpoint whenever straight-on/mild (< 20 deg) or well-seen (>= 0.65 * ww),
-        # and clamp away from both edges even at steeper oblique angles so straw/lid clipping never pulls into a post.
-        if lat_deg < 20.0 or 0.65 * ww <= span_w <= 1.15 * ww:
-            ctr[1] = 0.5 * (lo[1] + hi[1])
-        else:
-            ctr[1] = float(np.clip(ctr[1], lo[1] + 0.40 * span_w, hi[1] - 0.40 * span_w))
+        oblique_deg = float(np.degrees(np.arctan2(abs(float(rel_o[1])), max(1e-6, float(rel_o[2])))))
+
+        # Horizontally:
+        # 1) On head-on/mild views (< 20 deg oblique), scan horizontal inner-wall gaps directly on `mask` in 2 mm
+        #    vertical slices across the middle 18%-82% of handle height. Rows where a Velcro strap breaks the right
+        #    post have only one blue run (skipped), outside convex-hull slivers never enter, and vertical straws
+        #    inside the window are bridged by taking [first gap's left wall .. last gap's right wall].
+        used_inner_wall = False
+        if oblique_deg < 20.0:
+            vh, uh = np.nonzero(np.asarray(mask, bool))
+            if len(uh) >= 40:
+                dh = np.stack([(uh - c.cx) / c.fx, (vh - c.cy) / c.fy, np.ones(len(uh))], 1) @ Rc.T
+                ah = (o + dh * (float((p - o) @ R[:, 2]) / (dh @ R[:, 2]))[:, None] - p) @ R[:, :2]
+                h_lo, h_hi = ah.min(0), ah.max(0)
+                h_span = float(h_hi[0] - h_lo[0])
+                h_bins = np.floor((ah[:, 0] - h_lo[0]) / 0.002).astype(int)
+                b0 = int(np.floor(0.18 * h_span / 0.002))
+                b1 = int(np.floor(0.82 * h_span / 0.002))
+                g_lo, g_hi = [], []
+                for b in range(b0, b1 + 1):
+                    ys = np.sort(ah[h_bins == b, 1])
+                    if len(ys) < 4:
+                        continue
+                    diffs = np.diff(ys)
+                    gaps = np.where(diffs > 0.010)[0]
+                    if len(gaps):
+                        gl, gh = float(ys[gaps[0]]), float(ys[gaps[-1] + 1])
+                        if 0.5 * ww <= (gh - gl) <= 1.25 * ww:
+                            g_lo.append(gl)
+                            g_hi.append(gh)
+                if len(g_lo) >= 8:
+                    ctr[1] = 0.5 * (float(np.median(g_lo)) + float(np.median(g_hi)))
+                    used_inner_wall = True
+
+        # 2) Fallback / oblique view: per-2mm-slice median of opening edges, anchored from the un-occluded outer post
+        #    when viewing obliquely from the cup's side (where the cup body clips the cup-side wall).
+        if not used_inner_wall:
+            o_bins = np.floor((a[:, 0] - lo[0]) / 0.002).astype(int)
+            s_lo, s_hi = [], []
+            for b in np.unique(o_bins):
+                ys = a[o_bins == b, 1]
+                if len(ys) >= 4:
+                    s_lo.append(float(ys.min()))
+                    s_hi.append(float(ys.max()))
+            lo_y = float(np.median(s_lo)) if s_lo else float(lo[1])
+            hi_y = float(np.median(s_hi)) if s_hi else float(hi[1])
+            cup_y = float(D().mug.handle_to_axis_m[1]) if isinstance(D().mug.handle_to_axis_m, (list, tuple)) else 0.0
+            if cup_y < 0.0 and rel_o[1] < 0.0:
+                ctr[1] = hi_y - 0.5 * ww
+            elif cup_y > 0.0 and rel_o[1] > 0.0:
+                ctr[1] = lo_y + 0.5 * ww
+            else:
+                ctr[1] = 0.5 * (lo_y + hi_y)
+        ctr[1] = float(np.clip(ctr[1], lo[1] + 0.30 * span_w, hi[1] - 0.30 * span_w))
         return p + R[:, :2] @ ctr
     raise raised_by("camera", ValueError)("no opening like the handle's %.0f x %.0f mm window in its mask (%s) -- the mask took the window "
                      "in, or the handle is hidden" % (1000 * hh, 1000 * ww, ", ".join(seen) or "none"))
@@ -261,7 +308,7 @@ def not_the_handle(pts: np.ndarray, label: str = "") -> str:
     return ""
 
 
-def _evaluate_dets(dets, W, uv, o, arm, q, rgb, H, cup_xy):
+def _evaluate_dets(dets, W, uv, o, arm, q, rgb, H, cup_xy, fixed_R: np.ndarray | None = None):
     """Score and geometrically fit a list of handle detections -> (best_Handle_or_None, why, face, whys)."""
     from types import SimpleNamespace
     from rammp_feeding.perception import _in
@@ -298,10 +345,13 @@ def _evaluate_dets(dets, W, uv, o, arm, q, rgb, H, cup_xy):
         if H.get("window_m", None) is not None:
             try:
                 p, R, face = front_face(pts, o)
+                if fixed_R is not None:
+                    R = np.asarray(fixed_R, float).copy()
                 log.info("  the handle's front face: %d of its %d points in its 10 mm layer, spread %.1f mm std, %.1f mm "
-                         "5-95%%, its normal %.0f deg round from the camera's", face["points"], face["of"],
+                         "5-95%%, its normal %.0f deg round from the camera's%s", face["points"], face["of"],
                          face["std_mm"], face["width_mm"], np.degrees(np.arccos(np.clip(
-                             R[:2, 2] @ (o - p)[:2] / max(1e-9, np.linalg.norm((o - p)[:2])), -1.0, 1.0))))
+                             R[:2, 2] @ (o - p)[:2] / max(1e-9, np.linalg.norm((o - p)[:2])), -1.0, 1.0))),
+                         " (yaw locked)" if fixed_R is not None else "")
                 p = window(d.mask, arm, q, p, R, H.window_m, opening_mask=op_mask)
             except ValueError as e:
                 why = "%s (%s)" % (e, tag)
@@ -313,6 +363,8 @@ def _evaluate_dets(dets, W, uv, o, arm, q, rgb, H, cup_xy):
             log.info("  the handle's opening %.0f x %.0f mm (high x across), %.0f mm from its outline's centre",
                      1000 * hole[1][0], 1000 * hole[1][1], 1000 * np.linalg.norm(hole[0] - p))
             p = hole[0]
+        if fixed_R is not None:
+            R = np.asarray(fixed_R, float).copy()
         best = Handle(p, R, len(pts), float(d.score), size)
         H_im, W_im = rgb.shape[:2]
         bx = d.box if d.box is not None and len(d.box) == 4 else None
@@ -328,9 +380,11 @@ def _evaluate_dets(dets, W, uv, o, arm, q, rgb, H, cup_xy):
     return best, why, face, whys
 
 
-def find(robot, arm, out: Path | None = None, depth_frames: int | None = None) -> Handle:
+def find(robot, arm, out: Path | None = None, depth_frames: int | None = None,
+         fixed_R: np.ndarray | None = None, finder_override: str | None = None) -> Handle:
     """The handle as the wrist camera sees it from here (the arm still). Uses fast local handle_seg.onnx first
-    when `drinking.handle.finder` includes 'model', falling back automatically to SAM3."""
+    when `drinking.handle.finder` starts with 'model', or SAM3 first when it starts with 'sam3' (e.g. 'sam3_model'
+    for close-up PRE recalibration), falling back automatically to the other finder."""
     from rammp_drinking import gaze, handle_model
     from rammp_feeding import scene
     from rammp_feeding.perception import world_points
@@ -347,41 +401,52 @@ def find(robot, arm, out: Path | None = None, depth_frames: int | None = None) -
     o, _ = scene.camera_pose(arm, q)
     cup_xy = gaze.last_cup_xy()
 
-    finder = str(H.get("finder", "model_sam3") or "sam3").lower()
+    finder = str(finder_override if finder_override is not None else (H.get("finder", "model_sam3") or "sam3")).lower()
+    order = [tok for tok in finder.split("_") if tok in ("model", "sam3")] or ["sam3"]
     dets, best, face, whys = [], None, None, []
     why = "SAM3 found no handle (%s)" % ", ".join(H.prompts)
     finder_used = None
 
-    if "model" in finder and handle_model.available():
-        try:
-            m_dets, m_said = handle_model.detect(rgb, conf=float(H.get("model_conf", 0.35)))
-            log.info("  handle model: %s", m_said)
-            if m_dets:
-                best, m_why, face, m_whys = _evaluate_dets(m_dets, W, uv, o, arm, q, rgb, H, cup_xy)
-                dets.extend(m_dets)
-                whys.extend(m_whys)
-                if best is not None:
-                    finder_used = "model"
-                elif m_why:
-                    why = m_why
-                    log.info("  handle model candidate rejected (%s)%s", m_why,
-                             ": falling back to SAM3" if "sam3" in finder else "")
-        except Exception as e:  # noqa: BLE001
-            log.warning("  handle model failed (%s: %s)%s", type(e).__name__, e,
-                        ": falling back to SAM3" if "sam3" in finder else "")
-
-    if best is None and "sam3" in finder:
-        s_dets = robot.detect("camera", [str(p) for p in H.prompts], float(H.score_threshold))
-        if s_dets:
-            best, s_why, face, s_whys = _evaluate_dets(s_dets, W, uv, o, arm, q, rgb, H, cup_xy)
-            dets.extend(s_dets)
-            whys.extend(s_whys)
-            if best is not None:
-                finder_used = "sam3"
-            elif s_why:
-                why = s_why
-        elif not whys:
-            why = "SAM3 found no handle (%s)" % ", ".join(H.prompts)
+    for idx, src in enumerate(order):
+        if best is not None:
+            break
+        has_next = idx + 1 < len(order)
+        if src == "model" and handle_model.available():
+            try:
+                m_dets, m_said = handle_model.detect(rgb, conf=float(H.get("model_conf", 0.35)))
+                log.info("  handle model: %s", m_said)
+                if m_dets:
+                    best, m_why, face, m_whys = _evaluate_dets(m_dets, W, uv, o, arm, q, rgb, H, cup_xy, fixed_R=fixed_R)
+                    dets.extend(m_dets)
+                    whys.extend(m_whys)
+                    if best is not None:
+                        finder_used = "model"
+                    elif m_why:
+                        why = m_why
+                        log.info("  handle model candidate rejected (%s)%s", m_why,
+                                 ": falling back to SAM3" if has_next else "")
+            except Exception as e:  # noqa: BLE001
+                log.warning("  handle model failed (%s: %s)%s", type(e).__name__, e,
+                            ": falling back to SAM3" if has_next else "")
+        elif src == "sam3":
+            try:
+                s_dets = robot.detect("camera", [str(p) for p in H.prompts], float(H.score_threshold))
+                if s_dets:
+                    best, s_why, face, s_whys = _evaluate_dets(s_dets, W, uv, o, arm, q, rgb, H, cup_xy, fixed_R=fixed_R)
+                    dets.extend(s_dets)
+                    whys.extend(s_whys)
+                    if best is not None:
+                        finder_used = "sam3"
+                    elif s_why:
+                        why = s_why
+                        if has_next:
+                            log.info("  SAM3 handle candidate rejected (%s): falling back to handle model", s_why)
+                elif not whys:
+                    why = "SAM3 found no handle (%s)" % ", ".join(H.prompts)
+            except Exception as e:  # noqa: BLE001
+                if not has_next:
+                    raise
+                log.warning("  SAM3 failed (%s: %s): falling back to handle model", type(e).__name__, e)
 
     if best is None and len(whys) > 1:                   # (the best-scored mask with depth: its reason, not the last
         first = next((w for ok, w in whys if ok), whys[0][1])   # mask's -- 2026-12-08: "2 depth points" hid a

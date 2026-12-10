@@ -59,13 +59,20 @@ class WindowObliqueAndStrawTests(unittest.TestCase):
         inner = self._project_rect_mask(o, Rc, p_h, R_h, -0.050, 0.0535, -0.017, 0.035, arm)
         ring = outer & (~inner)
 
-        with patch.object(scene, "camera_pose", return_value=(o, Rc)):
+        # With Snorlax cup geometry (handle_to_axis_m[1] = -0.0853 -> cup on -y / lo, solid outer post on +y / hi),
+        # anchoring from the un-occluded outer post (+0.035 - 0.035 = 0.0) recovers the true opening center (0 mm),
+        # staying well clear of both the outer post (+0.035) and the clipped cup side (-0.017).
+        orig_d = H.D()
+        fake_d = types.SimpleNamespace(
+            handle=orig_d.handle,
+            mug=types.SimpleNamespace(handle_to_axis_m=[0.0, -0.0853, 0.0]),
+        )
+        with patch.object(H, "D", return_value=fake_d), \
+             patch.object(scene, "camera_pose", return_value=(o, Rc)):
             got = H.window(ring, arm, None, p_h, R_h, [0.107, 0.070])
         got_y = float((got - p_h) @ R_h[:, 1])
-        expected_mid_y = 0.5 * (-0.017 + 0.035)  # +9 mm (center of visible opening, 26 mm from left post)
-        self.assertAlmostEqual(got_y, expected_mid_y, delta=0.004)
-        # Crucially, must stay at least 22 mm away from left post (+0.035)! Old bug placed it at +0.018 (17 mm)!
-        self.assertGreater(0.035 - got_y, 0.022)
+        self.assertAlmostEqual(got_y, 0.0, delta=0.004)
+        self.assertGreater(0.035 - got_y, 0.028)
 
     def test_learned_opening_mask_bridges_straw_split(self):
         """When a straw cuts the handle's opening in half, BOTH `opening_mask` (from handle_model) AND SAM3 fallback's
@@ -101,6 +108,32 @@ class WindowObliqueAndStrawTests(unittest.TestCase):
         self.assertLess(1000.0 * float(np.linalg.norm(got_model - p_h)), 3.0)
         self.assertLess(1000.0 * float(np.linalg.norm(got_sam_mid - p_h)), 3.0)
         self.assertLess(1000.0 * float(np.linalg.norm(got_sam_off - p_h)), 3.0)
+
+    def test_velcro_strap_cutout_does_not_pull_right_at_pre(self):
+        """Regression test for 2026-12-10 run 055100: at square-on PRE, a black Velcro strap breaking the middle of
+        the right blue post causes convex-hull _holes() to leak into an outside-right sliver (+13 mm). Direct
+        inner-wall gap scan on handle_mask must ignore the Velcro gap and land within 1 mm of true centre."""
+        from rammp_feeding import scene
+        arm = self._make_arm()
+        p_h = np.array([0.70, 0.0, 0.23])
+        R_h = np.column_stack([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]])
+        o = np.array([0.42, 0.0, 0.30])  # ~28 cm square-on PRE + 18 deg pitch
+        fwd = (p_h - o) / np.linalg.norm(p_h - o)
+        right = np.cross(fwd, [0.0, 0.0, 1.0])
+        right /= np.linalg.norm(right)
+        down = np.cross(fwd, right)
+        Rc = np.column_stack([right, down, fwd])
+
+        # Physical handle: inner clear opening 56 mm (y in [-0.028..+0.028]), outer posts 14 mm thick ([-0.042..+0.042])
+        outer = self._project_rect_mask(o, Rc, p_h, R_h, -0.068, 0.068, -0.042, 0.042, arm)
+        opening = self._project_rect_mask(o, Rc, p_h, R_h, -0.0535, 0.0535, -0.028, 0.028, arm)
+        # Black Velcro strap cuts completely through the right post (-y side) at mid-height (x in [-0.015..+0.010])
+        strap = self._project_rect_mask(o, Rc, p_h, R_h, -0.015, 0.010, -0.045, -0.025, arm)
+        ring_with_strap = (outer & (~opening)) & (~strap)
+        with patch.object(scene, "camera_pose", return_value=(o, Rc)):
+            got = H.window(ring_with_strap, arm, None, p_h, R_h, [0.107, 0.070])
+        got_y = float((got - p_h) @ R_h[:, 1])
+        self.assertLess(abs(1000.0 * got_y), 1.0)
 
 
 class PreRecalibrationTests(unittest.TestCase):
@@ -169,6 +202,56 @@ class PreRecalibrationTests(unittest.TestCase):
         np.testing.assert_allclose(hout.p, h1.p)
         self.assertEqual([m[0] for m in arm.moves], ["look close at the handle", "back in front of the handle"])
         np.testing.assert_allclose(arm.moves[-1][1], P1["pre"][0])
+
+    def test_align_before_insert_nudges_left_right_3mm_and_inserts(self):
+        """Interactive pre-insert alignment check moves just outside handle plane, shifts +3 mm (left) / -3 mm (right)
+        along handle +y on button taps, and returns the updated handle & grasp poses on Insert."""
+        R_h = np.column_stack([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]])
+        h1 = H.Handle(np.array([0.85, 0.07, 0.23]), R_h, points=1500, score=0.9)
+        P1 = H.grasp_poses(h1)
+        arm = self._fake_arm()
+        s = {"handle": h1.to_json(), "table_z": 0.155}
+        seq = iter(["left", "left", "right", "insert"])
+        seen_off = []
+
+        def fake_ask(off_mm, gap_m, timeout_s):
+            seen_off.append(round(off_mm, 1))
+            return next(seq)
+
+        with patch.object(actions, "save_session"), \
+             patch.object(actions, "_save_last_cup"):
+            h_out, P_out, from_chk = actions._align_before_insert(
+                robot=None, arm=arm, h=h1, tz=0.155, P=P1, s=s,
+                step=lambda *a: None, align_check=fake_ask)
+
+        self.assertTrue(from_chk)
+        self.assertEqual(seen_off, [0.0, 3.0, 6.0, 3.0])  # +3, +3, -3 -> +3 mm net left (+y)
+        np.testing.assert_allclose(h_out.p, h1.p + 0.003 * R_h[:, 1], atol=1e-6)
+        np.testing.assert_allclose(P_out["inside_bottom"][0], H.grasp_poses(h_out)["inside_bottom"][0], atol=1e-6)
+        self.assertEqual(arm.moves[0][0], "just outside the handle")
+        self.assertEqual([m[0] for m in arm.moves[1:]], ["nudge left 3 mm", "nudge left 3 mm", "nudge right 3 mm"])
+
+    def test_wrist_view_align_mode_draws_vertical_gripper_center_line(self):
+        from rammp_drinking import wrist_view
+        from rammp_feeding import scene
+
+        class FakeCam:
+            def pixel(self, pc):
+                # Simple pinhole projection (fx=400, cx=335, cy=203)
+                u = 400.0 * pc[0] / pc[2] + 335.0
+                v = 400.0 * pc[1] / pc[2] + 203.0
+                return u, v
+
+        arm = types.SimpleNamespace(cam=FakeCam())
+        wv = wrist_view.WristView(ui=None, robot=None, arm=arm, start=False)
+        rgb = np.full((400, 640, 3), 30, np.uint8)
+        with patch.object(scene, "cam_in_tool", return_value=np.array([0.0, 0.071, -0.094])), \
+             patch.object(scene, "cam_rot", return_value=np.eye(3)):
+            out = wv.draw(rgb, [0.0] * 7, {"align_mode": True, "align_gap_m": 0.015})
+        self.assertEqual(out.shape, (500, 800, 3))
+        # Vertical bright green center line must sit at x=400 (center of 800px crop centered on u_ctr=335)
+        self.assertGreater(int(out[250, 400, 1]), 220)
+        self.assertLess(int(out[250, 400, 0]), 50)
 
 
 class HandleModelDecodeTests(unittest.TestCase):

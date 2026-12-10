@@ -269,7 +269,9 @@ def _recalibrate_at_pre(robot, arm: Arm, h: Handle, tz: float, P: dict, s: dict,
         arm.straight(T_look, R_look, float(G.lift_mps), "look close at the handle", inside=("cup",))
         moved = True
         n_dep = int(PR.get("depth_frames", 6))
-        h2 = find(robot, arm, _look_dir(out, 99, "pre_recal"), depth_frames=n_dep)
+        pre_finder = str(PR.get("finder", "sam3_model"))
+        h2 = find(robot, arm, _look_dir(out, 99, "pre_recal"), depth_frames=n_dep,
+                  fixed_R=h.R, finder_override=pre_finder)
         shift_m = float(np.linalg.norm(h2.p - h.p))
         max_shift = float(PR.get("max_shift_m", 0.06))
         yaw_dot = float(np.clip(float(h2.R[:2, 2] @ h.R[:2, 2]), -1.0, 1.0))
@@ -280,6 +282,8 @@ def _recalibrate_at_pre(robot, arm: Arm, h: Handle, tz: float, P: dict, s: dict,
                         1000 * shift_m, 1000 * max_shift, yaw_diff_deg, max_yaw)
             arm.straight(*P["pre"], float(G.lift_mps), "back in front of the handle", inside=("cup",))
             return h, tz, P
+        # Preserve the clean gaze orientation h.R so close-range (~28 cm) stereo noise cannot skew insertion yaw.
+        h2 = Handle(h2.p, h.R.copy(), h2.points, h2.score, h2.size_m)
         tz2 = table_z(h2)
         P2 = grasp_poses(h2)
         q_pre2 = arm.ik(*P2["pre"], q_pre)
@@ -363,8 +367,65 @@ def _find_handle(robot, arm: Arm, s: dict, step: Step, out: Path | None) -> Hand
         % (n, where, "; ".join(misses)))
 
 
+def _align_before_insert(robot, arm: Arm, h: Handle, tz: float, P: dict, s: dict, step: Step,
+                         align_check: Callable, on_handle: Callable | None = None) -> tuple[Handle, dict, bool]:
+    """Advance the closed fingertips just outside the handle plane (fingertip_m + gap_m) and let the user inspect
+    the live wrist-camera crosshair and nudge Left / Right in step_m (3 mm) increments before final insertion."""
+    from rammp_drinking import pick_checks
+    G = D().grasp
+    AC = G.get("align_check", None) or {}
+    ft = float(G.get("fingertip_m", 0.048) or 0.048)
+    gap_m = float(AC.get("gap_m", 0.015))
+    step_m = float(AC.get("step_m", 0.003))
+    max_off = float(AC.get("max_offset_m", 0.030))
+    timeout_s = float(AC.get("timeout_s", 120.0))
+    in_m = np.asarray(G.inside_bottom_m, float)
+    pre_m = np.asarray(G.pre_m, float)
+    z_check = float(np.clip(ft + gap_m, float(in_m[2]) + 0.005, float(pre_m[2])))
+
+    def _check_pose(hh: Handle, PP: dict) -> tuple[np.ndarray, np.ndarray]:
+        return hh.p + hh.R @ np.array([float(in_m[0]), float(in_m[1]), z_check]), np.asarray(PP["inside_bottom"][1], float)
+
+    T_chk, R_chk = _check_pose(h, P)
+    step("grasp", 0.48, "Moving close to the handle for alignment check")
+    arm.straight(T_chk, R_chk, pick_checks.fast(G, "approach_fast_mps"), "just outside the handle", inside=("cup",))
+
+    total_off = 0.0
+    while True:
+        choice = align_check(1000.0 * total_off, gap_m, timeout_s)
+        if choice not in ("left", "right"):
+            log.info("  alignment check confirmed (%s, total shift %+.1f mm): inserting", choice or "insert", 1000.0 * total_off)
+            record.event("align_check_done", choice=str(choice or "insert"), offset_mm=round(1000.0 * total_off, 1))
+            return h, P, True
+        delta = +step_m if choice == "left" else -step_m
+        if abs(total_off + delta) > max_off + 1e-6:
+            log.warning("  alignment nudge %s refused: at %.0f mm limit", choice, 1000.0 * max_off)
+            continue
+        h_new = Handle(h.p + delta * h.R[:, 1], h.R.copy(), h.points, h.score, h.size_m)
+        P_new = grasp_poses(h_new)
+        T_new, R_new = _check_pose(h_new, P_new)
+        q_now = arm.q()
+        q_chk = arm.ik(T_new, R_new, q_now)
+        if q_chk is None or arm.line(q_chk, *P_new["inside_bottom"], 0.01)[0] is None:
+            log.warning("  alignment nudge %s out of local IK: staying at %+.1f mm", choice, 1000.0 * total_off)
+            continue
+        arm.straight(T_new, R_new, min(0.04, float(G.approach_mps) * 1.5), "nudge %s 3 mm" % choice, inside=("cup",))
+        h, P = h_new, P_new
+        total_off += delta
+        arm.hold(Gripper(tz, h))
+        s.update(handle=h.to_json())
+        save_session(s)
+        _save_last_cup(h, tz, holding=False)
+        if on_handle is not None:
+            on_handle(h)
+        log.info("  alignment nudge %s %.1f mm -> total %+.1f mm", choice, 1000.0 * abs(delta), 1000.0 * total_off)
+        record.event("align_nudge", direction=choice, step_mm=round(1000.0 * abs(delta), 1),
+                     total_offset_mm=round(1000.0 * total_off, 1))
+
+
 def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step, out: Path | None = None,
-            start_at: str = "", stop_after: str = "", on_handle: Callable | None = None) -> dict:
+            start_at: str = "", stop_after: str = "", on_handle: Callable | None = None,
+            align_check: Callable | None = None) -> dict:
     G = D().grasp
     run = _slice(PICK_STEPS, start_at, stop_after)
     s = dict(session())
@@ -424,8 +485,11 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         if "in" in run and bool((D().handle.get("pre_recal", None) or {}).get("use", True)):
             h, tz, P = _recalibrate_at_pre(robot, arm, h, tz, P, s, step, out, on_handle=on_handle)
     if "in" in run:
+        from_check = False
+        if align_check is not None:
+            h, P, from_check = _align_before_insert(robot, arm, h, tz, P, s, step, align_check, on_handle=on_handle)
         step("grasp", 0.52, "Reaching into the handle")
-        _insert(robot, arm, h, P)
+        _insert(robot, arm, h, P, skip_fast=from_check)
     if "top" in run:
         arm.straight(*P["inside_top"], float(G.approach_mps), "up against the handle", inside=("cup",),
                      torque_stop=False)
@@ -937,7 +1001,7 @@ def _arm_shape(arm: Arm, P, h: Handle | None = None) -> list[float]:
     return q
 
 
-def _insert(robot, arm: Arm, h: Handle, P) -> None:
+def _insert(robot, arm: Arm, h: Handle, P, skip_fast: bool = False) -> None:
     """In front of the handle -> into it (inside_bottom), at approach_mps. drinking.grasp.insert_guard_n: under the
     arm driver's force estimate (force.ForceGuard), at most that back along the way in or across it (Snorlax at 0.010
     m/s: the estimate swings +-1 N, peaks 1.8 N in free air; 1.5 N false-trips; an empty cup tips near 1 N on a post,
@@ -947,7 +1011,7 @@ def _insert(robot, arm: Arm, h: Handle, P) -> None:
     G = D().grasp
     lim = pick_checks.insert_guard_n(G)
     T, R = P["inside_bottom"]
-    F = _fast_until(h, P)
+    F = None if skip_fast else _fast_until(h, P)
     if F is not None:                                        # the free air at approach_fast_mps, unguarded by force
         arm.straight(F, R, pick_checks.fast(G, "approach_fast_mps"), "toward the handle", inside=("cup",))
     if lim is None:

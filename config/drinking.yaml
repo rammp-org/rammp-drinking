@@ -78,9 +78,10 @@ drinking:
     z_from_table: false         # the found handle moved up or down its own face to the cup's table (drinking.table.
                                 # height_m, else workspace.table_height_m: a touch-off) + mug.handle_centre_above_bottom_m,
                                 # across and its turn as found (its plane kept); refused without the table's height
-    pre_recal:                  # close-up square-on recalibration right at PRE before insertion (off by default: at
-      use: false                # ~28 cm OAK-D Pro is near its 24 cm min stereo range, causing L/R depth skew; gaze
-      back_m: 0.04              # handle_seg.onnx + centered window() already lands cleanly inside the opening)
+    pre_recal:                  # close-up square-on recalibration right at PRE before insertion: uses SAM3 (fallback
+      use: true                 # handle_seg.onnx) with direct inner-wall gap scan and clean gaze yaw lock (fixed_R)
+      finder: sam3_model        # so close-range stereo noise never skews insertion yaw and Velcro-strap gaps never bleed
+      back_m: 0.04
       up_m: 0.02
       pitch_deg: 18.0
       max_step_deg: 45.0
@@ -118,6 +119,12 @@ drinking:
     gripper_closed: 0.9         # closed fingers to enter/release the handle (0.9 avoids crushing foam pads)
     gripper_open: 0.0           # opened inside the handle to hold it
     open_speed: 0.2
+    align_check:                # live wrist-camera alignment check just outside the handle plane before insertion
+      use: true                 # shows zoomed wrist camera + vertical gripper-tips center line with Left/Right/Insert
+      gap_m: 0.015              # fingertips stopped 15 mm outside handle front face (z_tool = fingertip_m + gap_m)
+      step_m: 0.003             # 3 mm lateral nudge per Left / Right tap
+      max_offset_m: 0.030       # safety cap on cumulative manual lateral nudge (+-30 mm)
+      timeout_s: 120.0          # wait timeout per tap
     open_force: 0.4
     lock_margin: 0.05           # opened within this of gripper_open: nothing between fingers -> missed handle
     gripper_speed: 0.2

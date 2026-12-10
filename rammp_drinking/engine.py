@@ -69,6 +69,9 @@ NOT_NOW_BUTTON = {"button_id": "not_now", "label": "Not now"}
 CANCEL_SIP_BUTTON = {"button_id": "cancel_sip", "label": "Cancel sip"}
 TRY_PICK_BUTTON = {"button_id": "retry", "label": "Try again", "default": True}
 CANCEL_PICK_BUTTON = {"button_id": "cancel", "label": "Cancel"}
+ALIGN_LEFT_BUTTON = {"button_id": "left", "label": "← Left (3 mm)"}
+ALIGN_RIGHT_BUTTON = {"button_id": "right", "label": "Right (3 mm) →"}
+ALIGN_INSERT_BUTTON = {"button_id": "insert", "label": "Insert", "default": True}
 NO_SESSION_TOKEN = "no session token in the goal: the screen would not show this drink; press Start again"
 RESEND_S = 1.0      # a question's first wait: then sent again, once (an update just after its goal's accept is refused)
 REPEAT_AT = 3       # consecutive identical pick-up failures before suggesting moving/turning the cup
@@ -457,7 +460,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         record.session("drink_" + RUN_NAMES[action_id])      # (record.enabled: the run record, named as the CLI's)
 
         def do_pick() -> dict | None:
-            view = wrist_view.WristView(ui, robot, arm) if wrist_view.on() and getattr(ui, "connected", False) else None
+            align_on = bool(((config.D().grasp.get("align_check", None) or {}).get("use", False))) and getattr(ui, "connected", False)
+            view = wrist_view.WristView(ui, robot, arm) if (wrist_view.on() or align_on) and getattr(ui, "connected", False) else None
             if view is not None:
                 view.look()
 
@@ -467,9 +471,26 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 scaled = 0.40 * float(pct) if action_id == "drink" else float(pct)
                 step(name, scaled, message)
 
+            def ask_align(offset_mm: float, gap_m: float, timeout_s: float):
+                if view is not None:
+                    view.align_mode(True, gap_m=gap_m)
+                if abs(offset_mm) < 0.5:
+                    off_txt = "centered"
+                else:
+                    off_txt = "%s %.0f mm" % ("left" if offset_mm > 0 else "right", abs(offset_mm))
+                msg = "Check gripper line with handle (%s). Nudge 3 mm or press Insert." % off_txt
+                scaled = 0.40 * 0.50 if action_id == "drink" else 0.50
+                ctx.progress("grasp", scaled, msg, pausable=False)
+                ans = ui.ask(msg, [ALIGN_LEFT_BUTTON, ALIGN_RIGHT_BUTTON, ALIGN_INSERT_BUTTON],
+                             title="Check Handle Alignment", timeout_s=timeout_s)
+                if ans not in ("left", "right") and view is not None:
+                    view.align_mode(False)
+                return ans
+
             try:
                 return actions.pick_up(robot, arm, grip, pick_step, out=_pick_record(),
-                                       on_handle=(view.aim if view is not None else None))
+                                       on_handle=(view.aim if view is not None else None),
+                                       align_check=(ask_align if align_on else None))
             finally:
                 if view is not None:
                     view.close()

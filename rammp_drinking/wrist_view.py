@@ -49,7 +49,8 @@ class WristView:
         self.crop = bool(V.get("crop", True))
         self.margin = float(V.get("crop_margin", 0.45))
         self._lock = threading.Lock()
-        self._state = dict(handle=None, q0=None, mask=None, win_m=DEFAULT_WIN_M, mask_box=None)
+        self._state = dict(handle=None, q0=None, mask=None, win_m=DEFAULT_WIN_M, mask_box=None,
+                           align_mode=False, align_gap_m=0.015)
         self._want_shown, self._is_shown = False, False
         self._quit = threading.Event()
         self._wake = threading.Event()
@@ -93,6 +94,15 @@ class WristView:
                 self._want_shown = True
         except Exception as e:  # noqa: BLE001
             self._fail("aim", e)
+        self._wake.set()
+
+    def align_mode(self, active: bool, gap_m: float = 0.015) -> None:
+        """Close-up pre-insert alignment check: zoomed wrist feed with vertical gripper-tips center line."""
+        with self._lock:
+            self._state["align_mode"] = bool(active)
+            self._state["align_gap_m"] = float(gap_m)
+            if active:
+                self._want_shown = True
         self._wake.set()
 
     def hide(self) -> None:
@@ -148,7 +158,10 @@ class WristView:
                     self._is_shown = False
             if self._quit.is_set() and not self._is_shown:
                 break
-            self._wake.wait(max(0.0, self.period - (time.time() - t0)))
+            with self._lock:
+                fast_align = bool(self._state.get("align_mode", False))
+            period = min(self.period, 1.0 / 6.0) if fast_align else self.period
+            self._wake.wait(max(0.0, period - (time.time() - t0)))
             self._wake.clear()
 
     def _frame(self) -> np.ndarray | None:
@@ -166,10 +179,64 @@ class WristView:
             s = dict(self._state)
         return self.draw(rgb, q, s)
 
+    def _gripper_center_px(self, gap_m: float) -> tuple[float, float | None, float | None] | None:
+        """Project the closed gripper-tips center axis (+z in tool frame at z = fingertip_m + gap_m) and optional
+        +-8 mm finger-width edges into wrist camera pixel coordinates."""
+        try:
+            t_tc = scene.cam_in_tool()
+            R_tc = scene.cam_rot()
+            ft = float(D().grasp.get("fingertip_m", 0.048) or 0.048)
+            z_pln = ft + max(0.0, float(gap_m))
+            p_ctr = R_tc.T @ (np.array([0.0, 0.0, z_pln]) - t_tc)
+            if p_ctr[2] <= 0.02:
+                return None
+            u_c, _ = self.arm.cam.pixel(p_ctr[:, None])
+            u_center = float(u_c[0])
+            # +-8 mm closed-finger outer boundary along camera horizontal (+u) axis at the handle plane
+            half_w = 0.008
+            p_l = R_tc.T @ (np.array([0.0, 0.0, z_pln]) - half_w * R_tc[:, 0] - t_tc)
+            p_r = R_tc.T @ (np.array([0.0, 0.0, z_pln]) + half_w * R_tc[:, 0] - t_tc)
+            u_l = float(self.arm.cam.pixel(p_l[:, None])[0][0]) if p_l[2] > 0.02 else None
+            u_r = float(self.arm.cam.pixel(p_r[:, None])[0][0]) if p_r[2] > 0.02 else None
+            return u_center, u_l, u_r
+        except Exception:  # noqa: BLE001
+            return None
+
     def draw(self, rgb: np.ndarray, q, s: dict) -> np.ndarray:
-        """Render an 800x500 RGB overlay frame with green handle mask (at gaze) and yellow 3D window outline."""
+        """Render an 800x500 RGB overlay frame: either zoomed alignment view with vertical gripper-tips center line
+        (align_mode), or green handle mask (at gaze) + yellow 3D window outline."""
         im = np.array(rgb, np.uint8, copy=True)
         H, W = im.shape[:2]
+        if s.get("align_mode"):
+            gap_m = float(s.get("align_gap_m", 0.015))
+            gp = self._gripper_center_px(gap_m)
+            u_ctr = gp[0] if gp is not None else W / 2.0
+            # Crisp 2x zoom on the lower-center frame where handle posts + top bar + closed fingertips sit
+            bw = min(float(W), 400.0)
+            bh = min(float(H), bw / (SIZE[0] / SIZE[1]))
+            cx = min(max(float(u_ctr), bw / 2.0), float(W) - bw / 2.0)
+            x0, x1 = cx - bw / 2.0, cx + bw / 2.0
+            y1 = float(H)
+            y0 = max(0.0, y1 - bh)
+            out = Image.fromarray(im).resize(SIZE, Image.BILINEAR, box=(x0, y0, x1, y1))
+            sx = SIZE[0] / (x1 - x0)
+            draw = ImageDraw.Draw(out)
+            # Subtle +-8 mm closed-finger outer guide lines (dashed cyan)
+            if gp is not None:
+                for u_edge in (gp[1], gp[2]):
+                    if u_edge is not None:
+                        xe = float((u_edge - x0) * sx)
+                        for y_dash in range(0, SIZE[1], 18):
+                            draw.line([(xe, y_dash), (xe, min(SIZE[1], y_dash + 9))], fill=(0, 210, 255), width=2)
+            # Crisp vertical gripper-tips center line (high-contrast bright green with dark outline)
+            xc = float((u_ctr - x0) * sx)
+            draw.line([(xc - 2, 0), (xc - 2, SIZE[1])], fill=(0, 0, 0), width=1)
+            draw.line([(xc + 2, 0), (xc + 2, SIZE[1])], fill=(0, 0, 0), width=1)
+            draw.line([(xc, 0), (xc, SIZE[1])], fill=(0, 255, 120), width=3)
+            # Small crosshair tick near bottom where closed fingertips sit
+            draw.line([(xc - 18, SIZE[1] - 28), (xc + 18, SIZE[1] - 28)], fill=(0, 255, 120), width=2)
+            return np.asarray(out)
+
         h = s.get("handle")
         o, Rc = scene.camera_pose(self.arm, q)
         still = h is not None and s.get("q0") is not None and np.max(np.abs(np.subtract(q, s["q0"]))) < 0.5
