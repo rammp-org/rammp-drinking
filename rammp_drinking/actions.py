@@ -229,7 +229,7 @@ def _recentre_if_clipped(robot, arm: Arm, h: Handle, step: Step, out: Path | Non
     clipped = bool(getattr(v, "clipped", False))
     dist_m = float(getattr(v, "cam_dist_m", 0.0) or 0.0)
     oblique_deg = float(getattr(v, "oblique_deg", 0.0) or 0.0)
-    if not (clipped or dist_m > 0.38 or oblique_deg > 10.0):
+    if not (clipped or dist_m > 0.48 or oblique_deg > 10.0):
         return h
     q, how = _close_square_joints(arm, h)
     if q is None and (clipped or dist_m > 0.50):
@@ -251,6 +251,7 @@ def _recentre_if_clipped(robot, arm: Arm, h: Handle, step: Step, out: Path | Non
         dp_h = 1000.0 * ((h2.p - h.p) @ h.R)
         log.info("  recalibrated handle close-up at (%.3f %.3f %.3f) (shift %.1f mm: up %+.1f, left %+.1f, out %+.1f mm)",
                  *h2.p, shift_mm, dp_h[0], dp_h[1], dp_h[2])
+        h2._recalibrated = True
         return h2
     except Exception as e:  # noqa: BLE001
         if type(e).__name__ == "Cancelled":
@@ -364,7 +365,9 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
             else:
                 log.info("    above in front of the handle (%s): planning to its tool pose instead", e)
                 arm.travel(q_pre, "above in front of the handle", pose=True)
-        s["to_pre"] = arm.last_run
+        # If we moved to a low close-up square look before `above`, don't retrace `to_pre` back down in front of the
+        # cup during put_down's `home` step: plan cleanly from high `above` straight to `home`.
+        s["to_pre"] = None if getattr(h, "_recalibrated", False) else arm.last_run
         save_session(s)
     if "pre" in run:
         step("grasp", 0.42, "Lining up with the handle")
