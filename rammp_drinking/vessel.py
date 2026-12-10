@@ -81,7 +81,8 @@ def measured() -> dict:
     from rammp_feeding.config import read_json, state_dir
     p = state_dir() / STATE
     try:
-        mt = p.stat().st_mtime_ns
+        st = p.stat()
+        mt = (str(p), st.st_mtime_ns, st.st_size)
     except OSError:
         return {}
     if _MEASURED["mtime"] != mt:

@@ -370,6 +370,9 @@ class SwingArm:
     def q(self):
         return list(self.qv)
 
+    def tool(self, q=None):
+        return np.zeros(3), np.eye(3)
+
     def run(self, path, label, durations=None, **kw):
         self.runs.append(label)
         for p in path:

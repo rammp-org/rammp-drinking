@@ -116,6 +116,7 @@ def drop_stale_hold(read: Callable[[], float | None] | None, where: str) -> bool
     log.info("    no cup in the fingers %s (at %.3f): the session cleared to empty", where, float(at))
     record.event("stale_hold_cleared", where=where, at=float(at))
     s.update(holding=False, t=time.time())
+    s.pop("measured", None)
     save_session(s)
     return True
 
@@ -546,6 +547,8 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
         arm.hold(Gripper())
     if "gaze" in run:
         step("gaze", 0.05, "Looking for the can" if can else "Looking for the cup")
+        s.pop("measured", None)                              # (new pick: never carry a prior vessel's height into gaze)
+        save_session(s)
         grip(float(G.gripper_closed))
         s["gaze"] = (_to_scan(robot, arm, step) if _scan_on() else None) or _to_gaze(robot, arm, step)
         s["to_gaze"] = arm.last_run

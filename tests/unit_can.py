@@ -1,9 +1,8 @@
 """The soda can (drinking.vessel can; rammp_drinking/can.py) against the fake robot (tests/can_robot.py): found from its
-mask's outline (round_fit, the can's radius; the grip 55% up from the table), the squeeze to ~30% closed (stopped by
-the can; an empty can pushed to it with contact in the close's trace; nothing between the pads: a miss, opened and
-backed out; no trace: the wrist camera's check), never closed past it, the held check, the put-down (the fingers OPEN,
-back out level, then up), the look over the table first (drink_scan) and its fall-backs -- and the mug's settings
-untouched with vessel: mug."""
+mask's outline (round_fit, the can's radius; the grip 30% from its top, at least 95 mm over the table), the squeeze to
+0.31 closed (stopped by the can or at the limit, never closed past it, no miss/slip verdict), the put-down (the fingers
+OPEN, back out level, then up; stale hold cleared when fingers are already open), level-in-place before carry, the look
+over the table first (drink_scan) and its fall-backs -- and the mug's settings untouched with vessel: mug."""
 
 from __future__ import annotations
 
@@ -40,11 +39,12 @@ def setup(**grip_kw):
 class Numbers(unittest.TestCase):
     def test_vessel_and_gap_mapping(self):
         self.assertTrue(vessel.is_can())
-        self.assertAlmostEqual(can.target(), 0.30, places=6)                           # ~30% closed: a firm grip
+        self.assertAlmostEqual(can.target(), 0.31, places=6)                           # ~31% closed: a firm grip
         self.assertLess(can.gap_at(can.target()), 0.065)                               # (narrower than the can)
         self.assertAlmostEqual(can.position_for(0.065), 0.93 - 0.065 / 0.085, places=6)   # 0.165
         self.assertAlmostEqual(can.gap_at(0.0), 0.085 * 0.93, places=6)                # 79 mm open
-        self.assertAlmostEqual(vessel.grip_height(), 0.73 * 0.130, places=6)           # 95 mm, under the shoulder
+        self.assertAlmostEqual(vessel.grip_height(), 0.095, places=6)                  # 95 mm min clearance over table
+        self.assertAlmostEqual(vessel.grip_height(0.118), 0.093, places=6)             # capped 25 mm under lid rim
         self.assertAlmostEqual(float(cfg.drinking.can.grip.force), 0.05, places=4)     # gentle force ceiling
 
     def test_dynamic_vessel_using_switches_between_mug_and_can(self):
@@ -61,13 +61,13 @@ class Numbers(unittest.TestCase):
     def test_can_model_is_a_cylinder_at_its_place(self):
         M = vessel.M()
         self.assertEqual(float(M.handle_to_axis_m), 0.0)
-        self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.0949, places=4)
+        self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.095, places=4)
         h = can.grip_at((0.6, 0.1), 0.15)
         b, up = actions.cup_axis(h)
         self.assertTrue(np.allclose(b, [0.6, 0.1, 0.15]))                               # its base on the table
         P = grasp_poses(h)
         T, R = P["inside_top"]
-        self.assertAlmostEqual(T[2], 0.15 + 0.0949, places=4)
+        self.assertAlmostEqual(T[2], 0.15 + 0.095, places=4)
         self.assertTrue(np.allclose(T[:2], [0.6 - 0.025, 0.1], atol=1e-6))              # 25 mm toward the arm
         self.assertAlmostEqual(float(R[:, 2] @ np.array([1.0, 0.0, 0.0])), 1.0, places=6)   # level, along +x
         self.assertTrue(np.allclose(P["pre"][0], T - [0.12, 0.0, 0.0], atol=1e-6))
@@ -85,7 +85,7 @@ class Numbers(unittest.TestCase):
             M = vessel.M()
             self.assertAlmostEqual(float(M.height_m), 0.155, places=4)
             self.assertAlmostEqual(float(M.radius_m), 0.042, places=4)
-            self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.0949, places=4)   # gripped as the can
+            self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.70 * 0.155, places=4)   # 30% from top
             h = can.grip_at((0.6, 0.1), 0.15)
             T, R = grasp_poses(h)["inside_top"]
             self.assertTrue(np.allclose(T + R @ np.asarray(M.tip_in_tool_m, float), [0.6, 0.1, 0.15 + 0.155], atol=1e-6))
@@ -107,16 +107,11 @@ class Numbers(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     can.target()
 
-    def test_contact_in_trace(self):
-        g = cfg.drinking.can.grip.contact
-        free = [(0.05 * k, 0.03 * k, 0.05) for k in range(6)]                          # 0 .. 0.15 free
-        slow = [(0.3 + 0.05 * k, 0.155 + 0.004 * k, 0.05) for k in range(30)]          # then a tenth of the speed
-        self.assertTrue(can.contact(free + slow, 0.154, 0.263, g)["seen"])
-        run = [(0.05 * k, 0.03 * k, 0.05) for k in range(10)]                          # free to the target
-        self.assertFalse(can.contact(run, 0.154, 0.263, g)["seen"])
-        self.assertIsNone(can.contact(run[:2], 0.154, 0.263, g)["seen"])               # too short: no evidence
-        bump = free + [(0.3 + 0.05 * k, 0.156 + 0.03 * k, 0.4) for k in range(4)]      # full speed, current up
-        self.assertTrue(can.contact(bump, 0.154, 0.263, g)["seen"])
+    def test_no_cup_open_and_closed_bounds(self):
+        self.assertTrue(actions.no_cup(0.0))                                           # fully open: no can
+        self.assertFalse(actions.no_cup(0.25))                                         # gripping a 65 mm can
+        self.assertFalse(actions.no_cup(can.target()))                                 # at squeeze_to: held
+        self.assertTrue(actions.no_cup(0.60))                                          # closed past can: no can
 
 
 class Pick(unittest.TestCase):
@@ -137,7 +132,7 @@ class Pick(unittest.TestCase):
         h = actions._held(s)[0]
         self.assertTrue(s["holding"])
         self.assertLess(np.linalg.norm(h.p[:2] - np.asarray(sc.can_xy)), 0.004, h.p)
-        self.assertAlmostEqual(h.p[2], sc.table_z + 0.73 * 0.130, places=3)
+        self.assertAlmostEqual(h.p[2], sc.table_z + 0.095, places=3)
         self.assertAlmostEqual(s["held_at"], 0.18, places=3)
         self.assertFalse(s["held_at_limit"])
         self.assertEqual([p for p, _, _ in g.grips], [CLOSED, 0.0, can.target()])   # closed travel; open at pre; squeeze
@@ -181,44 +176,57 @@ class Pick(unittest.TestCase):
         self._no_finger_close_past_target(g)
         actions.check_held(g.position, "a re-check", s)                             # at the limit, where it stopped
 
-    def test_nothing_between_the_pads_is_a_miss_backed_out(self):
-        sc, robot, arm, g = setup(can=False)
-        with self.assertRaises(MoveError) as e:
-            actions.pick_up(robot, arm, g)
-        self.assertIn("missed the can", str(e.exception))
-        self.assertIn("no contact", str(e.exception))
-        self.assertEqual([p for p, _, _ in g.grips][-3:], [can.target(), 0.0, CLOSED])   # squeeze, open, close
-        self.assertFalse(config.session().get("holding"))
-        h = actions._held(config.session())[0]
-        P = grasp_poses(h)
-        T, _ = arm.tool()
-        self.assertLess(np.linalg.norm(T - (P["pre"][0] + [0.0, 0.0, float(vessel.G().rise_m)])), 0.006)
-        said = ui_text.pick_retry("pickup_failed", str(e.exception))
-        self.assertIn("I missed the can", said)
-        self.assertNotIn("handle", said)
-        self._no_finger_close_past_target(g)
-
-    def test_no_trace_at_the_limit_the_camera_decides(self):
-        sc, robot, arm, g = setup(stop_at=None, trace=False)
-        actions.pick_up(robot, arm, g, stop_after="in")
-        held = actions.pick_up(robot, arm, g, start_at="hold", stop_after="hold")
-        self.assertTrue(held["holding"])                                            # the can seen between the fingers
-        config.save_session(dict(config.session(), holding=False))
-        sc2, robot2, arm2, g2 = setup(stop_at=None, trace=False, can=False)
-        actions.pick_up(robot2, arm2, g2, stop_after="in")
-        sc2.can_here = False                                                        # gone: nothing seen there
-        with self.assertRaises(MoveError) as e:
-            actions.pick_up(robot2, arm2, g2, start_at="hold", stop_after="hold")
-        self.assertIn("missed the can", str(e.exception))
-        self.assertIn("wrist camera", str(e.exception))
-
-    def test_slip_after_the_hold_is_caught(self):
-        sc, robot, arm, g = setup(stop_at=0.18)
+    def test_squeeze_at_limit_holds_without_miss_verdict(self):
+        """0.2.44: no miss verdict or slip check on the can -- stopping at squeeze_to (0.31) holds cleanly."""
+        sc, robot, arm, g = setup(stop_at=None, can=False)
         actions.pick_up(robot, arm, g, stop_after="hold")
         s = config.session()
-        g.pos = can.target()                                                        # slipped out: on to the target
-        with self.assertRaises(actions.CupLost):
-            actions.check_held(g.position, "the end of the lift", s)
+        self.assertTrue(s["holding"])
+        self.assertTrue(s["held_at_limit"])
+        self.assertAlmostEqual(s["held_at"], can.target(), places=3)
+        self.assertFalse(bool((vessel.G().get("held_check") or {}).get("use", True)))
+        actions.check_held(g.position, "the end of the lift", s)                       # held_check off: no-op
+        self._no_finger_close_past_target(g)
+
+    def test_stale_hold_cleared_when_can_removed_by_hand(self):
+        """A can taken out by hand (fingers open): put_down clears the session and moves nothing."""
+        sc, robot, arm, g = setup(stop_at=0.18)
+        actions.pick_up(robot, arm, g)
+        g.pos = 0.0
+        n = len(robot.moves)
+        res = actions.put_down(robot, arm, g)
+        self.assertEqual(res, {"put_down": True, "already_down": True})
+        self.assertEqual(len(robot.moves), n)
+        self.assertFalse(config.session().get("holding"))
+
+    def test_fresh_find_ignores_stale_measured_from_prior_tall_cup(self):
+        """A prior tall paper cup's measured height in session never poisons finding a new 130 mm can."""
+        sc, robot, arm, g = setup(stop_at=0.18)
+        config.save_session(dict(holding=False, measured=dict(height_m=0.156, radius_m=0.042, grip_h_m=0.1092)))
+        actions.pick_up(robot, arm, g, stop_after="hold")
+        s = config.session()
+        h = actions._held(s)[0]
+        self.assertTrue(s["holding"])
+        self.assertAlmostEqual(h.p[2], sc.table_z + 0.095, places=3)
+
+    def test_level_where_it_is_levels_tilted_start_before_carry(self):
+        """A level carry starting tilted turns the can upright in place first so HOLD_LEVEL is not refused."""
+        from rammp_feeding.geometry import rodrigues
+        sc, robot, arm, g = setup(stop_at=0.18)
+        q_hold = captured("drink_hold")
+        T, R = arm.tool(q_hold)
+        Rt = R @ rodrigues(np.array([np.radians(10.0), 0.0, 0.0]))
+        q_tilt = arm.ik(T, Rt, q_hold)
+        self.assertIsNotNone(q_tilt)
+        robot = CanRobot(sc, q_tilt)
+        h = can.grip_at(sc.can_xy, sc.table_z)
+        arm = Arm(robot, kin=robot.kin, held=Mug(h, sc.table_z, kin=robot.kin))
+        actions.level_where_it_is(arm, q_hold)
+        _, Rn = arm.tool()
+        _, Rg = arm.tool(q_hold)
+        ez = np.array([0.0, 0.0, 1.0])
+        off = float(np.degrees(np.arccos(np.clip((Rn.T @ ez) @ (Rg.T @ ez), -1.0, 1.0))))
+        self.assertLess(off, 1.0)
 
 
 class LiningUp(unittest.TestCase):

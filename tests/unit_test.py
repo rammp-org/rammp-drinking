@@ -523,6 +523,9 @@ class ByHold(unittest.TestCase):
         def __init__(self, retrace_ok=True):
             self.moves, self.retrace_ok = [], retrace_ok
 
+        def tool(self, q=None):
+            return np.zeros(3), np.eye(3)
+
         def travel(self, goal, label, **kw):
             self.moves.append(("travel", label))
 

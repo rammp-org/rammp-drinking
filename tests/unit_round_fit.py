@@ -15,7 +15,9 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-FEEDING = Path(os.environ.get("FEEDING_SRC", "/module_ws/src/rammp_feeding"))
+_DEFAULT_FEEDING = Path("/module_ws/src/rammp_feeding")
+FEEDING = Path(os.environ["FEEDING_SRC"]) if os.environ.get("FEEDING_SRC") else (
+    _DEFAULT_FEEDING if _DEFAULT_FEEDING.exists() else ROOT.parent / "rammp-feeding")
 sys.path[:0] = [str(ROOT), str(FEEDING)]
 
 from rammp_drinking import round_fit as RF  # noqa: E402

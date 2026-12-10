@@ -111,7 +111,8 @@ def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | N
         raise raised_by("site_config", RuntimeError)("the can's table height is not set (drinking.table.height_m, else "
                                                       "workspace.table_height_m): the can's grip height comes from it")
     tz = float(tz)
-    r, ht, gh = float(c.radius_m), float(c.height_m), grip_height()
+    r, ht = float(c.radius_m), float(c.height_m)
+    gh = grip_height(ht) if name == "can" else grip_height()   # (fresh find: nominal can; can_pre: this vessel's)
     lo, hi = (float(v) for v in c.size_tol)
     q = arm.q()
     cam = robot.cameras["camera"]
@@ -144,7 +145,8 @@ def measure(robot, arm, out: Path | None = None, near_xy=None, near_m: float | N
         if not _on_table(f.xy, ext, r):
             seen.append("%s at (%.3f, %.3f) is off the table (drinking.table.extent_m)" % (tag, *f.xy))
             continue
-        dia = f.diameter_at(gh, float(F.band_m)) or 0.0
+        dia_h = min(gh, float(f.rows[:, 0].max())) if far and len(f.rows) else gh
+        dia = f.diameter_at(dia_h, float(F.band_m)) or 0.0
         if far and not (lo * 2 * r <= dia <= hi * 2 * r and lo * ht <= f.height_m <= hi * ht):
             seen.append("%s is %.0f mm across %.0f mm up, %.0f mm high: not %.0f mm across there, about %.0f mm high "
                         "(drinking.can.size_tol %.2f-%.2f)" % (tag, 1000 * dia, 1000 * gh, 1000 * f.height_m,
@@ -299,10 +301,12 @@ def reach(arm, xy, tz: float, q0=None, deadline: float | None = None,
             blocked[t] = why
             continue
         ok, why, q = chain_clear(arm, xy, tz, t, q0, gh)
+        k_ab = _key(xy, tz + (grip_height() if gh is None else float(gh)), t)
         if ok:
-            _ABOVE[_key(xy, tz + (grip_height() if gh is None else float(gh)), t)] = q
+            _ABOVE[k_ab] = q
             return t, True, "the way in turned %+.0f deg from facing the chair (%s; %d tried, %.1f s)" % (
                 t, why, k + 1, time.time() - t0)
+        _ABOVE.pop(k_ab, None)
         blocked[t] = "turned %+.0f deg: %s" % (t, why)
     why = "; ".join(list(dict.fromkeys(blocked.values()))[:4])
     if all("fork" in w for w in blocked.values()):
@@ -378,6 +382,8 @@ def centre(robot, arm, h: Handle, s: dict, out: Path | None = None, step=None) -
     nxt = Handle(np.array([got["xy"][0], got["xy"][1], h.p[2]]), h.R, h.points, h.score, h.size_m)
     if hasattr(h, "_view"):
         nxt._view = h._view
+    if hasattr(h, "measured"):
+        nxt.measured = h.measured
     try:
         arm.straight(*grasp_poses(nxt)["pre"], float(g.approach_mps), "across in front of the can", inside=("cup",),
                      links=True)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import sys
 import types
 import unittest
@@ -12,8 +13,10 @@ from unittest.mock import patch
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tests"))
+_DEFAULT_FEEDING = Path("/module_ws/src/rammp_feeding")
+FEEDING = Path(os.environ["FEEDING_SRC"]) if os.environ.get("FEEDING_SRC") else (
+    _DEFAULT_FEEDING if _DEFAULT_FEEDING.exists() else ROOT.parent / "rammp-feeding")
+sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(FEEDING)]
 
 from rammp_drinking import actions, handle as H, handle_model  # noqa: E402
 from rammp_drinking.config import cfg  # noqa: E402
