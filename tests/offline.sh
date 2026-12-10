@@ -45,6 +45,7 @@ for t in \
   tests/unit_handle_pre_recal.py \
   tests/unit_can.py \
   tests/unit_meal_direct.py \
+  tests/unit_take_back.py \
   tests/unit_round_fit.py; do
   n=$((n + 1))
   queue "u$n" "$t" "$PY" -W ignore "$t"

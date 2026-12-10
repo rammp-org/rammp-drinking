@@ -985,6 +985,23 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     arm.swing_ran = None                                 # (no swing of this sip yet: back_along_swing has nothing)
     say_back = lambda text: step("back", 0.85, text)
 
+    def taken_back(e: Exception) -> None:
+        """The cup back to drink_hold after e at the user (the look, the wait, the approach, the sip), whatever e is:
+        a camera or driver error (RobotError) or any other fault leaves the cup in front of the face as a MoveError
+        does, so it is taken back all the same. Not a Stop (Cancelled): the arm stays where it stopped. The take-back
+        failing too: MoveError "<e>; then taking it back: <why>" (the engine's _back_at_hold reads it)."""
+        if type(e).__name__ == "Cancelled" or "back" not in run:
+            return
+        if not isinstance(e, MoveError):
+            log.warning("    %s: %s at the user -- taking the drink back all the same", type(e).__name__, e)
+        step("back", 0.85, "Taking the drink back")
+        try:
+            back(robot, arm, way, say=say_back)
+        except Exception as e2:  # noqa: BLE001  (a Stop during the take-back: the Stop)
+            if type(e2).__name__ == "Cancelled":
+                raise
+            raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+
     if "swing" in run:
         step("swing", 0.1, "Bringing the drink over")
         check_held(fingers, "before the swing to the user", s, then="stopped at drink_hold, nothing taken to the user")
@@ -1004,13 +1021,8 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
         try:
             rc, mouth = observe_mouth(robot, arm, face, out, use_wait_open, open_timeout_s,
                                       save_global=("approach" not in run))
-        except MoveError as e:
-            if "back" in run:
-                step("back", 0.85, "Taking the drink back")
-                try:
-                    back(robot, arm, way, say=say_back)
-                except MoveError as e2:
-                    raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+        except Exception as e:  # noqa: BLE001  (any failure here leaves the cup at the user: taken_back)
+            taken_back(e)
             raise
         if rc == 7:
             log.info("    no open mouth -- not approaching; taking the drink back")
@@ -1023,7 +1035,11 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
             return 7
     if "wait" in run:
         step("wait", 0.4, "Waiting %.1f s before moving near mouth" % wait_s)
-        wait_before_approach(robot, wait_s)
+        try:
+            wait_before_approach(robot, wait_s)
+        except Exception as e:  # noqa: BLE001
+            taken_back(e)
+            raise
     if "approach" in run:
         step("approach", 0.5, "Moving drink near the mouth")
         if mouth is None:
@@ -1033,26 +1049,16 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
         try:
             check_held(fingers, "before the approach", s, then="not taken to the mouth")
             approach(arm, mouth)
-        except MoveError as e:
-            if "back" in run:
-                step("back", 0.85, "Taking the drink back")
-                try:
-                    back(robot, arm, way, say=say_back)
-                except MoveError as e2:
-                    raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+        except Exception as e:  # noqa: BLE001  (any failure here leaves the cup at the user: taken_back)
+            taken_back(e)
             raise
     sip_end = "timeout"
     if "sip" in run:
         step("sip", 0.6, "Holding the drink for a sip")
         try:
             sip_end = _sip(robot, arm, pressed=pressed)
-        except MoveError as e:
-            if "back" in run:
-                step("back", 0.85, "Taking the drink back")
-                try:
-                    back(robot, arm, way, say=say_back)
-                except MoveError as e2:
-                    raise MoveError("%s; then taking it back: %s" % (e, e2)) from e
+        except Exception as e:  # noqa: BLE001  (any failure here leaves the cup at the user: taken_back)
+            taken_back(e)
             raise
     if "back" in run:
         step("back", 0.85, "Taking the drink back")
