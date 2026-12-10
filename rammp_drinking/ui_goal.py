@@ -30,7 +30,7 @@ UI_UPDATE_RETRY_S = (0.1, 0.2, 0.4, 0.8)
 
 
 class UiGoalRetry:
-    def _ui_on_update_response(self, run, token, goal_handle, future) -> None:
+    def _ui_on_update_response(self, run, token, goal_handle, future, *args, **kwargs) -> None:
         try:
             response = future.result()
         except Exception:  # noqa: BLE001  (the library logs it)
@@ -49,14 +49,15 @@ class UiGoalRetry:
                 timer.daemon = True
                 timer.start()
                 return
-        super()._ui_on_update_response(run, token, goal_handle, future)
+        super()._ui_on_update_response(run, token, goal_handle, future, *args, **kwargs)
 
     def _ui_update_again(self, run, goal_handle) -> None:
         """The run's whole panel sent again by the library's own update (_ui_update_panel): to the goal it holds, its
         answer back to _ui_on_update_response; or, where that goal has ended meanwhile (a button), in a fresh goal, as
         the library's reopen would have."""
         with run.ui_lock:
-            if run.ui_closed or run.ui_goal_handle not in (goal_handle, None):
+            # Identity checks only: rclpy Humble's ClientGoalHandle.__eq__(None) raises AttributeError on None.goal_id.
+            if run.ui_closed or (run.ui_goal_handle is not None and run.ui_goal_handle is not goal_handle):
                 return                                       # (the run over, or a newer goal already holds the panel)
             state = dict(run.ui_desired_state)
         panel = json.loads(state["panel_json"]) if "panel_json" in state else None

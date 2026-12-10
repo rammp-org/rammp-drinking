@@ -646,5 +646,54 @@ class DefaultsOffTests(unittest.TestCase):
         self.assertTrue(all("default" not in b for _, buttons, _ in ui.asked for b in buttons))
 
 
+class UiGoalRetryTests(unittest.TestCase):
+    """Regression: rclpy Humble ClientGoalHandle.__eq__(None) raises AttributeError on None.goal_id."""
+
+    def test_update_again_uses_identity_not_eq_none(self):
+        class StrictGoalHandle:
+            def __init__(self, gid):
+                self.goal_id = gid
+
+            def __eq__(self, other):
+                return self.goal_id == other.goal_id  # matches rclpy Humble ClientGoalHandle.__eq__
+
+        class Base:
+            def __init__(self):
+                self.updated = 0
+                self.super_calls = []
+
+            def _ui_update_panel(self, ctx, **kw):
+                self.updated += 1
+
+            def _ui_on_update_response(self, run, token, gh, fut, *args, **kwargs):
+                self.super_calls.append((args, kwargs))
+
+        class Harness(ui_goal.UiGoalRetry, Base):
+            pass
+
+        h = Harness()
+        old_gh, new_gh = StrictGoalHandle(1), StrictGoalHandle(2)
+        run = types.SimpleNamespace(
+            ui_lock=threading.Lock(),
+            ui_closed=False,
+            ui_goal_handle=new_gh,
+            ui_desired_state={"panel_json": json.dumps({"message": "hi"})},
+        )
+        # Must NOT raise AttributeError when a newer goal replaced old_gh
+        h._ui_update_again(run, old_gh)
+        self.assertEqual(h.updated, 0)
+        # Same goal or None -> resends panel
+        run.ui_goal_handle = old_gh
+        h._ui_update_again(run, old_gh)
+        self.assertEqual(h.updated, 1)
+        run.ui_goal_handle = None
+        h._ui_update_again(run, old_gh)
+        self.assertEqual(h.updated, 2)
+        # Forwards extra tries arg from newer capability_engine cleanly
+        fut = types.SimpleNamespace(result=lambda: types.SimpleNamespace(accepted=True, message="ok"))
+        h._ui_on_update_response(run, b"\x00" * 16, old_gh, fut, 2)
+        self.assertEqual(h.super_calls, [((2,), {})])
+
+
 if __name__ == "__main__":
     unittest.main()
