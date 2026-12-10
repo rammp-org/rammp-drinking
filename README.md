@@ -31,7 +31,7 @@ Run via the orchestrator (`pick_up_drink` → `give_sip` → `put_down_drink`, o
 | Step | CLI Command | What it does (`can` default / `mug` mode) |
 | --- | --- | --- |
 | 1 | `rammp-drink detect-drink` | Move to `drink_scan` (or `drink_gaze`), run `SAM3` + `round_fit` (or `model_sam3` handle), check stand-clear approach (`can.reach`), save pick plan |
-| 2 | `rammp-drink pickup-drink` | Plan `above (+20 cm)` → straight `pre` → close `can.centre_check` (`≤60 mm`) → guarded reach `in` (`15 N`) → squeeze (`0.31` for can / open `0.0` for mug) → lift (`+22 cm`) → `HOLD_LEVEL` carry to `drink_hold` |
+| 2 | `rammp-drink pickup-drink` | Plan `above (+20 cm)` → straight `pre` → close `can.centre_check` (`≤60 mm`) → guarded reach `in` (`15 N`) → squeeze (`0.35` at force `0.0` for can / open `0.0` for mug) → lift (`+22 cm`) → `HOLD_LEVEL` carry to `drink_hold` |
 | 3 | `rammp-drink face-user` | `HOLD_LEVEL` swing from `drink_hold` to `drink_deliver` facing the user |
 | 4 | `rammp-drink detect-mouth` | MediaPipe open-mouth detection + 3D lip depth saved to `last_mouth.json` |
 | 5 | `rammp-drink approach-drink` | Straight approach toward mouth, stopping `drinking.delivery.stop_m` (`10 cm`) short |

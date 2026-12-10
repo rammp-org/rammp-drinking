@@ -18,8 +18,10 @@ drinking:
     radius_m: 0.0325            # 65 mm across at the grip's height (a cup gripped there is as wide); near the camera its
                                 # axis is placed from its outline's angle with this radius (round_fit)
     height_m: 0.130             # base to lid rim; the shoulder's taper starts ~20 mm under the rim
-    grip_from_top_frac: 0.30    # the grip 30% of its height under its top (its height as measured from afar; else
-    grip_min_m: 0.095           # height_m), never under grip_min_m: a 122 mm can 95 mm up, a 156 mm cup 109 mm up -- the
+    grip_from_top_frac: 0.40    # the grip 40% of its height under its top, 60% up it, as the fridge task's can grab
+                                # holds one (grab_can_height_frac 0.6: "cans flex there but aren't too bendy"; 0.30
+                                # before) (its height as measured from afar; else
+    grip_min_m: 0.095           # height_m), never under grip_min_m: a 122 mm can 95 mm up, a 156 mm cup 95 mm up -- the
                                 # gripper's underside well over the table (at 72 mm it passed 3-4 mm over it, Snorlax
                                 # 2026-12-10, the table there 6 mm over the site's)
     weight_n: null
@@ -60,6 +62,10 @@ drinking:
         use: false
       level_roll_deg: 90.0      # the gripper level: the carry's level hold to drink_hold (captured level) agrees with it
                                 # (the site's mug trim, drinking.grasp.level_roll_deg, never reaches the can)
+      approach_mps: 0.045       # the push round the can, both its parts at the fridge task's can grab's speed (its
+      approach_fast_mps: 0.045  # streamed push: 0.045 m/s). Without these the mug's handle speeds reached the can: a
+                                # site's drinking.grasp.approach_mps 0.02 made the push 4.3 s of a 30 s pick (Snorlax
+                                # 2026-12-10). insert_guard_n (15 N) stops it as before
       pre_out_m: 0.12
       lift_m: 0.22              # its bottom 22 cm up: over the fork's holder (its handle 19 cm) and the planner's 2 cm
                                 # round it, so the carry starts clear wherever it stood beside the holder
@@ -73,8 +79,10 @@ drinking:
       open: 0.0                 # fully open round the can
       pads_meet_at: 0.93
       stroke_m: 0.085
-      squeeze_to: 0.31          # ~31% closed: a firm grip on a 65 mm can (0.30 only reached it, Snorlax 2026-12-10)
-      force: 0.05               # the squeeze's force ceiling: gentle (a full or an opened can held, not crushed)
+      squeeze_to: 0.35          # the fridge task's can grab's close (fridge_peering_mode shelf_grab, Snorlax
+      force: 0.0                # 2026-12-10: to 0.35 at force 0.0, speed 0.2 -- "gentle grip for cans & cups"; 0.4
+                                # crushed a can, 2026-12-07). The fingers stop on the can under the lowest force the
+                                # gripper has; 0.31 at 0.05 before (0.30 only reached a 65 mm can)
       speed: 0.2
       limit_band: 0.02          # (stopped within this of squeeze_to: logged as at the limit)
     centre_check:               # at pre: one more look from right in front of it, the grip moved there

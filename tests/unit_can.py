@@ -39,13 +39,14 @@ def setup(**grip_kw):
 class Numbers(unittest.TestCase):
     def test_vessel_and_gap_mapping(self):
         self.assertTrue(vessel.is_can())
-        self.assertAlmostEqual(can.target(), 0.31, places=6)                           # ~31% closed: a firm grip
+        self.assertAlmostEqual(can.target(), 0.35, places=6)                           # the fridge task's can grab's close
+        self.assertEqual(float(vessel.C().grip.force), 0.0)                            # ... under its lowest force
         self.assertLess(can.gap_at(can.target()), 0.065)                               # (narrower than the can)
         self.assertAlmostEqual(can.position_for(0.065), 0.93 - 0.065 / 0.085, places=6)   # 0.165
         self.assertAlmostEqual(can.gap_at(0.0), 0.085 * 0.93, places=6)                # 79 mm open
         self.assertAlmostEqual(vessel.grip_height(), 0.095, places=6)                  # 95 mm min clearance over table
         self.assertAlmostEqual(vessel.grip_height(0.118), 0.093, places=6)             # capped 25 mm under lid rim
-        self.assertAlmostEqual(float(cfg.drinking.can.grip.force), 0.05, places=4)     # gentle force ceiling
+        self.assertAlmostEqual(float(cfg.drinking.can.grip.force), 0.0, places=4)      # the lowest force ceiling
 
     def test_dynamic_vessel_using_switches_between_mug_and_can(self):
         """vessel.using('mug') and vessel.using('can') isolate grasp/mug geometry dynamically per action."""
@@ -77,6 +78,13 @@ class Numbers(unittest.TestCase):
         sp = np.asarray(Mug(h, 0.15)._spheres, float)                                  # the carried cylinder's spheres
         self.assertTrue(np.all(sp[:, 3] > 0.0325))
 
+    def test_the_push_round_the_can_at_its_own_speed_whatever_the_mugs(self):
+        """Snorlax's drinking.grasp.approach_mps 0.02 (the mug's handle) reached the can: its push took 4.3 s."""
+        with mock.patch.dict(cfg["drinking"]["grasp"], {"approach_mps": 0.02, "approach_fast_mps": 0.04}):
+            G = vessel.G()
+            self.assertEqual((float(G["approach_mps"]), float(G["approach_fast_mps"])), (0.045, 0.045))
+        self.assertAlmostEqual(vessel.grip_height(0.180), 0.60 * 0.180, places=6)      # a tall cup: 60% up it
+
     def test_a_taller_wider_topped_cup_as_measured(self):
         """The find's own height and widest radius (the session's "measured": a cup as wide at the grip but taller,
         its lid wider) for the carried cylinder and the mouth point; none: the can's."""
@@ -85,7 +93,7 @@ class Numbers(unittest.TestCase):
             M = vessel.M()
             self.assertAlmostEqual(float(M.height_m), 0.155, places=4)
             self.assertAlmostEqual(float(M.radius_m), 0.042, places=4)
-            self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.70 * 0.155, places=4)   # 30% from top
+            self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.095, places=4)   # 60% up is 93 mm: grip_min_m
             h = can.grip_at((0.6, 0.1), 0.15)
             T, R = grasp_poses(h)["inside_top"]
             self.assertTrue(np.allclose(T + R @ np.asarray(M.tip_in_tool_m, float), [0.6, 0.1, 0.15 + 0.155], atol=1e-6))
