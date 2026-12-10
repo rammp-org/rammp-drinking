@@ -590,7 +590,8 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
     if "look" in run:
         step("look", 0.25, "Waiting for an open mouth" if use_wait_open else "Locating face & mouth")
         try:
-            rc, mouth = observe_mouth(robot, arm, face, out, use_wait_open, open_timeout_s)
+            rc, mouth = observe_mouth(robot, arm, face, out, use_wait_open, open_timeout_s,
+                                      save_global=(norm_stop == "look"))
         except MoveError as e:
             if "back" in run:
                 step("back", 0.85, "Taking the drink back")
