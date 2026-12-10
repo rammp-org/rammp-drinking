@@ -184,14 +184,20 @@ def _look_dir(out: Path | None, n: int, name: str) -> Path | None:
 
 
 def _recentre_if_clipped(robot, arm: Arm, h: Handle, step: Step, out: Path | None, n: int) -> Handle:
-    """If the handle detection was clipped at the camera border (warping its normal/depth), re-center once on h.p."""
+    """If the handle detection was clipped near the camera border or seen from too far away (>0.50 m, where stereo
+    depth bias grows), re-center once on h.p for a close, centered full-frame reading."""
     from rammp_drinking import gaze
-    if not getattr(getattr(h, "_view", None), "clipped", False):
+    v = getattr(h, "_view", None)
+    clipped = bool(getattr(v, "clipped", False))
+    dist_m = float(getattr(v, "cam_dist_m", 0.0) or 0.0)
+    too_far = dist_m > 0.50
+    if not (clipped or too_far):
         return h
     q, how = gaze.joints(arm, h.p)
     if q is None:
         return h
-    log.info("  the handle was clipped at the image edge: centering on (%.3f, %.3f, %.3f) (%s)", *h.p, how)
+    why = "clipped at the image edge" if clipped else "seen from %.0f mm away (> 500 mm)" % (1000 * dist_m)
+    log.info("  the handle was %s: centering on (%.3f, %.3f, %.3f) (%s)", why, *h.p, how)
     step("find", 0.24, "Centering on the cup's handle")
     try:
         _travel(arm, q, "to center on the handle", pose=True)
@@ -591,7 +597,7 @@ def _give_sip(robot, arm, face, step, out, wait_open, open_timeout_s, pre_approa
         step("look", 0.25, "Waiting for an open mouth" if use_wait_open else "Locating face & mouth")
         try:
             rc, mouth = observe_mouth(robot, arm, face, out, use_wait_open, open_timeout_s,
-                                      save_global=(norm_stop == "look"))
+                                      save_global=("approach" not in run))
         except MoveError as e:
             if "back" in run:
                 step("back", 0.85, "Taking the drink back")

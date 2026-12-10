@@ -94,6 +94,7 @@ class _SipPress:
         self.cancel_sip, self.raised, self.message = threading.Event(), False, None
         self.quit = threading.Event()
         self.reader, self.lock = None, threading.Lock()
+        self._owner = threading.get_ident()
 
     @staticmethod
     def buttons(mouth: bool) -> list:
@@ -166,6 +167,9 @@ class _SipPress:
             log.info("  [drinking] pressed at the mouth: %s", button)
 
     def raise_if_cancelled(self) -> None:
+        """CancelSip, once, on the main action thread only (never stolen by background threads)."""
+        if threading.get_ident() != self._owner:
+            return
         if self.cancel_sip.is_set() and not self.raised:
             self.raised = True
             raise CancelSip()
@@ -376,6 +380,21 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
             self._refuse(ctx, action_id, EngineError("unknown_action", "unknown action: %s" % action_id,
                                                      recoverable=False))
+        # Reconcile stale drink_state.json / utensil_state.json against the live gripper encoder so a canceled run or
+        # manually removed fork/cup never falsely blocks a fresh drink pick.
+        from rammp_feeding import fork
+        live_pos = actions.fingers(getattr(self, "arm", None))
+        if action_id in ("pick_up_drink", "drink") and live_pos is not None:
+            g_closed = float(config.D().grasp.gripper_closed)
+            if holding and (live_pos < 0.15 or live_pos > g_closed - 0.04):
+                log.info("  [%s] stale drink_state.json holding=True (live gripper=%.3f, empty): clearing to empty",
+                         action_id, live_pos)
+                config.save_session(dict(config.session(), holding=False))
+                holding = False
+            if not holding and fork.holding() and live_pos < 0.15:
+                log.info("  [%s] stale utensil_state.json holding=True (live gripper=%.3f, open/empty): clearing",
+                         action_id, live_pos)
+                fork.save_state(dict(fork.state(), holding=False, in_holder=False))
         if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the cup down)
             return self._already_down(ctx, action_id)
         if action_id in ("pick_up_drink", "drink") and holding and self._choice()["use"]:
@@ -385,7 +404,6 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                      "instead of a second pick", action_id)
             action_id = "give_sip"
         needs_empty = action_id in ("pick_up_drink", "drink")
-        from rammp_feeding import fork
         if needs_empty and not holding and fork.holding():   # (one gripper: the pick would open it on the fork)
             self._refuse(ctx, action_id, EngineError(
                 "fork_held", "REFUSED, nothing moved: the gripper holds the fork (utensil_state.json) -- put it back "
