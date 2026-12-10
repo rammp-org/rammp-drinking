@@ -183,81 +183,130 @@ def _look_dir(out: Path | None, n: int, name: str) -> Path | None:
     return d
 
 
-def _close_square_joints(arm: Arm, h: Handle) -> tuple[list[float] | None, str]:
-    """Solve IK for a close-up, horizontally square-on (0 deg oblique) wrist-camera pose directly facing the handle
-    center at ~0.32 m standoff with ~25 deg downward pitch so the full handle projects dead-center in the 640x400
-    image right in the OAK-D Pro's sharpest stereo depth zone."""
-    from scipy.spatial.transform import Rotation
-    from rammp_drinking import reachability
-    from rammp_feeding import scene as fscene
-    t_tc, R_tc = fscene.cam_in_tool(), fscene.cam_rot()
-    if t_tc is None or R_tc is None:
-        return None, "no wrist_mount"
-    t_tc = np.asarray(t_tc, float)
-    R_tc = np.asarray(R_tc, float)
-    _, R_grasp = grasp_poses(h)["pre"]
-    R_th0 = h.R.T @ R_grasp
-    q_now = arm.q()
-    c_xy = cup_axis(h)[0][:2]
-    h_yaw = math.degrees(math.atan2(-float(h.R[1, 2]), -float(h.R[0, 2])))
-    seeds = [q_now] + list(reachability.diverse_seeds(arm, q0=q_now, cup_xy=c_xy, yaw_deg=h_yaw))[:6]
-    for z_cam, pitch_deg in ((0.32, 25.0), (0.35, 30.0), (0.30, 20.0)):
-        R_th = Rotation.from_euler("y", np.radians(pitch_deg)).as_matrix() @ R_th0
-        Rc_h = R_th @ R_tc
-        o_h = -float(z_cam) * Rc_h[:, 2]
-        T_tool = h.p + h.R @ (o_h - R_th @ t_tc)
-        R_tool = h.R @ R_th
-        best_q, best_step = None, float("inf")
-        for sd in seeds:
-            q = arm.ik(T_tool, R_tool, sd)
-            if q is None:
-                continue
-            step_d = max_step(q, q_now)
-            if step_d < best_step:
-                best_q, best_step = q, step_d
-        if best_q is not None:
-            return best_q, "square-on %.0f cm, %.0f deg pitch (%.0f deg step)" % (100 * z_cam, pitch_deg, best_step)
-    return None, "no IK for close-up square look"
-
-
 def _recentre_if_clipped(robot, arm: Arm, h: Handle, step: Step, out: Path | None, n: int) -> Handle:
-    """When the initial handle detection was clipped, far (>0.38 m), or oblique (>10 deg off straight-on, where 3D
-    post thickness + stereo depth bias cause lateral drift), move to a close-up straight-on pose (~0.32 m, 0 deg
-    oblique) to recalibrate the handle dead-center before insertion."""
+    """When the initial handle detection was clipped at the image border or very far (>0.65 m), recenter once
+    using gaze.joints(arm, h.p) so the full handle sits cleanly inside the frame. Fine square-on centering is
+    performed right at PRE by _recalibrate_at_pre() via a small local wrist pitch (no cuRobo replan)."""
     from rammp_drinking import gaze
     v = getattr(h, "_view", None)
     clipped = bool(getattr(v, "clipped", False))
     dist_m = float(getattr(v, "cam_dist_m", 0.0) or 0.0)
-    oblique_deg = float(getattr(v, "oblique_deg", 0.0) or 0.0)
-    if not (clipped or dist_m > 0.48 or oblique_deg > 10.0):
+    if not (clipped or dist_m > 0.65):
         return h
-    q, how = _close_square_joints(arm, h)
-    if q is None and (clipped or dist_m > 0.50):
-        q, how = gaze.joints(arm, h.p)
+    q, how = gaze.joints(arm, h.p)
     if q is None:
         return h
-    why = ("clipped at the image edge" if clipped else
-           "oblique %.0f deg at %.0f mm" % (oblique_deg, 1000 * dist_m) if oblique_deg > 10.0 else
-           "seen from %.0f mm away" % (1000 * dist_m))
-    log.info("  recalibrating handle close-up (%s): moving to %s", why, how)
+    why = "clipped at the image edge" if clipped else "seen from %.0f mm away" % (1000 * dist_m)
+    log.info("  recentering gaze on handle (%s): moving to %s", why, how)
     step("find", 0.24, "Centering on the cup's handle")
     try:
-        _travel(arm, q, "to recalibrate handle close-up", pose=True)
-        h2 = find(robot, arm, _look_dir(out, n + 1, "closeup"))
+        _travel(arm, q, "to recenter on the handle", pose=True)
+        h2 = find(robot, arm, _look_dir(out, n + 1, "recentre"))
         shift_mm = 1000.0 * float(np.linalg.norm(h2.p - h.p))
         if shift_mm > 80.0:
-            log.warning("  close-up handle jumped %.0f mm (too far): keeping initial reading", shift_mm)
+            log.warning("  recentered handle jumped %.0f mm (too far): keeping initial reading", shift_mm)
             return h
         dp_h = 1000.0 * ((h2.p - h.p) @ h.R)
-        log.info("  recalibrated handle close-up at (%.3f %.3f %.3f) (shift %.1f mm: up %+.1f, left %+.1f, out %+.1f mm)",
+        log.info("  recentered handle at (%.3f %.3f %.3f) (shift %.1f mm: up %+.1f, left %+.1f, out %+.1f mm)",
                  *h2.p, shift_mm, dp_h[0], dp_h[1], dp_h[2])
-        h2._recalibrated = True
         return h2
     except Exception as e:  # noqa: BLE001
         if type(e).__name__ == "Cancelled":
             raise
-        log.info("  close-up handle recalibration failed (%s): keeping initial reading", e)
+        log.info("  gaze recenter failed (%s): keeping initial reading", e)
         return h
+
+
+def _pre_recal_pose(arm: Arm, h: Handle, P: dict, q_pre) -> tuple[np.ndarray, np.ndarray, str] | None:
+    """Solve a small local downward wrist-pitch look pose right from PRE so the wrist camera views the entire handle
+    dead square-on (0 deg oblique) at ~28 cm without calling cuRobo."""
+    from scipy.spatial.transform import Rotation
+    PR = D().handle.get("pre_recal", None) or {}
+    back_m = float(PR.get("back_m", 0.04))
+    up_m = float(PR.get("up_m", 0.02))
+    pitch_deg = float(PR.get("pitch_deg", 18.0))
+    max_step_deg = float(PR.get("max_step_deg", 45.0))
+    T_pre, R_pre = np.asarray(P["pre"][0], float), np.asarray(P["pre"][1], float)
+    candidates = [
+        (back_m, up_m, pitch_deg),
+        (0.0, 0.0, pitch_deg),
+        (back_m + 0.02, up_m + 0.02, pitch_deg + 2.0),
+    ]
+    for bm, um, pd in candidates:
+        T_look = T_pre + h.R[:, 2] * float(bm) + np.array([0.0, 0.0, float(um)])
+        R_look = R_pre @ Rotation.from_euler("x", np.radians(float(pd))).as_matrix()
+        q_look = arm.ik(T_look, R_look, q_pre)
+        if q_look is None:
+            continue
+        step_d = float(max_step(q_look, q_pre))
+        if step_d > max_step_deg:
+            continue
+        path, _, _ = arm.line(q_pre, T_look, R_look, 0.01)
+        if path is None or len(path) < 2:
+            continue
+        return T_look, R_look, "back %.0f cm, up %.0f cm, pitch +%.0f deg (%.1f deg step)" % (
+            100 * bm, 100 * um, pd, step_d)
+    return None
+
+
+def _recalibrate_at_pre(robot, arm: Arm, h: Handle, tz: float, P: dict, s: dict, step: Step,
+                        out: Path | None, on_handle: Callable | None = None) -> tuple[Handle, float, dict]:
+    """Square-on close-up recalibration right at PRE before insertion: pitches wrist down slightly via local
+    arm.straight(), re-detects the handle at ~28 cm / 0 deg oblique, updates (h, tz, P), and levels back to the
+    refined PRE. Any failure falls back cleanly to original (h, tz, P)."""
+    G = D().grasp
+    PR = D().handle.get("pre_recal", None) or {}
+    q_pre = arm.q()
+    sol = _pre_recal_pose(arm, h, P, q_pre)
+    if sol is None:
+        log.info("  PRE close-up recalibration: no local wrist-pitch IK from PRE -- keeping initial reading")
+        return h, tz, P
+    T_look, R_look, how = sol
+    moved = False
+    try:
+        step("grasp", 0.46, "Checking handle alignment close-up")
+        log.info("  PRE close-up recalibration: %s", how)
+        arm.straight(T_look, R_look, float(G.lift_mps), "look close at the handle", inside=("cup",))
+        moved = True
+        n_dep = int(PR.get("depth_frames", 6))
+        h2 = find(robot, arm, _look_dir(out, 99, "pre_recal"), depth_frames=n_dep)
+        shift_m = float(np.linalg.norm(h2.p - h.p))
+        max_shift = float(PR.get("max_shift_m", 0.06))
+        yaw_dot = float(np.clip(float(h2.R[:2, 2] @ h.R[:2, 2]), -1.0, 1.0))
+        yaw_diff_deg = float(np.degrees(np.arccos(yaw_dot)))
+        max_yaw = float(PR.get("max_yaw_deg", 25.0))
+        if shift_m > max_shift or yaw_diff_deg > max_yaw:
+            log.warning("  PRE recalibration rejected (shift %.1f mm > %.0f or yaw %.1f deg > %.0f): keeping initial",
+                        1000 * shift_m, 1000 * max_shift, yaw_diff_deg, max_yaw)
+            arm.straight(*P["pre"], float(G.lift_mps), "back in front of the handle", inside=("cup",))
+            return h, tz, P
+        tz2 = table_z(h2)
+        P2 = grasp_poses(h2)
+        q_pre2 = arm.ik(*P2["pre"], q_pre)
+        if q_pre2 is None or arm.line(q_pre2, *P2["inside_bottom"], 0.01)[0] is None:
+            log.warning("  PRE recalibration refined pose out of local IK: keeping initial reading")
+            arm.straight(*P["pre"], float(G.lift_mps), "back in front of the handle", inside=("cup",))
+            return h, tz, P
+        dp_h = 1000.0 * ((h2.p - h.p) @ h.R)
+        log.info("  PRE recalibrated handle at (%.3f %.3f %.3f) (shift %.1f mm: up %+.1f, left %+.1f, out %+.1f mm; yaw %.1f deg)",
+                 *h2.p, 1000 * shift_m, dp_h[0], dp_h[1], dp_h[2], yaw_diff_deg)
+        record.event("pre_recal", shift_mm=round(1000 * shift_m, 1), yaw_diff_deg=round(yaw_diff_deg, 1),
+                     dp_handle_mm=[round(float(v), 1) for v in dp_h], handle=h2.to_json())
+        arm.hold(Gripper(tz2, h2))
+        arm.straight(*P2["pre"], float(G.lift_mps), "align with the handle", inside=("cup",))
+        s.update(handle=h2.to_json(), table_z=tz2)
+        save_session(s)
+        _save_last_cup(h2, tz2, holding=False)
+        if on_handle is not None:
+            on_handle(h2)
+        return h2, tz2, P2
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == "Cancelled":
+            raise
+        log.info("  PRE close-up recalibration failed (%s): returning to initial PRE", e)
+        if moved:
+            arm.straight(*P["pre"], float(G.lift_mps), "back in front of the handle", inside=("cup",))
+        return h, tz, P
 
 
 def _find_handle(robot, arm: Arm, s: dict, step: Step, out: Path | None) -> Handle:
@@ -372,6 +421,8 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
     if "pre" in run:
         step("grasp", 0.42, "Lining up with the handle")
         arm.straight(*P["pre"], float(G.lift_mps), "down in front of the handle", inside=("cup",))
+        if "in" in run and bool((D().handle.get("pre_recal", None) or {}).get("use", True)):
+            h, tz, P = _recalibrate_at_pre(robot, arm, h, tz, P, s, step, out, on_handle=on_handle)
     if "in" in run:
         step("grasp", 0.52, "Reaching into the handle")
         _insert(robot, arm, h, P)

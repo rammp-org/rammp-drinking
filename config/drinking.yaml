@@ -57,7 +57,9 @@ drinking:
       recentre_max_m: 0.12
       cup_prompts: [white cup, cup, mug, tumbler]
       cup_score: 0.3
-  handle:                       # finding the cup's handle: the wrist camera from drink_gaze, SAM3's mask, the depth under it
+  handle:                       # finding the cup's handle: the wrist camera from drink_gaze, learned YOLO26n-seg + SAM3
+    finder: model_sam3          # model_sam3 (fast ~65 ms local ONNX + SAM3 fallback), sam3, or model
+    model_conf: 0.35            # confidence threshold for local handle_seg.onnx (classes: handle, opening)
     prompts: [blue handle, blue cup handle, blue mug handle, cup handle, mug handle]
     reject_stand_m: 0.06        # skip a blue mask whose points sit within this of rammp_feeding's fork stand (null: off)
     score_threshold: 0.3
@@ -76,6 +78,15 @@ drinking:
     z_from_table: false         # the found handle moved up or down its own face to the cup's table (drinking.table.
                                 # height_m, else workspace.table_height_m: a touch-off) + mug.handle_centre_above_bottom_m,
                                 # across and its turn as found (its plane kept); refused without the table's height
+    pre_recal:                  # close-up square-on recalibration right at PRE before insertion: pitches wrist down
+      use: true                 # slightly via local arm.straight() (no cuRobo), measures handle at ~28 cm / 0 deg oblique,
+      back_m: 0.04              # updates handle & PRE, and levels back before sliding straight in
+      up_m: 0.02
+      pitch_deg: 18.0
+      max_step_deg: 45.0
+      max_shift_m: 0.06
+      max_yaw_deg: 25.0
+      depth_frames: 6
   grasp:                        # the old system's grasp, in the handle's frame (x up the handle, y right to left, z out of
                                 # its face toward the camera); the tool's orientation there level: roll level_roll_deg,
                                 # pitch 0, the yaw the handle gives (the old system's)

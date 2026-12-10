@@ -238,6 +238,13 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 self._reach_pub = reachability.LiveTopicOverlay(self)
             except Exception as e:  # noqa: BLE001
                 log.debug("  reachability live topic publisher skipped: %s", e)
+            try:
+                from rammp_drinking import handle_model
+                if handle_model.available():
+                    threading.Thread(target=handle_model.warm, kwargs={"log_fn": lambda m: log.info("  %s", m)},
+                                     name="handle_model_warm", daemon=True).start()
+            except Exception as e:  # noqa: BLE001
+                log.debug("  handle model warm skipped: %s", e)
 
     def _holding(self) -> bool:
         return self._mock_holding if self.mock else bool(config.session().get("holding"))
