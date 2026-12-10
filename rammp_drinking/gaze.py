@@ -32,8 +32,11 @@ def _g(key: str, default):
 
 
 def _retry() -> dict:
+    from rammp_drinking import vessel
     d = dict(RETRY)
     d.update({k: v for k, v in dict(_g("retry", {}) or {}).items() if v is not None})
+    if vessel.is_can():
+        d["cup_prompts"] = vessel.body_prompts()
     return d
 
 
@@ -87,9 +90,10 @@ def offset() -> np.ndarray:
 
 
 def _aim_z() -> float | None:
+    from rammp_drinking import vessel
     from rammp_drinking.mug import cup_table
     tz = cup_table()[0]
-    up = D().mug.get("handle_centre_above_bottom_m", None)
+    up = vessel.M().get("handle_centre_above_bottom_m", None)
     return None if tz is None or up is None else float(tz) + float(up)
 
 
@@ -99,7 +103,7 @@ def captured_aim(arm) -> np.ndarray:
 
 
 def _classes() -> set:
-    return {str(c) for c in _g("classes", ["drink cup", "cup", "mug"])}
+    return {str(c) for c in _g("classes", ["drink cup", "cup", "mug", "can", "soda can", "drink can"])}
 
 
 def _fresh(robot, k: dict, world: dict) -> dict:
@@ -248,7 +252,8 @@ def _look_tool_pos(p, R: np.ndarray, Z: np.ndarray, scale: float) -> np.ndarray:
 def joints(arm, p, scale: float = 1.0, yaw_deg: float = 0.0) -> tuple[list[float] | None, str]:
     """IK for the tool looking at p in drink_gaze's orientation (turned yaw_deg about z), seeded from drink_gaze,
     current joints, teacher seeds, and grasp.ik_seeds_deg; accepts any valid in-limit IK solution nearest drink_gaze."""
-    G = D().grasp
+    from rammp_drinking import vessel
+    G = vessel.G()
     q0 = captured("drink_gaze")
     _, R0 = arm.tool(q0)
     t_seeds: list[list[float]] = []

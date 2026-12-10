@@ -598,7 +598,8 @@ class Availability(unittest.TestCase):
 
     def test_bypass_defaults_true_and_reports_everything_available(self):
         got = self.node.availability("cup_1", {})
-        self.assertEqual({a.action_id for a in got}, {"pick_up_drink", "give_sip", "put_down_drink", "drink"})
+        self.assertEqual({a.action_id for a in got},
+                         {"pick_up_drink", "pick_up_can", "give_sip", "put_down_drink", "drink", "drink_can"})
         self.assertTrue(all(a.available for a in got))
 
     def test_an_empty_gripper_allows_pick_up_and_drink_refuses_sip_and_put_down(self):

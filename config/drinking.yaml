@@ -10,6 +10,67 @@ drinking:
                                 # drink_gaze  the wrist camera looking at the cup where the operator puts it
                                 # drink_hold  holding the cup upright, clear of the table and of the user
                                 # drink_deliver  holding the cup upright facing the user, the camera on their face
+  vessel: mug                   # default vessel (mug | can); pick_up_can / drink_can dynamically switch to 'can'
+  can:                          # standard 12 oz (66 x 122 mm) soda can standing upright on the table
+    radius_m: 0.033             # 66 mm diameter
+    height_m: 0.122             # base to lid rim; shoulder taper starts ~105-110 mm up
+    grip_frac: 0.75             # grip height (~92 mm above table): just under shoulder taper, fingers level
+    weight_n: null
+    max_tilt_deg: 15.0
+    padding_m: 0.01
+    mouth_above_top_m: 0.0      # zero sideways offset: straight to user's face along can's axis (like feeding)
+    mouth_off_axis_m: [0.0, 0.0]
+    prompts: [soda can, can, drink can, aluminum can]
+    score_threshold: 0.3
+    min_points: 80
+    size_tol: [0.5, 1.35]
+    top_over_m: 0.03
+    fit_max_m: 0.015
+    approach_turns_deg: [0.0, -15.0, 15.0, -30.0, 30.0]
+    reach:
+      quick_seeds: 6
+      check_s: 3.0
+      move_words_s: 1.5
+    grasp:                      # over drinking.grasp while active vessel is 'can' (site mug offsets never leak in)
+      inside_m: [0.0, 0.0, 0.025]   # can axis 25 mm past tool frame (23 mm behind fingertips -> middle of 2F-85 pads)
+      pre_out_m: 0.12
+      lift_m: 0.15
+      rise_m: 0.20
+      slow_within_m: 0.030
+      align_check:
+        use: false
+      arm_shape:
+        seeds: 24
+    grip:                       # 2F-85 with foam pads: gap = stroke_m * (pads_meet_at - position)
+      open: 0.0                 # 79 mm fully open (clears 66 mm can with 6.6 mm each side)
+      pads_meet_at: 0.93
+      stroke_m: 0.085
+      target_gap_m: 0.054       # ~29.5% closed (~12 mm slight dent on 66 mm can for firm grip)
+      force: 0.05               # ~31 N gentle firm grip (holds empty & full 355 mL cans securely without crushing)
+      speed: 0.2
+      wide_m: 0.004
+      limit_band: 0.02
+      contact:
+        use: true
+        slow_frac: 0.5
+        current_rise_a: 0.08
+        min_free: 3
+      camera_check: true
+      limit_recheck:
+        use: true
+        fail: false
+    centre_check:
+      use: true
+      tol_m: 0.002
+      agree_m: 0.008
+      max_m: 0.06
+      max_rounds: 3
+      near_m: 0.05
+      required: false
+      look_out_m: null
+      min_range_m: 0.30
+      look_extra_max_m: 0.15
+      camera_min_depth_m: 0.24
   mug:                          # SITE: the cup in use (a ruler; docs/porting.md)
     tip_in_tool_m: null         # REQUIRED [x, y, z]: the point that goes to the mouth (the straw's end, or the rim nearest
                                 # the user), tool frame, the cup held as picked (the old system's cup: [0.070, 0.100, 0.180])
@@ -38,7 +99,7 @@ drinking:
                                 # the fallback; 2026-12-08 trial 21 ran with it off and every pick went to drink_gaze,
                                 # unsaid). 2026-12-07: seven "drink cup" tracks, none on the real cup, ids re-born
                                 # within two minutes -- each such doubt is drink_gaze, in the log and on the screen
-    classes: [drink cup, cup, mug]   # the tracker's perception_class(es) for the cup
+    classes: [drink cup, cup, mug, can, soda can, drink can]   # the tracker's perception_class(es) for the drink
     nearest_m: 0.10             # re-associate to nearest cup track within this if tapped id vanished
     moved_m: 0.25               # else the unique cup track within this (if moved during retry)
     front_bias_frac: 0.5        # the tracker's box is fitted to the cup's front: its centre moved this x the radius away

@@ -107,6 +107,15 @@ WORDS = {
 # Drinking's own failures, by what the raw message says (actions.py, handle.py): (pattern, what happened, what to do).
 # The first match wins; more exact than the code's words. (The words only: the source never comes from the message.)
 OWN = (
+    # the soda can's own (rammp_drinking/can.py)
+    (r"missed the can: .*wider than the can", "The fingers stopped on something wider than the can.",
+     "Check the can stands upright on its own, clear of other things, then try again."),
+    (r"missed the can", "I missed the can.", "Check the can stands upright where it was, then try again."),
+    (r"the can not lined up", "I couldn't line the fingers up with the can.",
+     "Check the can stands upright where it was, then try again."),
+    (r"SAM3 found no can|not a \d+ x \d+ mm can|the can's mask", "I couldn't make out the can.",
+     "Check the can stands upright on the table in view of the arm's camera, then try again."),
+    (r"the can is not held", "The can slipped in the gripper or fell out of it.", None),
     (r"the tracker gave no place for the tapped cup", "I couldn't find the cup you tapped: the object tracker had no "
      "place for it, and it wasn't at its usual place either.", "Tap the cup on the screen again, then try again."),
     (r"no handle seen from \d+ views round the tapped cup", "I couldn't see the cup's handle from {n} views around the "
@@ -304,7 +313,7 @@ def failure(error_code, message, held=False, moved=True, near_user=None, stage=N
     if own:
         reason, todo = own[0], own[1] or todo
     src = source if source in SOURCES else source_of(error_code, error, stage)
-    told = re.search(r"((?:Move|Turn) the cup about [^.]*\.)", raw)   # (which way and how far, as the engine worked it
+    told = re.search(r"((?:Move|Turn) the (?:cup|can) about [^.]*\.)", raw)   # (which way and how far, as the engine worked it
     if told:                                                           # out)
         todo = told.group(1)[:-1] + ", then try again."
     reason = reason or GENERIC
@@ -355,7 +364,7 @@ def pick_retry(error_code, message, tries: int = 1, repeat_at: int = 3, stage=No
         reason = _sentence(reason) + " " + REPEAT_HINT % tries
     src = source if source in SOURCES else source_of(error_code, error, stage)
     during = state_line(stage or "grasp", "The gripper is empty and the arm backed clear of the cup.")
-    told = re.search(r"((?:Move|Turn) the cup about [^.]*\.)", raw)
+    told = re.search(r"((?:Move|Turn) the (?:cup|can) about [^.]*\.)", raw)
     ask = (told.group(1) + " " + PICK_AGAIN) if told else PICK_AGAIN
     return panel(reason, src, during, facts(raw, error_code, error), ask)
 
@@ -399,7 +408,7 @@ def done(action_id, result, choice=False):
     if result.get("home") is False and result.get("put_down"):   # (actions.put_down: the way home refused, cup down)
         return ("The cup is back on the table and the arm has let go of it. The arm could not go home from there: "
                 "it is stopped beside the cup.")
-    if action_id == "pick_up_drink":
+    if action_id in ("pick_up_drink", "pick_up_can"):
         if choice:
             return "The cup is in the gripper. Tap Take a sip next: it asks whether you want a sip or the cup put down."
         return "The cup is in the gripper. Tap Take a sip when you are ready."
@@ -412,7 +421,7 @@ def done(action_id, result, choice=False):
         return "Done. The arm has taken the drink back and still holds the cup."
     if action_id == "put_down_drink":
         return "The cup is back on the table and the arm is home."
-    if action_id == "drink":
+    if action_id in ("drink", "drink_can"):
         sips = result.get("sips")
         if result.get("put_down"):
             down = "The cup is back on the table and the arm is home."
@@ -429,3 +438,38 @@ def done(action_id, result, choice=False):
             return "No sip was given."
         return "Done."
     return "Done."
+
+
+# ------------------------------------------------------------------ the vessel's word (drinking.vessel)
+_CAN_WORDS = ((r"\b[Tt]urn the cup so its (blue )?handle faces the arm", "Check the can stands upright in view of the arm"),
+              (r"\bcup handle\b", "can"), (r"\bcup's handle\b", "can"), (r"\bblue handle\b", "can"),
+              (r"\bhandles\b", "cans"), (r"\bhandle\b", "can"), (r"\bcups\b", "cans"), (r"\bcup\b", "can"),
+              (r"\bCup\b", "Can"), (r"\bthe can's can\b", "the can"), (r"\bits can\b", "it"))
+
+
+def vessel_words(text):
+    """`text` as the user hears it for the vessel in use: when vessel.is_can(), rewrites cup/handle to can."""
+    if not isinstance(text, str):
+        return text
+    try:
+        from rammp_drinking import vessel
+        if not vessel.is_can():
+            return text
+    except Exception:  # noqa: BLE001
+        return text
+    for p, r in _CAN_WORDS:
+        text = re.sub(p, r, text)
+    return text
+
+
+def _said_for_vessel(f):
+    import functools
+
+    @functools.wraps(f)
+    def g(*a, **kw):
+        return vessel_words(f(*a, **kw))
+    return g
+
+
+for _name in ("failure", "unexpected", "pick_retry", "sip_choice", "done", "stopped_note", "sip_failed"):
+    globals()[_name] = _said_for_vessel(globals()[_name])
