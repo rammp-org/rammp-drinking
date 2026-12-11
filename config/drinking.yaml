@@ -247,11 +247,11 @@ drinking:
                                 # gripper holds something (engine.Drinking._panels). Off by default until rehearsed:
                                 # switched on in a robot's own config; off, the touchscreen flow as before #37
     choice:                     # give_sip's and drink's own buttons (rammp_feeding's start_meal way, inside the action):
-      use: true                 # cup goes to the user, Give me a sip / Put the cup down; after each sip, Another sip /
-      poll_s: 30.0              # Put the cup down. Put the cup down sets it back where it stood and goes home, in this
+      use: true                 # cup goes to the user, Take a sip / Put the drink down; after each sip, Another sip /
+      poll_s: 30.0              # Put the drink down. Put the drink down sets it back where it stood and goes home, in this
       timeout_s: 120.0          # action. Re-asked (with a progress heartbeat) every poll_s; nothing tapped for
                                 # timeout_s: the cup put down. A sip that failed with the cup taken back (the mouth out
-                                # of reach, the approach stopped) asks Try the sip again / Put the cup down instead of
+                                # of reach, the approach stopped) asks Try again / Put the drink down instead of
                                 # failing with the cup in the gripper. Off: one sip, as before
   sip_guard:                    # the approach's contact stop kept on while the cup is held at the mouth (with
     use: true                   # rammp_feeding's delivery.guard_approach; its limits: approach_along_n back along the
@@ -290,11 +290,11 @@ drinking:
     height_m: null              # its top, z (null: workspace.table_height_m)
     extent_m: null              # its edges {x: [near, far], y: [right, left]} (null: workspace.table_extent_m); keep its
                                 # near edge clear of the arm's base
-  delivery:                     # over rammp_feeding's delivery (open-mouth detection, straight approach 10 cm short, 5 s drink)
-    wait_open: true             # wait for MediaPipe open-mouth detection before moving straw toward user (override: --no-wait-open)
+  delivery:                     # over rammp_feeding's delivery (open-mouth detection, straight approach 15 cm short, 3 cm below mouth, 5 s drink)
+    wait_open: true             # wait for MediaPipe open-mouth detection before moving drink toward user (override: --no-wait-open)
     pre_approach_wait_s: 0.0    # optional extra countdown before approach (override: --wait-s)
-    stop_m: 0.10                # the cup's tip this far short of the mouth (10 cm): the user leans in
-    aim_dz_m: 0.0
+    stop_m: 0.15                # the drink's tip this far short of the mouth (15 cm): the user leans in
+    aim_dz_m: -0.03             # 3 cm below the detected mouth centre
     approach_mps: 0.10          # the straight approach to the mouth (the fork's: 0.077)
     face_find_s: 5.0            # a look with no face found in this long: the second look, or refused
     # rammp_feeding's force switches apply here too, through this overlay, all off by default (its config/rammp.yaml):

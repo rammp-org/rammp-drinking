@@ -38,9 +38,9 @@ Tap the cup (the scene segmenter's `drink cup`; `cup` and `mug` work too). Note 
 | Action id (shown on screen) | Label | Needs | Ends with |
 | --- | --- | --- | --- |
 | `pick_up_drink` | Pick up the drink | the gripper empty | the cup held upright at `drink_hold` |
-| `give_sip` | Take a sip | the cup in the gripper | interactive sip loop (**Give me a sip** / **Another sip** / **Put the cup down**); auto-puts down after `timeout_s` (120 s) |
+| `give_sip` | Take a sip | the cup in the gripper | interactive sip loop (**Take a sip** / **Another sip** / **Put the drink down**); auto-puts down after `timeout_s` (120 s) |
 | `put_down_drink` | Put the drink down | the cup in the gripper | the cup where it was picked up, the arm home (no-op Done if already down) |
-| `drink` | Give a drink (full cycle) | the gripper empty | pick up, one sip, the cup back on the table, arm home; with `drinking.sip.panel.use`, the sip loop below |
+| `drink` | Have a drink | the gripper empty | pick up, one sip, the cup back on the table, arm home; with `drinking.sip.panel.use`, the sip loop below |
 
 ### The new panels (off by default)
 
@@ -50,7 +50,7 @@ touchscreen flow is as before rammp-drinking#37. Switch them on in the robot's o
 - `drinking.wrist_view.use`: the wrist camera streams live on the touchscreen while finding and grasping the cup (green
   handle tint from the handle find's mask, yellow target window), closed before the carry.
 - `drinking.sip.panel.use`: the carry/mouth panel below; the pick's **Try again** / **Cancel** after a clean
-  empty-gripper miss; `drink` brings the first sip immediately and offers **Another sip** / **Put the cup down** after
+  empty-gripper miss; `drink` brings the first sip immediately and offers **Another sip** / **Put the drink down** after
   each; and, even when `world_state_checking_bypass` is true (orchestrator default), `drink` and `pick_up_drink` hidden
   whenever the orchestrator has `gripper.holding` set (matching feeding's `start_meal`).
 
@@ -61,7 +61,7 @@ Each action shows a progress panel with **Stop**; with `drinking.sip.panel.use`,
 | Action | Steps & interactive buttons |
 | --- | --- |
 | Pick up (`drink` / `pick_up_drink`) | Getting the arm ready; Looking for the cup *(live wrist view opens)*; Finding the cup's handle; Moving in front of the handle; Lining up with the handle; Reaching into the handle; Gripping the handle *(Adjusting grip on retries)*; Lifting the cup; Bringing the cup to ready position *(wrist view closes)*. Clean empty-gripper misses offer **Try again** / **Cancel** in-action. |
-| Carry & Sip (`drink` / `give_sip`) | Single in-place panel from swing through sip: **Cancel sip** + **Stop** during carry/approach; updates at the mouth to **Done sipping** (default, ends hold early) + **Not now** + **Stop**. Auto-retracts after `drinking.sip_s` (5 s) if nothing is tapped. **Cancel sip** takes the cup back to `drink_hold`: mid-swing back along the part of the swing already run (no mouth, no new plan), else the normal take-back; then **Another sip** / **Put the cup down**. |
+| Carry & Sip (`drink` / `give_sip`) | Single in-place panel from swing through sip: **Cancel sip** + **Stop** during carry/approach; updates at the mouth to **Done sipping** (default, ends hold early) + **Not now** + **Stop**. Auto-retracts after `drinking.sip_s` (5 s) if nothing is tapped. **Cancel sip** takes the cup back to `drink_hold`: mid-swing back along the part of the swing already run (no mouth, no new plan), else the normal take-back; then **Another sip** / **Put the drink down**. |
 | Put down (`put_down_drink` / end of loop) | Taking the cup back to the table; Lowering the cup onto the table; Letting go of the cup; Backing away from the cup; Going home |
 
 "Waiting for an open mouth": the user opens their mouth to say yes. With no open mouth within
