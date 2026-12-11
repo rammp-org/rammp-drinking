@@ -170,7 +170,9 @@ class Pick(unittest.TestCase):
         rc = actions.give_sip(robot, arm, FakeFace(robot), fingers=g.position)
         self.assertEqual(rc, 0)
         stop = float(cfg.delivery.stop_m)                            # the can's top, upright, stop_m short of the mouth
-        self.assertLess(abs(min(robot.mouth_dist) - stop), 0.01, min(robot.mouth_dist))
+        aim_dz = float(cfg.delivery.get("aim_dz_m", 0.0) or 0.0)
+        want = float(np.hypot(stop, aim_dz))
+        self.assertLess(abs(min(robot.mouth_dist) - want), 0.01, min(robot.mouth_dist))
         actions.put_down(robot, arm, g)
         self.assertEqual(config.session(), {})
         self.assertLess(max_step(arm.q(), captured("home")), 1.0)

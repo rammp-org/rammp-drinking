@@ -20,6 +20,6 @@ drinking:
   # sip_s: 10.0                       # the cup held at the mouth this long
   # delivery:
   #   stop_m: 0.15                    # the drink's tip this far short of the mouth (the user leans in)
-  #   aim_dz_m: -0.03                 # 3 cm below the detected mouth centre
+  #   aim_dz_m: -0.06                 # 6 cm below the detected mouth centre
   # handle:
   #   prompts: [green handle, mug handle, cup handle]   # SAM3's words for this cup's handle
