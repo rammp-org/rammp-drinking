@@ -92,9 +92,50 @@ it from the touchscreen: [Drinking from the UI](ui-runbook.md).
 | Action | Label | Available | Result payload |
 | --- | --- | --- | --- |
 | `pick_up_drink` | Pick up the drink | the gripper holds no cup | `holding`, `cup_xyz_m` |
-| `give_sip` | Take a sip | the gripper holds the cup | `sip_given`, `sips` (when choice is on); `declined` when the user did not open their mouth; `put_down` if Put the cup down was tapped |
+| `give_sip` | Take a sip | the gripper holds the cup | `sip_given`, `sips` (when choice is on); `declined` when the user did not open their mouth; `put_down` if Put the drink down was tapped |
 | `put_down_drink` | Put the drink down | the gripper holds the cup | `put_down` |
-| `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down); `sips` with `drinking.sip.panel.use` (several sips) |
+| `drink` | Have a drink | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down); `sips` with `drinking.sip.panel.use` (several sips) |
+
+A goal whose `params_json` has `"meal": true` (rammp-feeding's `meal_mode`, which sends these actions between its own
+panels with its session token) ends without the closing Done notice, so the meal's menu follows at once. Failure and
+Stop notices are unchanged.
+
+### The meal's drink: straight to the can (`drinking.meal_direct`)
+
+A `drink` or `pick_up_drink` goal with `"meal": true` may also carry the can meal_mode measured from its `meal_look`
+pose. With it, the pick goes from where the arm is (the meal's look, the gripper empty) straight above in front of
+that can: no move home first, no look over the table (`drink_scan`), no SAM3 search from afar. The close look from in
+front of the can (`can.centre`) still places the grip before the fingers go in. The put-down (in `drink`, `give_sip`
+or `put_down_drink`, each with `"meal": true`) ends where the pick's way back ends, not at home: after a direct pick
+that is the meal's look itself (the pick's path from it, reversed).
+
+`params_json`, what feeding sends:
+
+```json
+{"meal": true,
+ "drink": {"xyz": [0.559, 0.158, 0.285], "frame": "arm_mount", "t": 1796919790.2,
+           "radius_m": 0.033, "height_m": 0.130, "label": "soda can", "how": "depth",
+           "instance_id": "meal_drink_2"}}
+```
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `drink.xyz` | yes | `meal_look.Item.xyz` as measured: the can's centre x, y and its top z (m), in `frame`. z may be `null` (placed by its foot) |
+| `drink.frame` | yes | Must be the arm's base frame (`arm.base_frame`, `arm_mount`); a leading `/` is ignored. Anything else: not used |
+| `drink.t` | yes | When the look measured it (`time.time()`, epoch s, the same host's clock). Older than `max_age_s` (3600 s: feeding keeps one look for the whole meal; the close look checks the place), or more than `future_s` (5 s) ahead: not used |
+| `drink.height_m` | no | Its top over the table (m). Used for the grip's height and the carried can's model where within `drinking.can.size_tol` (0.75-1.3) of the can's 130 mm; else (or `null`/missing: from `xyz`'s top z, then) the can's own |
+| `drink.radius_m` | no | Logged and shown; the grip uses the can's own radius |
+| `drink.label`, `drink.how`, `drink.instance_id` | no | Logged and in the run record (event `meal_direct`) |
+
+Not used, and the pick runs as without it (home first, the look over the table, SAM3 from afar), when: `drink` is
+missing or not an object, the frame differs, `xyz` is not three values with x and y numbers, `t` is missing, stale or
+ahead, x/y is outside `drinking.gaze_from_selection.reach_m` (0.25-1.05 m from the base) or off the cup's table
+(`drinking.table`, else `workspace`), the top z is not between 3 cm under and 40 cm over the table, the vessel is not
+the can, or `drinking.meal_direct.use` is false. Taken, the direct path is given up for today's search from where the
+arm is (the arm clear of the can, the fingers closed and empty) when no way in reaches the can from the meal's place
+(nothing moved), the planner refuses the way above it (nothing moved), or the close look at pre does not see the can
+within `max_off_m` (40 mm) of the meal's place (the arm first moves up out of the way). A "Try again" after a missed
+pick searches as today. The log says which, and the run record has events `meal_direct` (`used`, `stage`, `why`).
 
 Whether the gripper holds the cup is `drink_state.json` in the state folder: written as the gripper takes the cup,
 removed as it lets go, so a restarted node still knows. An action refuses on it before anything moves

@@ -4,8 +4,8 @@ orchestrator, it runs an action only when the orchestrator starts one -- nothing
   pick_up_drink   the wrist camera finds the cup's handle from drink_gaze; the gripper picks the cup up by it and holds it
                   at drink_hold
   give_sip        the cup to the user's mouth (an open mouth, delivery.stop_m short of it), held there sip_s, and back;
-                  with drinking.sip.choice.use, the engine's own buttons first (Give me a sip / Put the cup down) and
-                  after each sip (Another sip / Put the cup down): Put the cup down is put_down_drink's, in this action
+                  with drinking.sip.choice.use, the engine's own buttons first (Take a sip / Put the drink down) and
+                  after each sip (Another sip / Put the drink down): Put the drink down is put_down_drink's, in this action
   put_down_drink  the cup set back where it was picked up, the gripper lets go, and the arm goes home (the gripper
                   holding no cup: Done, nothing moved)
   drink           full drink cycle in one action: pick_up_drink -> give_sip -> put_down_drink (always puts cup down)
@@ -60,10 +60,10 @@ def _pick_record():
 RUN_NAMES = {"pick_up_drink": "pick", "give_sip": "sip", "put_down_drink": "put_down", "drink": "drink"}
 
 # give_sip's and drink's own buttons (drinking.sip.choice / drinking.sip.panel): RunUI.ask adds Stop
-SIP_BUTTON = {"button_id": "sip", "label": "Give me a sip", "default": True}
+SIP_BUTTON = {"button_id": "sip", "label": "Take a sip", "default": True}
 ANOTHER_BUTTON = {"button_id": "sip", "label": "Another sip", "default": True}
-RETRY_BUTTON = {"button_id": "sip", "label": "Try the sip again", "default": True}
-PUT_DOWN_BUTTON = {"button_id": "put_down", "label": "Put the cup down"}
+RETRY_BUTTON = {"button_id": "sip", "label": "Try again", "default": True}
+PUT_DOWN_BUTTON = {"button_id": "put_down", "label": "Put the drink down"}
 DONE_SIP_BUTTON = {"button_id": "done", "label": "Done sipping", "default": True}
 NOT_NOW_BUTTON = {"button_id": "not_now", "label": "Not now"}
 CANCEL_SIP_BUTTON = {"button_id": "cancel_sip", "label": "Cancel sip"}
@@ -205,7 +205,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
         Action("give_sip", "Take a sip", sticky_followup=True),
         Action("put_down_drink", "Put the drink down"),
-        Action("drink", "Give a drink (full cycle)"),
+        Action("drink", "Have a drink"),
     ]
 
     def __init__(self, engine_id: str = "drinking"):
@@ -411,8 +411,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                 log.info("  [%s] stale utensil_state.json holding=True (live gripper=%.3f, open/empty): clearing",
                          action_id, live_pos)
                 fork.save_state(dict(fork.state(), holding=False, in_holder=False))
-        if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the cup down)
-            return self._already_down(ctx, action_id)
+        if action_id == "put_down_drink" and not holding:   # (the cup already down: give_sip's Put the drink down)
+            return self._already_down(ctx, action_id, quiet=self._in_meal(params))
         if (is_pick_only or is_full_cycle) and holding and self._choice()["use"]:
             # the held cup is not seen on the table, so the orchestrator drops its selection; the user can only reach
             # the drink actions through another cup track: a second pick is never tried, give_sip's choice instead
@@ -467,6 +467,8 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         from rammp_feeding import record
         record.end_session()
         record.session("drink_" + RUN_NAMES[action_id])      # (record.enabled: the run record, named as the CLI's)
+        direct = [self._meal_direct(action_id, params) if needs_empty else None]   # (the meal's can: used once)
+        in_meal = self._in_meal(params)
 
         def do_pick() -> dict | None:
             from rammp_drinking import vessel
@@ -497,10 +499,11 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     view.align_mode(False)
                 return ans
 
+            d, direct[0] = direct[0], None                   # (a retry after a miss: today's search, not the meal's)
             try:
                 return actions.pick_up(robot, arm, grip, pick_step, out=_pick_record(),
                                        on_handle=(view.aim if view is not None else None),
-                                       align_check=(ask_align if align_on else None))
+                                       align_check=(ask_align if align_on else None), direct=d)
             finally:
                 if view is not None:
                     view.close()
@@ -538,7 +541,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             def put_step(name, pct, message):
                 scaled = 0.80 + 0.18 * float(pct) if is_full_cycle else float(pct)
                 step(name, scaled, message)
-            put = actions.put_down(robot, arm, grip, put_step)
+            put = actions.put_down(robot, arm, grip, put_step, end_home=not in_meal)
             self._write_put_down(ctx, put)
             return put
 
@@ -556,7 +559,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Exception:  # noqa: BLE001
                 pass
             actions.recover(robot, arm, say=lambda text: step("setup", 0.05, text))
-            actions.start_from_home(robot, arm, say=lambda text: step("setup", 0.06, text))
+            if direct[0] is None:
+                actions.start_from_home(robot, arm, say=lambda text: step("setup", 0.06, text))
+            else:                                            # (the meal's look: empty, closed, clear of the table)
+                log.info("  [%s] from the meal's look straight to the can: not home first", action_id)
             if is_pick_only:
                 self._align_before_pick(robot, arm, ctx, ui)
                 picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
@@ -624,7 +630,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                         log.error("  the planner's own world was not restored (%s): it still holds ours", e)
                 robot.close()
         self._notice_due(ctx, "done")
-        ui.done(ui_text.done(action_id, result, choice=self._choice()["use"]))
+        if self._in_meal(params):                            # (feeding's meal_mode: its menu comes next, with no Done
+            log.info("  [%s] inside a meal (params.meal): no Done notice, the caller's panel is next", action_id)
+        else:                                                # to tap between a drink and the next bite)
+            ui.done(ui_text.done(action_id, result, choice=self._choice()["use"]))
         return result
 
     @staticmethod
@@ -792,7 +801,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
 
     def _sips(self, ctx, ui, sip, put_down, stage=lambda: "", first_immediate: bool = False,
               finish_put_down: bool = False, high_pct: list | None = None) -> dict:
-        """Run sip() as often as requested, then put_down() when Put the cup down is tapped or timeout_s elapses.
+        """Run sip() as often as requested, then put_down() when Put the drink down is tapped or timeout_s elapses.
         first_immediate=True (used by `drink`): goes straight into the first sip without a redundant pre-sip prompt.
         finish_put_down=True (used by `drink`): always ends with put_down() even when choice is off or no UI."""
         C = self._choice()
@@ -898,12 +907,43 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             if time.monotonic() - t0 < 0.5:                  # the question not sent (the bridge not ready): no busy loop
                 time.sleep(1.0)
 
-    def _already_down(self, ctx, action_id: str) -> dict:
+    @staticmethod
+    def _meal_direct(action_id: str, params) -> dict | None:
+        """The meal's can for the pick's direct path (meal_direct.validate), or None: today's pick, home first. Said
+        in the log and the run record either way for a meal goal."""
+        from rammp_drinking import meal_direct
+        if not Drinking._in_meal(params):
+            return None
+        d, why = meal_direct.validate(params)
+        if d is None:
+            log.info("  [%s] inside a meal, the direct way to the can not taken (%s): home first and today's search",
+                     action_id, why)
+        else:
+            log.info("  [%s] inside a meal: the can at (%.3f, %.3f) from the meal's look (%s, %.0f s old)", action_id,
+                     *d["xy"], d.get("instance_id") or d.get("label") or "no id", d["age_s"])
+        try:
+            from rammp_feeding import record
+            record.event("meal_direct", used=d is not None, stage="params", why=why or None,
+                         xy=None if d is None else d["xy"], age_s=None if d is None else d["age_s"])
+        except Exception:  # noqa: BLE001
+            pass
+        return d
+
+    @staticmethod
+    def _in_meal(params) -> bool:
+        """The goal's params say {"meal": true}: rammp-feeding's meal_mode sent this action between its own panels
+        (same session token). The closing Done notice is skipped, so the meal's menu follows at once (failures and
+        Stop show their notices as ever); the put-down ends where the pick's way back ends, not at home; and a pick
+        whose params carry the meal's can (params.drink) may go straight to it (_meal_direct, meal_direct.py)."""
+        return isinstance(params, dict) and bool(params.get("meal"))
+
+    def _already_down(self, ctx, action_id: str, quiet: bool = False) -> dict:
         """put_down_drink with no cup in the gripper (the session's): nothing to do, nothing moved, Done -- after
-        give_sip's own Put the cup down, the orchestrator's put_down_drink is a no-op, not a refusal."""
+        give_sip's own Put the drink down, the orchestrator's put_down_drink is a no-op, not a refusal."""
         log.info("  [%s] the gripper holds no cup: nothing to put down, nothing moved", action_id)
         self._notice_due(ctx, "done")
-        RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(ui_text.ALREADY_DOWN)
+        if not quiet:
+            RunUI(ctx, self._label(action_id), cancel=lambda: cancel_own_run(self), logger=log).done(ui_text.ALREADY_DOWN)
         return {"put_down": True, "already_down": True}
 
     def _label(self, action_id: str) -> str:

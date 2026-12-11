@@ -113,14 +113,14 @@ class Sips(unittest.TestCase):
         ui, out = self.run_sips(["put_down"])
         self.assertEqual(self.calls, ["put_down"])
         self.assertEqual(out, {"sip_given": False, "sips": 0, "put_down": True})
-        self.assertEqual(ui.asked[0][1], ["Give me a sip", "Put the cup down"])
+        self.assertEqual(ui.asked[0][1], ["Take a sip", "Put the drink down"])
         self.assertIn("back on the table", ui_text.done("give_sip", out, choice=True))
 
     def test_a_sip_then_another_then_put_down(self):
         ui, out = self.run_sips(["sip", "sip", "put_down"])
         self.assertEqual(self.calls, ["sip", "sip", "put_down"])
         self.assertEqual(out, {"sip_given": True, "sips": 2, "put_down": True})
-        self.assertEqual([a[1][0] for a in ui.asked], ["Give me a sip", "Another sip", "Another sip"])
+        self.assertEqual([a[1][0] for a in ui.asked], ["Take a sip", "Another sip", "Another sip"])
 
     def test_after_a_declined_sip_the_choice_says_so(self):
         ui, out = self.run_sips(["sip", "put_down"], rcs=(7,))
@@ -172,7 +172,7 @@ class Sips(unittest.TestCase):
         e = RuntimeError("the approach: IK fails at 89% (joint 2 at -61.6 deg there) -- the user out of reach from here")
         ui, out = self.run_sips(["sip", "sip", "put_down"], rcs=(e, 0))
         self.assertEqual(self.calls, ["sip", "sip", "put_down"])
-        self.assertEqual(ui.asked[1][1], ["Try the sip again", "Put the cup down"])
+        self.assertEqual(ui.asked[1][1], ["Try again", "Put the drink down"])
         self.assertIn("couldn't reach your mouth", ui.asked[1][0])
         self.assertIn("still in the gripper", ui.asked[1][0])
         self.assertEqual(ui.asked[2][1][0], "Another sip")
@@ -228,7 +228,7 @@ class AlreadyDown(unittest.TestCase):
 
     def test_execute_takes_it_before_the_not_holding_refusal(self):
         src = ENGINE_PY.read_text()
-        self.assertLess(src.index("self._already_down(ctx, action_id)"), src.index('"already_holding" if holding'))
+        self.assertLess(src.index("self._already_down(ctx, action_id"), src.index('"already_holding" if holding'))
 
 
     def test_a_pick_with_the_cup_held_becomes_the_sip_choice(self):

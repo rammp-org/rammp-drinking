@@ -19,7 +19,7 @@ import argparse
 import json
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +35,15 @@ from rammp_feeding.certify import (
 )
 from rammp_feeding.geometry import axis, rot, rpy_matrix
 from rammp_feeding.kinematics import Chain
+
+
+def _cfg_delivery(key: str, default: float) -> float:
+    try:
+        from rammp_drinking.config import D
+        v = D().delivery.get(key, None)
+        return default if v is None else float(v)
+    except Exception:  # noqa: BLE001
+        return default
 
 
 @dataclass
@@ -66,7 +75,8 @@ class DrinkSpec:
     rise_m: float = 0.085
     # Seated user mouth
     mouth: tuple[float, float, float] = (-0.18, -0.28, 0.58)
-    delivery_stop_m: float = 0.10
+    delivery_stop_m: float = field(default_factory=lambda: _cfg_delivery("stop_m", 0.15))
+    delivery_aim_dz_m: float = field(default_factory=lambda: _cfg_delivery("aim_dz_m", -0.03))
     min_margin_deg: float = 8.0
     min_j6_abs_deg: float = 8.0
     world_padding_m: float = 0.02
@@ -336,7 +346,8 @@ def certify_drink_deliver(kin: Chain, collider: WorldCollider, spec: DrinkSpec) 
             yaw = float(np.clip(math.degrees(math.atan2(ax[0] * dh[1] - ax[1] * dh[0], ax[0] * dh[0] + ax[1] * dh[1])), -12.0, 12.0))
             Rg = rot("z", yaw) @ R
             ax_g = _straw_approach_axis(Rg, tip_tool)
-            Tg = (m_pt - 0.03 * ax_g) - Rg @ tip_tool
+            goal_tip = m_pt - float(spec.delivery_stop_m) * ax_g + np.array([0.0, 0.0, float(spec.delivery_aim_dz_m)])
+            Tg = goal_tip - Rg @ tip_tool
             L = float(np.linalg.norm(Tg - T))
             n = max(10, int(math.ceil(L / 0.010)))
             path, why = homotopy(kin, q, lambda s: (T + (Tg - T) * s, rot("z", yaw * s) @ R), n)
