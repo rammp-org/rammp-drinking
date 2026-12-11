@@ -9,8 +9,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 IMG=${IMG:-rammp-drinking:can-round-fit}
-ARM=${ARM:-ghcr.io/rammp-org/kinova-gen3-ros2:2.3.1}
-PLANNER=${PLANNER:-ghcr.io/rammp-org/rammp-curobo:2.1.0}
+ARM=${ARM:-ghcr.io/rammp-org/kinova-gen3-ros2:2.3.2}
+PLANNER=${PLANNER:-ghcr.io/rammp-org/rammp-curobo:2.2.0}
 ROBOT=${ROBOT:?a robot config folder: mount.yaml and curobo/}
 SITE=${SITE:?a copy of the robot state folder}
 D="-e ROS_DOMAIN_ID=${SWEEP_DOMAIN:-78}"
