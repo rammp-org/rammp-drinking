@@ -105,7 +105,7 @@ Starbucks cup was 68-70 mm across there and 158 mm tall.
 - **Capture the scan.** Capture `drink_scan` (`rammp-drink capture drink_scan`) to make the first look a view over the
   whole table. From the 08:32 recording, this is the camera at (0.15, -0.02, 0.70) looking 47 deg down. It sees the
   table from x 0.3 to 1.4 m, across y -0.4 to +0.4 at the near edge.
-- **Fingers.** They open fully at pre and close toward 0.35 (`can.grip.squeeze_to`, from 0.2.47: the fridge task's can grab's close) under
+- **Fingers.** They open fully at pre and close toward 0.35 (`can.grip.squeeze_to`, from 0.2.48: the fridge task's can grab's close) under
   `can.grip.force` 0.0. They stop on the can's side.
 - **How the can is placed.** Its place comes from its outline (`round_fit`), not the depth's points. On 12-08 the depth
   put the same can 36-41 mm apart between the look and pre. The OAK-D Pro read the can, 0.26 m away, as 0.31 m. From

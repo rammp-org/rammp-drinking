@@ -4,10 +4,10 @@ Robot-assisted drinking on the Kinova Gen3 + Robotiq 2F-85, built as a RAMMP cap
 it locates a drink on the table with the wrist camera, picks it up cleanly around the fork stand, carries it level to
 the user's open mouth for a sip, and sets it back down.
 
-- **Latest release (`0.2.44`):** `ghcr.io/rammp-org/rammp-drinking:0.2.44` (GHCR, `arm64`; also `:latest` and `:sha-<commit>`).
+- **Latest release (`0.2.48`):** `ghcr.io/rammp-org/rammp-drinking:0.2.48` (GHCR, `arm64`; also `:latest` and `:sha-<commit>`).
 - **Standalone image:** CPU-only container on `rammp-base:2.4.0-jp6` that vendors `rammp-feeding` at the Dockerfile's pinned `FEEDING_REF` — feeding and drinking builds stay decoupled while sharing `/srv/rammp_feeding/{config,runs}` on the robot.
 - **Dual vessel support (`drinking.vessel`):**
-  - **`can` (default since `0.2.44`):** Round drinks (12 oz soda cans or cups as wide at grip height). Found via wrist-camera `SAM3` + depth-bias-immune tangent-ray silhouette fitting (`round_fit`), gripped from the side with a closing squeeze (`squeeze_to: 0.31`, `force: 0.05`) at `max(70% H, 95 mm)` (capped `H - 25 mm`), lifted `220 mm` clear of the fork holder, and brought straight to the user's mouth.
+  - **`can` (default since `0.2.44`):** Round drinks (12 oz soda cans or cups as wide at grip height). Found via wrist-camera `SAM3` + depth-bias-immune tangent-ray silhouette fitting (`round_fit`), gripped from the side with a closing squeeze (`squeeze_to: 0.35`, `force: 0.0`) at `max(70% H, 80 mm)` (capped `H - 25 mm`), lifted `220 mm` clear of the fork holder, and brought straight to the user's mouth.
   - **`mug` (optional site override):** Cup with a rigid handle (`drinking.vessel: mug`). Found via local ONNX + SAM3 (`model_sam3`) with close-up square-on `pre_recal` and optional touchscreen alignment nudge, locked by opening fingers (`0.0`) inside the handle opening.
 
 > See [cheatsheet.md](cheatsheet.md) for the quick operator command reference, [docs/interface.md](docs/interface.md) for the ROS 2 contract, [docs/porting.md](docs/porting.md) for site setup, and [docs/ui-runbook.md](docs/ui-runbook.md) for touchscreen operation.
