@@ -39,13 +39,15 @@ def setup(**grip_kw):
 class Numbers(unittest.TestCase):
     def test_vessel_and_gap_mapping(self):
         self.assertTrue(vessel.is_can())
-        self.assertAlmostEqual(can.target(), 0.31, places=6)                           # ~31% closed: a firm grip
+        self.assertAlmostEqual(can.target(), 0.35, places=6)                           # the fridge task's can grab's close
+        self.assertEqual(float(vessel.C().grip.force), 0.0)                            # ... under its lowest force
         self.assertLess(can.gap_at(can.target()), 0.065)                               # (narrower than the can)
         self.assertAlmostEqual(can.position_for(0.065), 0.93 - 0.065 / 0.085, places=6)   # 0.165
         self.assertAlmostEqual(can.gap_at(0.0), 0.085 * 0.93, places=6)                # 79 mm open
-        self.assertAlmostEqual(vessel.grip_height(), 0.095, places=6)                  # 95 mm min clearance over table
-        self.assertAlmostEqual(vessel.grip_height(0.118), 0.093, places=6)             # capped 25 mm under lid rim
-        self.assertAlmostEqual(float(cfg.drinking.can.grip.force), 0.05, places=4)     # gentle force ceiling
+        self.assertAlmostEqual(vessel.grip_height(), 0.091, places=6)                  # 70% up the 130 mm can
+        self.assertAlmostEqual(vessel.grip_height(0.118), 0.70 * 0.118, places=6)      # 70% up it: 83 mm
+        self.assertAlmostEqual(vessel.grip_height(0.100), 0.075, places=6)             # a short one: 80 mm, capped 25 mm under its rim
+        self.assertAlmostEqual(float(cfg.drinking.can.grip.force), 0.0, places=4)      # the lowest force ceiling
 
     def test_dynamic_vessel_using_switches_between_mug_and_can(self):
         """vessel.using('mug') and vessel.using('can') isolate grasp/mug geometry dynamically per action."""
@@ -61,14 +63,14 @@ class Numbers(unittest.TestCase):
     def test_can_model_is_a_cylinder_at_its_place(self):
         M = vessel.M()
         self.assertEqual(float(M.handle_to_axis_m), 0.0)
-        self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.095, places=4)
+        self.assertAlmostEqual(float(M.handle_centre_above_bottom_m), 0.091, places=4)
         h = can.grip_at((0.6, 0.1), 0.15)
         b, up = actions.cup_axis(h)
         self.assertTrue(np.allclose(b, [0.6, 0.1, 0.15]))                               # its base on the table
         P = grasp_poses(h)
         T, R = P["inside_top"]
-        self.assertAlmostEqual(T[2], 0.15 + 0.095, places=4)
-        self.assertTrue(np.allclose(T[:2], [0.6 - 0.025, 0.1], atol=1e-6))              # 25 mm toward the arm
+        self.assertAlmostEqual(T[2], 0.15 + 0.091, places=4)
+        self.assertTrue(np.allclose(T[:2], [0.6 - 0.050, 0.1], atol=1e-6))              # 50 mm toward the arm
         self.assertAlmostEqual(float(R[:, 2] @ np.array([1.0, 0.0, 0.0])), 1.0, places=6)   # level, along +x
         self.assertTrue(np.allclose(P["pre"][0], T - [0.12, 0.0, 0.0], atol=1e-6))
         self.assertTrue(np.allclose(P["lifted"][0], T + [0.0, 0.0, 0.22], atol=1e-6))
@@ -76,6 +78,13 @@ class Numbers(unittest.TestCase):
         self.assertTrue(np.allclose(T + R @ tip, [0.6, 0.1, 0.15 + 0.130], atol=1e-6))
         sp = np.asarray(Mug(h, 0.15)._spheres, float)                                  # the carried cylinder's spheres
         self.assertTrue(np.all(sp[:, 3] > 0.0325))
+
+    def test_the_push_round_the_can_at_its_own_speed_whatever_the_mugs(self):
+        """Snorlax's drinking.grasp.approach_mps 0.02 (the mug's handle) reached the can: its push took 4.3 s."""
+        with mock.patch.dict(cfg["drinking"]["grasp"], {"approach_mps": 0.02, "approach_fast_mps": 0.04}):
+            G = vessel.G()
+            self.assertEqual((float(G["approach_mps"]), float(G["approach_fast_mps"])), (0.045, 0.045))
+        self.assertAlmostEqual(vessel.grip_height(0.122), 0.70 * 0.122, places=6)      # a 12 oz can: 70% up it, 85 mm
 
     def test_a_taller_wider_topped_cup_as_measured(self):
         """The find's own height and widest radius (the session's "measured": a cup as wide at the grip but taller,
@@ -132,7 +141,7 @@ class Pick(unittest.TestCase):
         h = actions._held(s)[0]
         self.assertTrue(s["holding"])
         self.assertLess(np.linalg.norm(h.p[:2] - np.asarray(sc.can_xy)), 0.004, h.p)
-        self.assertAlmostEqual(h.p[2], sc.table_z + 0.095, places=3)
+        self.assertAlmostEqual(h.p[2], sc.table_z + 0.091, places=3)
         self.assertAlmostEqual(s["held_at"], 0.18, places=3)
         self.assertFalse(s["held_at_limit"])
         self.assertEqual([p for p, _, _ in g.grips], [CLOSED, 0.0, can.target()])   # closed travel; open at pre; squeeze
@@ -207,7 +216,7 @@ class Pick(unittest.TestCase):
         s = config.session()
         h = actions._held(s)[0]
         self.assertTrue(s["holding"])
-        self.assertAlmostEqual(h.p[2], sc.table_z + 0.095, places=3)
+        self.assertAlmostEqual(h.p[2], sc.table_z + 0.091, places=3)
 
     def test_level_where_it_is_levels_tilted_start_before_carry(self):
         """A level carry starting tilted turns the can upright in place first so HOLD_LEVEL is not refused."""
