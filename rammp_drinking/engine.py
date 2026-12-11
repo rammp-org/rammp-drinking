@@ -265,16 +265,18 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         holding = (world_state.get("gripper") or {}).get("holding")
         held_class = ((world_state.get("objects") or {}).get(holding) or {}).get("perception_class")
         empty_why = "the gripper already holds %s" % holding if holding else ""
+        holding_drink = (held_class in self.perception_classes) or self._holding()
         if world_state.get("world_state_checking_bypass", True):
+            held_now = bool(holding) or self._holding()
+            held_why = "" if held_now else "the gripper holds no drink"
             return [ActionAvailability(action_id="drink", available=not holding, reason=empty_why),
-                    ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
-                    ActionAvailability(action_id="give_sip", available=True, reason=""),
-                    ActionAvailability(action_id="put_down_drink", available=True, reason="")]
-        holding_drink = held_class in self.perception_classes
+                    ActionAvailability(action_id="pick_up_drink", available=False, reason="use drink"),
+                    ActionAvailability(action_id="give_sip", available=held_now, reason=held_why),
+                    ActionAvailability(action_id="put_down_drink", available=held_now, reason=held_why)]
         holding_why = "" if holding_drink else ("the gripper holds nothing to drink from" if not holding else
                                                 "the gripper holds something else, not a drink")
         return [ActionAvailability(action_id="drink", available=not holding, reason=empty_why),
-                ActionAvailability(action_id="pick_up_drink", available=not holding, reason=empty_why),
+                ActionAvailability(action_id="pick_up_drink", available=False, reason="use drink"),
                 ActionAvailability(action_id="give_sip", available=holding_drink, reason=holding_why),
                 ActionAvailability(action_id="put_down_drink", available=holding_drink, reason=holding_why)]
 
