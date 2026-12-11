@@ -76,7 +76,7 @@ class DrinkSpec:
     # Seated user mouth
     mouth: tuple[float, float, float] = (-0.18, -0.28, 0.58)
     delivery_stop_m: float = field(default_factory=lambda: _cfg_delivery("stop_m", 0.15))
-    delivery_aim_dz_m: float = field(default_factory=lambda: _cfg_delivery("aim_dz_m", -0.03))
+    delivery_aim_dz_m: float = field(default_factory=lambda: _cfg_delivery("aim_dz_m", -0.06))
     min_margin_deg: float = 8.0
     min_j6_abs_deg: float = 8.0
     world_padding_m: float = 0.02

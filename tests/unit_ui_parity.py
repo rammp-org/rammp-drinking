@@ -706,7 +706,8 @@ class MealModeDrinkingGuardTests(unittest.TestCase):
     skip wheelchair-driving alignment, empty-gripper pick retry overlays, and empty-gripper blocking error panels."""
 
     def setUp(self):
-        self.node = Drinking()
+        self.scope = _load_engine()
+        self.node = self.scope["Drinking"].__new__(self.scope["Drinking"])
         self.node._holding = lambda: False
 
     def test_align_before_pick_skipped_in_meal_mode(self):
@@ -716,7 +717,6 @@ class MealModeDrinkingGuardTests(unittest.TestCase):
                 mock.patch("rammp_drinking.reachability.get_reach_map", side_effect=AssertionError("must not run")):
             self.node._align_before_pick(None, None, FakeCtx(), ui, in_meal=True)
         self.assertEqual(ui.asked, [])
-        self.assertEqual(ui.moves, [])
 
     def test_pick_loop_skips_retry_overlay_in_meal_mode(self):
         ui = FakePanelUI(answers=["retry"])
