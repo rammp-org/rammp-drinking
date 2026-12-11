@@ -43,7 +43,8 @@ def _load_engine():
     keep_classes = {"CancelSip", "_SipPress"}
     keep_methods = {
         "_sips", "_ask_sip", "_ask_choice", "_choice", "_back_at_hold",
-        "_pick_retryable", "_pick_loop", "_require_session", "_label", "_near_user",
+        "_pick_retryable", "_pick_loop", "_align_before_pick", "_failed", "_notice_due",
+        "_require_session", "_label", "_near_user",
         "_cancel_sip_back", "_panels", "_availability_main", "availability",
     }
     body = []
@@ -698,6 +699,48 @@ class UiGoalRetryTests(unittest.TestCase):
         fut = types.SimpleNamespace(result=lambda: types.SimpleNamespace(accepted=True, message="ok"))
         h._ui_on_update_response(run, b"\x00" * 16, old_gh, fut, 2)
         self.assertEqual(h.super_calls, [((2,), {})])
+
+
+class MealModeDrinkingGuardTests(unittest.TestCase):
+    """Inside meal_mode (params.meal=True), feeding holds the wheelchair joystick and owns the menu: drinking must
+    skip wheelchair-driving alignment, empty-gripper pick retry overlays, and empty-gripper blocking error panels."""
+
+    def setUp(self):
+        self.node = Drinking()
+        self.node._holding = lambda: False
+
+    def test_align_before_pick_skipped_in_meal_mode(self):
+        ui = FakePanelUI()
+        with setting("drinking.sip.panel.use", True), \
+                mock.patch("rammp_drinking.reachability.guide_alignment", side_effect=AssertionError("must not run")), \
+                mock.patch("rammp_drinking.reachability.get_reach_map", side_effect=AssertionError("must not run")):
+            self.node._align_before_pick(None, None, FakeCtx(), ui, in_meal=True)
+        self.assertEqual(ui.asked, [])
+        self.assertEqual(ui.moves, [])
+
+    def test_pick_loop_skips_retry_overlay_in_meal_mode(self):
+        ui = FakePanelUI(answers=["retry"])
+        with setting("drinking.sip.panel.use", True):
+            with self.assertRaises(RuntimeError):
+                self.node._pick_loop(
+                    FakeCtx(), ui,
+                    lambda: (_ for _ in ()).throw(RuntimeError("SAM3 found no can")),
+                    stage=lambda: "gaze", in_meal=True,
+                )
+        self.assertEqual(ui.asked, [])
+
+    def test_failed_skips_error_notice_when_in_meal_and_empty_but_shows_when_held(self):
+        err_empty = EngineError("cup_not_found", "SAM3 found no can", recoverable=True)
+        errors = []
+        ui = types.SimpleNamespace(user_stopped=False, error=lambda msg: errors.append(msg))
+        self.node._failed(FakeCtx(), ui, "drink", "gaze", err_empty, in_meal=True)
+        self.assertEqual(errors, [])
+        self.assertIsNotNone(getattr(err_empty, "payload", None))
+
+        self.node._holding = lambda: True
+        err_held = EngineError("delivery_failed", "mouth unreachable", recoverable=True)
+        self.node._failed(FakeCtx(), ui, "drink", "approach", err_held, in_meal=True)
+        self.assertEqual(len(errors), 1)
 
 
 if __name__ == "__main__":

@@ -564,8 +564,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             else:                                            # (the meal's look: empty, closed, clear of the table)
                 log.info("  [%s] from the meal's look straight to the can: not home first", action_id)
             if is_pick_only:
-                self._align_before_pick(robot, arm, ctx, ui)
-                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
+                self._align_before_pick(robot, arm, ctx, ui, in_meal=in_meal)
+                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm,
+                                         in_meal=in_meal)
                 self._write_holding(ctx, picked)
                 return picked
             if action_id == "give_sip":
@@ -583,8 +584,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
                     out["declined"] = True
                 return out
             if is_full_cycle:
-                self._align_before_pick(robot, arm, ctx, ui)
-                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm)
+                self._align_before_pick(robot, arm, ctx, ui, in_meal=in_meal)
+                picked = self._pick_loop(ctx, ui, do_pick, stage=lambda: stage[0], high_pct=high_pct, arm=arm,
+                                         in_meal=in_meal)
                 self._write_holding(ctx, picked)
                 out = self._sips(ctx, ui, do_sip, do_put_down, stage=lambda: stage[0],
                                  first_immediate=True, finish_put_down=True, high_pct=high_pct)
@@ -600,7 +602,7 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         except Cancelled:
             raise
         except EngineError as error:
-            self._failed(ctx, ui, action_id, stage[0], error, arm=arm, cause=error.__cause__)
+            self._failed(ctx, ui, action_id, stage[0], error, arm=arm, cause=error.__cause__, in_meal=in_meal)
             raise
         except (MoveError, RobotError, RuntimeError, OSError, ValueError) as e:
             code, recoverable = CODES.get(stage[0], ("move_failed", False))
@@ -613,10 +615,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             elif stage[0] in ("present", "look", "approach") and "mouth" in str(e):
                 code, recoverable = "presentation_refused", True
             error = EngineError(code, str(e), recoverable=recoverable)
-            self._failed(ctx, ui, action_id, stage[0], error, arm=arm, cause=e)
+            self._failed(ctx, ui, action_id, stage[0], error, arm=arm, cause=e, in_meal=in_meal)
             raise error
         except Exception as e:                               # (a bug: the engine library reports it as "exception")
-            self._failed(ctx, ui, action_id, stage[0], e, arm=arm)
+            self._failed(ctx, ui, action_id, stage[0], e, arm=arm, in_meal=in_meal)
             raise
         finally:
             self._carry = None
@@ -686,10 +688,14 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             return (float(any_got["xy"][0]), float(any_got["xy"][1]))
         return None
 
-    def _align_before_pick(self, robot, arm, ctx, ui) -> None:
+    def _align_before_pick(self, robot, arm, ctx, ui, in_meal: bool = False) -> None:
         """URDF-derived pre-start cup alignment check (empty gripper, before moving).
         Green and amber proceed immediately with zero extra clicks; only genuinely RED opens live ReachView
-        with Start / Start anyway escape hatch."""
+        with Start / Start anyway escape hatch. Skipped inside meal_mode (params.meal): feeding's meal_mode holds
+        the wheelchair joystick (stick.Hold), so the user cannot drive to align during a meal leg."""
+        if in_meal:
+            log.info("  drink align: skipped inside meal_mode (chair held)")
+            return
         if not (self._panels() and getattr(ui, "connected", False)) or self._holding():
             return
         try:
@@ -726,10 +732,12 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             "out of the arm's reach", "depth points",
         ))
 
-    def _pick_loop(self, ctx, ui, pick_fn, stage=lambda: "", high_pct: list | None = None, arm=None) -> dict:
+    def _pick_loop(self, ctx, ui, pick_fn, stage=lambda: "", high_pct: list | None = None, arm=None,
+                   in_meal: bool = False) -> dict:
         """Run pick_fn(); on a clean empty-gripper failure with a connected UI, show the live scene-camera
-        reachability overlay and offer Try again / Cancel. If the user cancels or the prompt times out, raises
-        EngineError(..., recoverable=True) instead of returning success."""
+        reachability overlay and offer Try again / Cancel. Inside meal_mode (in_meal=True), skips the retry/alignment
+        overlay and lets the failure return immediately to meal_mode's menu (matching rammp_feeding._meal_leg_ends).
+        If the user cancels or the prompt times out, raises EngineError(..., recoverable=True)."""
         C = self._choice()
         tries = 0
         while True:
@@ -738,6 +746,10 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             except Cancelled:
                 raise
             except Exception as e:  # noqa: BLE001
+                if in_meal and not self._holding():
+                    log.info("  [pick] inside a meal: empty-gripper failure at %s (%s) -- returning to meal menu",
+                             stage(), e)
+                    raise
                 if not (self._panels() and C["use"] and getattr(ui, "connected", False) and not self._holding()
                         and self._pick_retryable(e, stage())):
                     raise
@@ -967,10 +979,12 @@ class Drinking(UiGoalRetry, CapabilityEngine):
             ui_text.failure(error.error_code, str(error), moved=False, stage="starting", error=error, source=source))
         raise error
 
-    def _failed(self, ctx, ui, action_id: str, stage: str, error: Exception, arm=None, cause=None) -> None:
+    def _failed(self, ctx, ui, action_id: str, stage: str, error: Exception, arm=None, cause=None,
+                in_meal: bool = False) -> None:
         """A run that failed: the raw error in the log and the run record (event action_failed), the plain words on
         the UI (ui_text: what happened, whether the cup is still in the gripper, what to do). After the person's own
-        Stop, RunUI.motion has already said Stopped."""
+        Stop, RunUI.motion has already said Stopped. Inside meal_mode with an empty gripper (in_meal and not held),
+        skips the blocking error notice so meal_mode's menu displays the failure immediately."""
         code = getattr(error, "error_code", "exception")
         source = ui_text.source_of(code, cause if cause is not None else error, stage)
         log.error("  [%s] failed at %s (%s, source: %s): %s", action_id, stage, code, source, error)
@@ -985,6 +999,9 @@ class Drinking(UiGoalRetry, CapabilityEngine):
         if ui.user_stopped:
             return
         held = self._holding()
+        if in_meal and not held:
+            log.info("  [%s] inside a meal with empty gripper: skipping error notice (meal_mode menu is next)", action_id)
+            return
         near = self._near_user(arm, stage) if held else None
         self._notice_due(ctx, "failed")
         ui.error(ui_text.failure(code, str(error), held=held, near_user=near, stage=stage,
