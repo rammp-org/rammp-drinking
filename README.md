@@ -18,7 +18,7 @@ the user's open mouth for a sip, and sets it back down.
 
 ![rammp-drinking System and ROS 2 Architecture](docs/assets/architecture.svg)
 
-All free-space transfers push drinking's live collision boxes (table, vessel, fork stand, user) via `/rammp_curobo/update_scene` (`RAMMP-CuRobo 2.1.0`), carry vessels under `HOLD_LEVEL` tilt constraints, retrace return paths to prevent wrist-camera cable windup, and restore the shared planner world via `/reset` when each action ends.
+All free-space transfers push drinking's live collision boxes (table, vessel, fork stand, user) via `/rammp_curobo/update_scene` (`RAMMP-CuRobo 2.2.0`), carry vessels under `HOLD_LEVEL` tilt constraints, retrace return paths to prevent wrist-camera cable windup, and restore the shared planner world via `/reset` when each action ends.
 
 ---
 
