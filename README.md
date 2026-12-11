@@ -5,10 +5,11 @@ it locates a drink on the table with the wrist camera, picks it up cleanly aroun
 the user's open mouth for a sip, and sets it back down.
 
 - **Latest release (`0.2.52`):** `ghcr.io/rammp-org/rammp-drinking:0.2.52` (GHCR, `arm64`; also `:latest` and `:sha-<commit>`).
-- **Standalone image:** CPU-only container on `rammp-base:2.4.0-jp6` that vendors `rammp-feeding` at the Dockerfile's pinned `FEEDING_REF` — feeding and drinking builds stay decoupled while sharing `/srv/rammp_feeding/{config,runs}` on the robot.
+- **Standalone image:** CPU-only container on `rammp-base:2.4.0-jp6` that vendors `rammp-feeding` at the Dockerfile's pinned `FEEDING_REF` — feeding and drinking builds stay decoupled while sharing `/srv/rammp_feeding/{config,runs}` on the robot, with lazy `/scene_camera` subscriptions (zero idle camera load while `/reachability_overlay` has no viewers).
 - **Dual vessel support (`drinking.vessel`):**
-  - **`can` (default since `0.2.44`):** Round drinks (12 oz soda cans or cups as wide at grip height). Found via wrist-camera `SAM3` + depth-bias-immune tangent-ray silhouette fitting (`round_fit`), gripped from the side with a closing squeeze (`squeeze_to: 0.35`, `force: 0.0`) at `max(70% H, 80 mm)` (capped `H - 25 mm`), lifted `220 mm` clear of the fork holder, and brought straight to the user's mouth.
+  - **`can` (default since `0.2.44`):** Round drinks (12 oz soda cans or cups as wide at grip height). Found via wrist-camera `SAM3` + depth-bias-immune tangent-ray silhouette fitting (`round_fit`), pushed at `0.045 m/s` (`inside_m: 0.050`), gripped from the side with a closing squeeze (`squeeze_to: 0.35`, `force: 0.0`) at `max(70% H, 80 mm)` (capped `H - 25 mm`), lifted `220 mm` clear of the fork holder, and presented **`15 cm` short and `6 cm` below (`aim_dz_m: -0.06`)** the user's open mouth.
   - **`mug` (optional site override):** Cup with a rigid handle (`drinking.vessel: mug`). Found via local ONNX + SAM3 (`model_sam3`) with close-up square-on `pre_recal` and optional touchscreen alignment nudge, locked by opening fingers (`0.0`) inside the handle opening.
+- **`meal_mode` integration (`0.2.49`–`0.2.52`):** Accepts `meal_direct` handoffs from `rammp-feeding`'s `meal_mode` (skipping `home`, `drink_scan`, and chair alignment when a live can pose is provided), and under `drinking.sip.panel.use` simplifies touchscreen drink buttons to show only **`drink`** when the gripper is empty (`give_sip` / `put_down_drink` appear only while holding).
 
 > See [cheatsheet.md](cheatsheet.md) for the quick operator command reference, [docs/interface.md](docs/interface.md) for the ROS 2 contract, [docs/porting.md](docs/porting.md) for site setup, and [docs/ui-runbook.md](docs/ui-runbook.md) for touchscreen operation.
 
@@ -31,10 +32,10 @@ Run via the orchestrator (`pick_up_drink` → `give_sip` → `put_down_drink`, o
 | Step | CLI Command | What it does (`can` default / `mug` mode) |
 | --- | --- | --- |
 | 1 | `rammp-drink detect-drink` | Move to `drink_scan` (or `drink_gaze`), run `SAM3` + `round_fit` (or `model_sam3` handle), check stand-clear approach (`can.reach`), save pick plan |
-| 2 | `rammp-drink pickup-drink` | Plan `above (+20 cm)` → straight `pre` → close `can.centre_check` (`≤60 mm`) → guarded reach `in` (`15 N`) → squeeze (`0.35` at force `0.0` for can / open `0.0` for mug) → lift (`+22 cm`) → `HOLD_LEVEL` carry to `drink_hold` |
+| 2 | `rammp-drink pickup-drink` | Plan `above (+20 cm)` → straight `pre` → close `can.centre_check` (`≤60 mm`) → guarded reach `in` (`0.045 m/s`, `15 N`) → squeeze (`0.35` at force `0.0` for can / open `0.0` for mug) → lift (`+22 cm`) → `HOLD_LEVEL` carry to `drink_hold` |
 | 3 | `rammp-drink face-user` | `HOLD_LEVEL` swing from `drink_hold` to `drink_deliver` facing the user |
 | 4 | `rammp-drink detect-mouth` | MediaPipe open-mouth detection + 3D lip depth saved to `last_mouth.json` |
-| 5 | `rammp-drink approach-drink` | Straight approach toward mouth, stopping `drinking.delivery.stop_m` (`10 cm`) short |
+| 5 | `rammp-drink approach-drink` | Straight approach toward mouth, stopping `drinking.delivery.stop_m` (`15 cm`) short and `aim_dz_m` (`6 cm`) below mouth centre |
 | 6 | `rammp-drink sip-wait` | Hold steady at mouth for `drinking.sip_s` (`5.0 s`) |
 | 7 | `rammp-drink retract-drink` | Straight back to `drink_deliver` and retrace to `drink_hold` |
 | 8 | `rammp-drink place-drink` | `HOLD_LEVEL` carry back over pick spot and lower straight onto table |
@@ -50,7 +51,7 @@ Run via the orchestrator (`pick_up_drink` → `give_sip` → `put_down_drink`, o
 
 ![rammp-drinking Can Grasp Geometry](docs/assets/can_grasp_geometry.svg)
 
-- **Grip height floor (`95 mm`):** `max(70% of measured height, 95 mm)` capped at `height - 25 mm`, keeping the Robotiq 2F-85 underside safely above the table even on `122–130 mm` cans.
+- **Grip height floor (`80 mm`):** `max(70% of measured height, 80 mm)` capped at `height - 25 mm`, keeping the Robotiq 2F-85 underside safely above the table even on `122–130 mm` cans (and overridable per site via `drinking.can.grip_from_top_frac` / `grip_min_m` in `local.yaml`).
 - **Depth-bias immunity at close range (`can_pre`):** Under `0.40 m`, OAK-D Pro stereo depth reads shiny cans ~25% too far; `round_fit` switches to the silhouette's tangent half-angle `α` with known radius `r = 32.5 mm` along the bisector (`L = s + r`).
 - **Fork-stand avoidance:** `can.reach()` reads `utensil_state.json` from `/config`, rejects approach bearings whose `±55 mm × 200 mm` corridor intersects the fork holder, and lifts `220 mm` before the `HOLD_LEVEL` carry so the can clears the `190 mm` holder + `20 mm` cuRobo padding.
 
